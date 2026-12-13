@@ -36,7 +36,10 @@ function routeFailures(run, stage, result) {
       const failed = (check.cases || []).filter(c => c.status === 'FAIL');
       if (!failed.length) return null;
       for (const c of failed) {
-        if (c.timeout) return stop('TEST_TIMEOUT','同一用例复测仍超时，已停止重试，请检查测试环境。');
+        const valueMismatch = (c.action === 'text' || c.action === 'value') &&
+          typeof c.observed === 'string' && typeof c.expected === 'string' &&
+          !/^(未找到|控件不可见|同 ID)/.test(c.observed);
+        if (c.timeout && !valueMismatch) return stop('TEST_TIMEOUT','同一用例复测仍超时，已停止重试，请检查测试环境。');
         const spec = run.baseline.cases.find(item => item.id === c.id);
         if (!spec || (check.check !== 'qa' && spec.check !== check.check) ||
             !add(spec.owner,'cases',{...c,summary:c.summary || check.summary},[check.check,c.id,c.step,c.testId])) return ambiguous();
