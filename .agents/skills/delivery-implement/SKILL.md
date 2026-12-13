@@ -1,8 +1,8 @@
 ---
 name: delivery-implement
-description: Implement one approved delivery task using its scoped worktree, requirements, UI Forge snapshot and failure evidence.
+description: Implement one approved delivery task using its scoped worktree, requirements, DevBaton snapshot and failure evidence.
 ---
 
-Read the task card, then open referenced requirements, compact IR and assets only as needed. Make changes within the task's owned paths. Use the supplied component contract and OpenAPI operations and enums. Keep Canvas rendering reusable and use the host to supply data and callbacks.
+Work only in the assigned developer worktree and task.paths. Read the scoped card and any referenced details. Use the linked API operations, enums, component contract and relevant assets. Keep Canvas rendering reusable. Preserve approved checks, expectations and stable UI IDs.
 
-On repair, start with the failing case, its observed result and the saved worktree. Reproduce the issue using the suggested check. Leave edits ready for runner validation. Report the implemented behavior, relevant changed files and checks actually run. The runner verifies the diff and records the candidate commit.
+For repair, reproduce the supplied failure from its case, step, expected and observed result. Reuse the same task's checkpoint only through the runner. On handoff inspect the diff against inputSha and preserve progress. Never open another role's session. Leave edits for runner validation and commit. Summarize changed paths and checks actually run.

@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "DevBaton Collect",
+  "description": "在设计网站复制 SVG，粘贴后确认发送到本机 DevBaton 项目的需求收集组。",
+  "version": "1.2.0",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "收集 SVG 到 DevBaton",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+U"
+      }
+    }
+  },
+  "host_permissions": [
+    "http://127.0.0.1/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:47653; img-src 'self' blob:; base-uri 'none'; form-action 'none'"
+  },
+  "permissions": [
+    "activeTab"
+  ],
+  "background": {
+    "service_worker": "launch.js"
+  }
+}

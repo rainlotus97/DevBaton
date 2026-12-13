@@ -1,0 +1,39 @@
+name: OpenHarmony API 18 offline build
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Provision the runner separately. This workflow never runs on incoming PRs.
+jobs:
+  unsigned-hap:
+    name: Unsigned sample and missing-device handling
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, macOS, openharmony-api18]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Build the sample through the workbench
+        run: npm run verify:ohos
+      - name: Summarize the scope of this proof
+        if: always()
+        run: |
+          echo '### OpenHarmony API 18' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Offline sample only. Device UI, installation, signing and runtime performance were not tested.' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: openharmony-offline
+          path: |
+            reports/openharmony/build.json
+            reports/openharmony/results.json
+            reports/openharmony/entry-default-unsigned.hap
+            reports/openharmony/*.png
+          retention-days: 7

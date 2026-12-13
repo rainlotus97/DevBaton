@@ -58,6 +58,14 @@ function respond(res, status, data) {
 }
 
 http.createServer(async (req, res) => {
+  if (req.url === '/fixture/reset' && req.method === 'PATCH') {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const seed = JSON.parse(Buffer.concat(chunks));
+    mode = seed.mode;
+    revision = seed.revision;
+    return respond(res, 200, { mode, revision });
+  }
   if (req.url === '/api/settings' && req.method === 'PATCH') {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);

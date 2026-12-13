@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 读取交接 / Read handoff"
+  short_description: "$devbaton-read · 读取本会话右侧面板已交接的内容"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-read to summarize the last explicit handoff in this chat."

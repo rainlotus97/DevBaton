@@ -13,6 +13,10 @@ function parseConfig(configPath) {
   const config = /\.ya?ml$/i.test(filename) ? require('yaml').parse(raw) : JSON.parse(raw);
   const dir = path.dirname(filename);
   id(config.project, 'project');
+  // Older persistent sample checkouts predate the optional ID suggestion list.
+  if (config.openHarmonyPilot === true && config.project === 'openharmony-settings' && config.testIds === undefined) {
+    config.testIds = { files: ['entry/src/main/ets/pages/Settings.ets'] };
+  }
   requireThat(PLATFORMS.includes(config.platform), 'Choose web or arkui in the project configuration');
   for (const property of ['repo', 'state', 'artifacts']) {
     if (config[property]) config[property] = path.resolve(dir, config[property]);
@@ -21,25 +25,36 @@ function parseConfig(configPath) {
   for (const check of Object.values(config.checks || {})) {
     if (check.verifier) check.verifier = path.resolve(dir, check.verifier);
   }
+  Object.defineProperty(config, 'configFile', { value: filename });
   return config;
 }
 
-function stageTools(stage, config, database, blobs, state) {
+function stageTools(stage, config, database, blobs, state, cleanup = []) {
   const implementations = {
-    implement: () => require('./worker.cjs').worker(config, state, blobs),
-    test: () => require('./testing.cjs').testing(config, state, blobs),
-    review: () => require('./review.cjs').review(config, state, blobs),
+    implement: settings => require('./worker.cjs').worker(settings, state, blobs),
+    test: settings => require('./testing.cjs').testing(settings, state, blobs),
+    review: settings => require('./review.cjs').review(settings, state, blobs),
     publish: () => require('./publish.cjs').gitHubPublisher(config)
   };
   requireThat(Object.hasOwn(implementations, stage), 'Unknown stage');
+  const roles = [config.defaultAgent, config.fallbackAgents, config.qaAgent, config.reviewAgent, config.agents];
   const selectedSettings = {
-    implement: [config.defaultAgent, config.agents],
-    test: [config.checks, config.arkui, config.qaAgent, config.agents?.[config.qaAgent]],
-    review: [config.reviewNeeds, config.reviewAgent, config.agents],
-    publish: [config.github, config.requiredChecks]
+    implement: roles,
+    test: [config.checks, config.arkui, roles],
+    review: [config.reviewNeeds, roles, config.requiredChecks, config.checks],
+    publish: [config.github, config.requiredChecks, config.checks, roles]
   };
   const contract = revisionFor([stage, config.project, config.platform, config.repo, selectedSettings[stage]]);
-  const jobs = stageJobs(database, implementations[stage]());
+  const runDefault = implementations[stage](config);
+  const jobs = stageJobs(database, (request, ...args) => {
+    if (!request.modelRoles || stage === 'publish') return runDefault(request, ...args);
+    requireThat(config.modelCenter === true, '当前执行服务不支持模型配置，请更新项目设置');
+    const modelRoles = require('./model-policy.cjs').validateRoles(request.modelRoles);
+    // Concurrent runs may use different revisions. Never mutate the service config.
+    const perform = implementations[stage]({ ...config, modelRoles });
+    return perform(request, ...args);
+  });
+  cleanup.push(jobs.close);
   const jobSchema = object({ jobId: string }, ['jobId']);
   return {
     describe_stage: tool('Describe this service and its configured checks.', object(), () => ({
@@ -87,6 +102,8 @@ function main() {
   requireThat(['requirements', 'implement', 'test', 'review', 'publish', 'workflow'].includes(stage) && values.config,
     'Usage: node delivery/server.cjs <requirements|implement|test|review|publish|workflow> --config project.json [--port 4180]');
   const config = parseConfig(values.config);
+  require('./jobs.cjs').protectEnvironment(config);
+  const cleanup = [];
   const port = values.port === undefined ? undefined : Number(values.port);
   requireThat(port === undefined || (Number.isInteger(port) && port >= 0 && port <= 65535), 'Invalid port');
   requireThat(stage !== 'workflow' || port !== undefined, 'Run the workflow service independently with --port for durable execution');
@@ -98,12 +115,16 @@ function main() {
   let tools, panel;
   if (stage === 'requirements') tools = requirementTools(db, blobs);
   else if (stage === 'workflow') {
-    const runner = require('./runner.cjs').createRunner(db, config, blobs);
+    config.stages ||= {};
+    config.stages.ui ||= 'local:ui';
+    const clients = new Map([['local:ui', require('./components.cjs').localComponents]]);
+    const runner = require('./runner.cjs').createRunner(db, config, blobs, clients);
     tools = runner.tools;
-    panel = require('./panel.cjs').panel(config);
+    panel = require('./panel.cjs').panel(config, runner.listenBrief);
     const timer = setInterval(() => runner.tick().catch(error => process.stderr.write(`${error.message}\n`)), config.tickMs || 500);
     timer.unref();
-  } else tools = stageTools(stage, config, db, blobs, state);
+    cleanup.push(() => clearInterval(timer), runner.close);
+  } else tools = stageTools(stage, config, db, blobs, state, cleanup);
   tools.read_artifact = tool('Read a chunk of an exported artifact.', object({ ref: record, offset: integer }, ['ref']),
     ({ ref, offset = 0 }) => {
       const bytes = blobs.get(ref);
@@ -112,10 +133,17 @@ function main() {
       return { ref, offset, size: bytes.length, nextOffset: next < bytes.length ? next : null,
         base64: bytes.subarray(offset, next).toString('base64') };
     });
-  serve(`${stage}-mcp`, tools, { port, panel });
+  const server = serve(stage + '-mcp', tools, { port, panel, workspaceKey:require('./inbox.cjs').workspaceKey(config) });
+  const shutdown = async () => {
+    server?.close();
+    await Promise.all(cleanup.map(fn => fn()));
+    process.exit(0);
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 if (require.main === module) {
   try { main(); } catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
 }
-module.exports = { parseConfig, stageTools };
+module.exports = { parseConfig, stageTools, claimProcess };

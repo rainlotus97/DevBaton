@@ -17,6 +17,9 @@ function validate(schema, data, name) {
       if (schema.properties && Object.hasOwn(schema.properties, key)) validate(schema.properties[key], value, `${name}.${key}`);
       else requireThat(schema.additionalProperties !== false, `Unknown ${name}.${key}`);
     }
+  } else if (schema.type === 'array') {
+    requireThat(Array.isArray(data), `${name} must be an array`);
+    if (schema.items) data.forEach((entry,index)=>validate(schema.items,entry,`${name}[${index}]`));
   } else if (schema.type === 'integer') requireThat(Number.isSafeInteger(data), `${name} must be an integer`);
   else if (schema.type) requireThat(typeof data === schema.type, `${name} must be a ${schema.type}`);
 }
@@ -34,6 +37,19 @@ function dispatcher(name, tools) {
       const supported = ['2025-06-18', '2025-03-26', '2024-11-05', '2025-11-25'];
       return success({
         protocolVersion: supported.includes(params.protocolVersion) ? params.protocolVersion : '2025-06-18',
+        ...(name === 'workflow-mcp' ? { instructions: [
+          'Use project_info, list_drafts and list_runs to recover context. Store decisions as versioned drafts, then validate_draft.',
+          'For planning conversations use brief_context, read_brief_source or read_brief_section on demand and answer_brief with compact=true. Ask about tradeoffs. Wait for human adoption before saving the proposal. Never run a planner inside another planner.',
+          'Use test_draft to run machine checks only on the shown HEAD. retest_candidate rechecks a fixed commit and invalidates prior acceptance.',
+          'Show behaviors, cases, exclusions, schedules, write scopes, dependencies, checks, budget and destination before explicit human approval.',
+          'Use get_page_cases for pinned Web or ArkUI cases. A build alone does not prove device behavior.',
+          'Use schedule_task for unstarted units. On QUOTA wait for restoration or reassign with approval before resume_run.',
+          'Automatic draft PR creation requires opt-in for this exact plan and destination. Only then validate with autoDraftPR true and supply its planHash as autoDraftPR at start.',
+          'Pass the returned revision as approval, plus planHash and saved version, to approve_and_start.',
+          'Return the run ID. Prefer run_brief for progress. Use run_status only for deeper diagnosis. At awaiting_acceptance use acceptance_packet and start_preview.',
+          'Only use accept_candidate after the human chooses local or explicitly requests draft_pr for this exact candidate.',
+          'Use request_changes for a failed case. Never approve on behalf of the user.'
+        ].join(' ') } : {}),
         capabilities: { tools: {} }, serverInfo: { name, version: '1.0.0' }
       });
     }
@@ -68,13 +84,13 @@ async function body(req) {
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    requireThat(size <= 4 * 1024 * 1024, 'Request body too large');
+    requireThat(size <= 36 * 1024 * 1024, 'Request body too large');
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-function serve(name, tools, { port, panel } = {}) {
+function serve(name, tools, { port, panel, instance, workspaceKey } = {}) {
   const dispatch = dispatcher(name, tools);
   if (port === undefined) {
     const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -90,6 +106,12 @@ function serve(name, tools, { port, panel } = {}) {
   }
   const server = http.createServer(async (req, res) => {
     try {
+      if (req.headers['x-uiforge-project'] && req.headers['x-uiforge-project']!==workspaceKey) {
+        return send(res,409,{error:'Project binding changed'});
+      }
+      if (req.headers['x-delivery-instance'] && req.headers['x-delivery-instance'] !== instance) {
+        return send(res, 409, { error: 'Delivery instance changed. Reconnect to the project.' });
+      }
       const requestUrl = new URL(req.url, 'http://127.0.0.1');
       if (!/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host || '') ||
         (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
@@ -110,7 +132,8 @@ function serve(name, tools, { port, panel } = {}) {
 }
 
 class Client {
-  constructor(endpoint) {
+  constructor(endpoint, instance) {
+    this.instance = instance;
     const uri = new URL(endpoint);
     requireThat(uri.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(uri.hostname) &&
       !uri.username && !uri.password, 'Stage endpoints must be local HTTP services');
@@ -122,9 +145,14 @@ class Client {
     const packet = { jsonrpc: '2.0', method, params };
     if (!notification) packet.id = ++this.seq;
     const response = await fetch(this.endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(
+        ['create_brief','brief_turn'].includes(params?.name) ? 300000 :
+        ['start_preview','inbox_add','inbox_preview','search_brief_resources','import_component',
+          'validate_draft','approve_and_start'].includes(params?.name) ? 60000 : 10000),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
         'MCP-Protocol-Version': this.protocol || '2025-06-18',
+        ...(this.workspaceKey ? {'X-UIForge-Project':this.workspaceKey}:{}),
+        ...(this.instance ? { 'X-Delivery-Instance': this.instance } : {}),
         ...(this.session ? { 'Mcp-Session-Id': this.session } : {}) },
       body: JSON.stringify(packet)
     });
@@ -145,7 +173,14 @@ class Client {
       await this.request('notifications/initialized', undefined, true);
     })().catch(error => { this.initializing = null; throw error; });
     await this.initializing;
-    const result = await this.request('tools/call', { name, arguments: args });
+    const read = () => this.request('tools/call', { name, arguments: args });
+    const result = await read().catch(error => {
+      // A pooled loopback connection can close between polls during a long
+      // build. Only repeat status reads, never start or publish a job twice.
+      if (['run_brief', 'run_status', 'list_runs', 'status'].includes(name) &&
+          ['ECONNRESET', 'UND_ERR_SOCKET'].includes(error.cause?.code)) return read();
+      throw error;
+    });
     if (result.isError) throw new Error(result.content?.[0]?.text || 'MCP tool error');
     return result.structuredContent ?? JSON.parse(result.content[0].text);
   }

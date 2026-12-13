@@ -1,0 +1,183 @@
+{
+  "round": 2,
+  "draftVersion": 1,
+  "stageAttempts": [
+    {
+      "stage": "preflight",
+      "status": "PASS"
+    },
+    {
+      "stage": "integrate",
+      "status": "PASS"
+    },
+    {
+      "stage": "test",
+      "status": "PASS"
+    },
+    {
+      "stage": "review",
+      "status": "FAIL"
+    },
+    {
+      "stage": "integrate",
+      "status": "PASS"
+    },
+    {
+      "stage": "test",
+      "status": "PASS"
+    },
+    {
+      "stage": "review",
+      "status": "PASS"
+    }
+  ],
+  "checks": [
+    {
+      "check": "standards",
+      "status": "PASS"
+    },
+    {
+      "check": "performance",
+      "status": "PASS"
+    },
+    {
+      "check": "memory",
+      "status": "PASS"
+    },
+    {
+      "check": "build",
+      "status": "PASS"
+    },
+    {
+      "check": "functional",
+      "status": "PASS"
+    },
+    {
+      "check": "qa",
+      "status": "PASS"
+    },
+    {
+      "check": "review",
+      "status": "PASS"
+    }
+  ],
+  "events": [
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:04:18.344Z",
+      "seq": 4,
+      "data": {
+        "stage": "test",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:04:53.433Z",
+      "seq": 11,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:05:08.469Z",
+      "seq": 12,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:05:19.493Z",
+      "seq": 13,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:08:50.011Z",
+      "seq": 16,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:08:52.023Z",
+      "seq": 19,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:09:48.777Z",
+      "seq": 22,
+      "data": {
+        "stage": "test",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:10:55.130Z",
+      "seq": 25,
+      "data": {
+        "stage": "review",
+        "status": "FAIL"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:12:10.974Z",
+      "seq": 28,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:12:30.555Z",
+      "seq": 31,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:12:32.556Z",
+      "seq": 34,
+      "data": {
+        "stage": "implement",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:13:33.320Z",
+      "seq": 37,
+      "data": {
+        "stage": "test",
+        "status": "PASS"
+      }
+    },
+    {
+      "kind": "ATTEMPT_FINISHED",
+      "at": "2026-12-13T06:14:35.121Z",
+      "seq": 40,
+      "data": {
+        "stage": "review",
+        "status": "PASS"
+      }
+    }
+  ]
+}

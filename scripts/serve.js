@@ -6,7 +6,7 @@ const { recognizeGlyphCrops } = require('../packages/ir2-core/local-ocr');
 const mcpStore = require('../packages/mcp-server/store');
 const { processJsonRpcRequest } = require('../packages/mcp-server/index');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = fs.realpathSync(path.resolve(__dirname, '..'));
 const PORT = parseInt(process.env.PORT || '4173', 10);
 const LIVE_RELOAD_ROUTE = '/__dev/events';
 const WATCHED_EXTENSIONS = new Set(['.html', '.js', '.css', '.svg', '.json', '.png', '.jpg', '.jpeg', '.webp', '.ets']);
@@ -14,14 +14,8 @@ const IGNORED_WATCH_DIRECTORIES = new Set(['.git', 'node_modules', 'reports']);
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
-  '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml; charset=utf-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ets': 'text/plain; charset=utf-8'
+  '.js': 'application/javascript; charset=utf-8'
 };
 
 function readJsonBody(req, limitBytes = 12 * 1024 * 1024) {
@@ -29,15 +23,17 @@ function readJsonBody(req, limitBytes = 12 * 1024 * 1024) {
     const chunks = [];
     let total = 0;
     req.on('data', (chunk) => {
+      if (total > limitBytes) return;
       total += chunk.length;
       if (total > limitBytes) {
         reject(new Error('Request body too large'));
-        req.destroy();
+        req.resume();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (total > limitBytes) return;
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'));
       } catch (err) {
@@ -79,6 +75,92 @@ function injectLiveReloadScript(html) {
 
   if (/<\/body\s*>/i.test(html)) return html.replace(/<\/body\s*>/i, `${script}</body>`);
   return `${html}${script}`;
+}
+
+const assets = new Set([
+  'index.html', 'styles.css', 'js/app.js',
+  ...['utils', 'style-parser', 'l1-extractor', 'layout-normalizer', 'layout-infer', 'vlm-bridge', 'validator']
+    .map(name => 'packages/ir2-core/' + name + '.js'),
+  ...['html-emitter', 'arkui-emitter', 'swiftui-emitter', 'compose-emitter', 'handoff-emitter', 'zip-builder']
+    .map(name => 'packages/emitters/' + name + '.js'),
+  'packages/verifier/diff-engine.js'
+]);
+
+async function workbenchAsset(req, res, resource, live = false) {
+  if (!assets.has(resource) || !['GET', 'HEAD'].includes(req.method)) return false;
+  const filename = path.join(ROOT, resource);
+  if (await fs.promises.realpath(filename).catch(() => null) !== filename) return false;
+  const data = await fs.promises.readFile(filename).catch(() => null);
+  if (!data) return false;
+  const ext = path.extname(filename);
+  const body = live && ext === '.html' ? injectLiveReloadScript(data.toString('utf8')) : data;
+  res.writeHead(200, { 'Content-Type': MIME[ext], 'Cache-Control': 'no-store' });
+  res.end(req.method === 'HEAD' ? undefined : body);
+  return true;
+}
+
+// Shared by npm run dev and the delivery workbench at /studio/.
+// This handler never serves files or delegates arbitrary MCP calls.
+async function workbenchApi(req, res, parsedUrl) {
+  const route = parsedUrl.pathname;
+  const reply = (data, status = 200) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(data));
+    return true;
+  };
+  const checkId = value => {
+    if (value == null) return;
+    if (typeof value !== 'string' || !value.trim() || /^[.]+$/.test(value.trim()) ||
+        /[\\/:<>\"|?*\x00-\x1f]/.test(value)) throw new Error('Invalid archive ID');
+  };
+  const read = async (limit) => {
+    const body = await readJsonBody(req, limit);
+    checkId(body.id);
+    checkId(body.bundleId);
+    checkId(body.item?.id);
+    if (Array.isArray(body.items)) for (const item of body.items) checkId(item?.id);
+    return body;
+  };
+  const limit = 48 * 1024 * 1024;
+  try {
+    if (route === '/api/ocr' && req.method === 'POST') {
+      const body = await readJsonBody(req);
+      return reply(await recognizeGlyphCrops(body.items || [], { langTag: body.langTag }));
+    }
+    const query = parsedUrl.searchParams;
+    if (route === '/api/mcp/bundles') {
+      if (req.method === 'GET') return reply({ bundles: mcpStore.listBundles({ status: query.get('status') || 'all' }) });
+      if (req.method === 'POST') return reply({ ok: true, bundle: mcpStore.saveBundle(await read(limit)) });
+      if (req.method === 'DELETE') return reply({ ok: !!query.get('id') && mcpStore.deleteBundle(query.get('id')) });
+    }
+    const bundleId = query.get('bundleId'), itemId = query.get('itemId');
+    if (route === '/api/mcp/bundles/item') {
+      if (req.method === 'POST') {
+        const body = await read(limit);
+        if (!body.item || typeof body.item !== 'object') throw new Error('Missing item');
+        if (body.bundleId && !mcpStore.listBundles().some(bundle => bundle.id === body.bundleId)) {
+          return reply({ ok: false, error: '需求不存在，请刷新归档后重新选择。' }, 404);
+        }
+        return reply({ ok: true, bundle: mcpStore.saveItemToBundle(body.bundleId, body.item, body.newBundleMeta || {}) });
+      }
+      if (req.method === 'DELETE') {
+        const bundle = bundleId && itemId ? mcpStore.removeItemFromBundle(bundleId, itemId) : null;
+        return reply({ ok: Boolean(bundle), bundle });
+      }
+    }
+    if (route === '/api/mcp/bundles/meta' && ['POST', 'PATCH'].includes(req.method)) {
+      const body = await read();
+      const bundle = mcpStore.updateBundleMeta(body.bundleId, body);
+      return reply({ ok: Boolean(bundle), bundle });
+    }
+    if (route === '/api/mcp/bundles/item-load' && req.method === 'GET') {
+      const data = bundleId && itemId && mcpStore.readItemPayload(bundleId, itemId);
+      return data ? reply({ ok: true, ...data }) : reply({ ok: false, error: 'Item not found' }, 404);
+    }
+    return false;
+  } catch (error) {
+    return reply({ ok: false, error: error.message, ...(route === '/api/ocr' ? { texts: {} } : {}) }, 400);
+  }
 }
 
 function startServer(port = PORT) {
@@ -217,124 +299,12 @@ function startServer(port = PORT) {
       return;
     }
 
-    if (reqPath === '/api/ocr' && req.method === 'POST') {
-      try {
-        const body = await readJsonBody(req);
-        const result = await recognizeGlyphCrops(body.items || [], { langTag: body.langTag });
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify(result));
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ texts: {}, error: err.message }));
-      }
-      return;
-    }
+    if (await workbenchApi(req, res, parsedUrl)) return;
 
-    if (reqPath === '/api/mcp/bundles') {
-      try {
-        if (req.method === 'GET') {
-          const status = parsedUrl.searchParams.get('status') || 'all';
-          const bundles = mcpStore.listBundles({ status });
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ bundles }));
-          return;
-        }
-        if (req.method === 'POST') {
-          const body = await readJsonBody(req, 48 * 1024 * 1024);
-          const bundle = mcpStore.saveBundle(body);
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: true, bundle }));
-          return;
-        }
-        if (req.method === 'DELETE') {
-          const id = parsedUrl.searchParams.get('id');
-          const deleted = id ? mcpStore.deleteBundle(id) : false;
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: deleted }));
-          return;
-        }
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
-        return;
-      }
-    }
-
-    if (reqPath === '/api/mcp/bundles/item') {
-      try {
-        if (req.method === 'POST') {
-          const body = await readJsonBody(req, 48 * 1024 * 1024);
-          const bundle = mcpStore.saveItemToBundle(body.bundleId, body.item, body.newBundleMeta || {});
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: true, bundle }));
-          return;
-        }
-        if (req.method === 'DELETE') {
-          const bundleId = parsedUrl.searchParams.get('bundleId');
-          const itemId = parsedUrl.searchParams.get('itemId');
-          const bundle = bundleId && itemId ? mcpStore.removeItemFromBundle(bundleId, itemId) : null;
-          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: Boolean(bundle), bundle }));
-          return;
-        }
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
-        return;
-      }
-    }
-
-    if (reqPath === '/api/mcp/bundles/meta' && (req.method === 'POST' || req.method === 'PATCH')) {
-      try {
-        const body = await readJsonBody(req);
-        const bundle = mcpStore.updateBundleMeta(body.bundleId, body);
-        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: Boolean(bundle), bundle }));
-      } catch (err) {
-        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: err.message }));
-      }
-      return;
-    }
-
-    if (reqPath === '/api/mcp/bundles/item-load' && req.method === 'GET') {
-      const bundleId = parsedUrl.searchParams.get('bundleId');
-      const itemId = parsedUrl.searchParams.get('itemId');
-      const loaded = bundleId && itemId ? mcpStore.readItemPayload(bundleId, itemId) : null;
-      if (!loaded) {
-        res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-        res.end(JSON.stringify({ ok: false, error: 'Item not found' }));
-        return;
-      }
-      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ ok: true, ...loaded }));
-      return;
-    }
-
-    const rel = reqPath === '/' ? '/index.html' : reqPath;
-    const safePath = path.normalize(rel).replace(/^(\.\.[/\\])+/, '');
-    const fullPath = path.join(ROOT, safePath);
-
-    if (!fullPath.startsWith(ROOT)) {
-      res.writeHead(403);
-      res.end('Forbidden');
-      return;
-    }
-
-    fs.readFile(fullPath, (err, data) => {
-      if (err) {
-        res.writeHead(404);
-        res.end('Not Found');
-        return;
-      }
-      const ext = path.extname(fullPath).toLowerCase();
-      const body = ext === '.html' ? injectLiveReloadScript(data.toString('utf8')) : data;
-      res.writeHead(200, {
-        'Content-Type': MIME[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-store'
-      });
-      res.end(body);
-    });
+    const resource = reqPath === '/' ? 'index.html' : reqPath.slice(1);
+    if (await workbenchAsset(req, res, resource, true)) return;
+    res.writeHead(404);
+    res.end('Not Found');
   });
 
   server.on('close', () => {
@@ -380,4 +350,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { startServer };
+module.exports = { startServer, workbenchApi, workbenchAsset };

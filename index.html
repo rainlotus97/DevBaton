@@ -2,19 +2,29 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" href="data:," />
-  <title>UI Forge — 跨端 UI 加工台与需求集合</title>
+  <title>DevBaton · 设计资源</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="header">
     <div class="header-top">
       <div class="brand-nav">
-        <h2>UI Forge</h2>
+        <h2><svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#18213a"/>
+        <path d="M8.5 21 16 28.5" stroke="#ffcb52" stroke-width="6.2" stroke-linecap="round"/>
+        <path d="M20 24.5 32 10.5" stroke="#fff" stroke-width="6.2" stroke-linecap="round"/>
+        <path d="M13 15 17.5 10" stroke="#ffcb52" stroke-width="5" stroke-linecap="round"/>
+      </svg>DevBaton</h2>
         <div class="page-tabs">
-          <button class="page-tab active" data-page="workbench">🛠️ SVG 加工台</button>
-          <button class="page-tab" data-page="requirements">📁 需求集合 (<span id="lblSavedReqCount">0</span>)</button>
+          <button class="page-tab active" data-page="workbench">SVG 加工台</button>
+          <button class="page-tab" data-page="requirements">归档与组件 (<span id="lblSavedReqCount">0</span>)</button>
         </div>
+      </div>
+      <div id="workflowEntry">
+        <a id="openDelivery" href="http://127.0.0.1:47653/" target="_blank" rel="noopener noreferrer">打开交付工作台 ↗</a>
+        <span><code>npm run desktop</code> 启动工作台 · <code>npm start</code> 启动本地演练</span>
       </div>
       <div class="mcp-badge" id="mcpEndpointBadge" title="点击复制 Streamable HTTP MCP 地址（用于 Antigravity / Claude / Codex 接入）">
         MCP: <code>http://127.0.0.1:4173/mcp</code>
@@ -40,7 +50,7 @@
         <button id="btnCopyIr">复制当前输出</button>
         <button id="btnDownloadIr">下载 ir2.json</button>
         <span class="sep"></span>
-        <button id="btnResetWorkspace" title="仅清空当前临时画布与编辑内容，已保存的需求和组件完全保留">🔄 重置画布</button>
+        <button id="btnResetWorkspace" title="仅清空当前临时画布与编辑内容，已保存的需求和组件完全保留">重置画布</button>
         <button id="btnToggleAdvanced">高级工具 ▾</button>
       </div>
 
@@ -62,14 +72,15 @@
         </label>
         <input type="text" id="inpNewReqTitle" class="meta-input" placeholder="新需求名称（可选）" />
         <input type="text" id="inpNewReqLink" class="meta-input" placeholder="需求链接/ID（可选）" />
-        <button class="primary" id="btnSaveToRequirement">💾 保存到需求</button>
-        <button id="btnSaveAsNewItem" class="hidden" title="不覆盖原组件，另存为一个新组件到所选需求">➕ 另存为新组件</button>
+        <button id="btnSaveToRequirement">保存到归档</button>
+        <button class="primary" id="btnSaveAndDeliver" title="归档当前组件后，在交付工作台关联需求">保存并用于交付</button>
+        <button id="btnSaveAsNewItem" class="hidden" title="不覆盖原组件，另存为一个新组件到所选需求">另存为新组件</button>
       </div>
 
       <div id="stateBar" class="state-bar hidden"></div>
     </div>
 
-    <div id="status" class="status">上传或粘贴 SVG 源码后点击「1. 解析并构建 IR2」。保存后的组件与需求会持久化到本地，Agent 可通过 MCP 直接按 ID 调用。</div>
+    <div id="status" class="status" role="status">粘贴或上传 SVG，解析后可保存到归档，或直接用于交付。已有组件可从归档选择。</div>
   </header>
 
   <!-- 可折叠高级工具菜单栏（默认收起） -->
@@ -284,7 +295,7 @@
   <main class="req-page hidden" id="pageRequirements">
     <section class="panel req-tree-panel">
       <div class="panel-head">
-        <strong>📁 已保存的需求目录（支持展开查看/编辑子组件）</strong>
+        <strong>已归档的需求与组件</strong>
         <div style="display:flex;gap:6px;align-items:center;">
           <select id="selReqFilterStatus">
             <option value="all">全部状态</option>
@@ -301,11 +312,11 @@
 
     <section class="panel req-detail-panel">
       <div class="panel-head">
-        <strong>需求详情与 Agent 联动信息</strong>
+        <strong>归档详情</strong>
         <span id="lblDetailShortId" class="badge">未选择需求</span>
       </div>
       <div id="reqDetailEmpty" class="req-detail-empty">
-        在左侧点击任意需求目录查看详情，或展开其下的 UI 子组件直接回载到「SVG 加工台」继续编辑。
+        展开任意需求，可选择组件用于交付，也可以在 SVG 加工台继续编辑。
       </div>
       <div id="reqDetailForm" class="req-detail-form hidden">
         <label class="inline-field">
@@ -345,7 +356,7 @@
           <button id="btnDeleteReq" style="color:#cf222e;">删除该需求</button>
         </div>
         <div class="agent-tip-box">
-          <strong>🤖 Agent 调用方式（无需复制文案）：</strong>
+          <strong>关联交付</strong>
           <div id="agentTipText">在 Antigravity / Claude / Codex 中直接说：“请通过 ui-forge 读取并实现需求 <code>R-xxxxxx</code>”。</div>
         </div>
       </div>

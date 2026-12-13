@@ -1,0 +1,19 @@
+{
+  "version": "uiforge/page-cases/v1",
+  "platform": "arkui",
+  "cases": [{
+    "id": "save-mode",
+    "expected": "切换到全部告警，重新启动应用后仍显示 Mode: all。",
+    "steps": [
+      { "action": "text", "testId": "save-state", "value": "Ready" },
+      { "action": "click", "testId": "mode-off" },
+      { "action": "text", "testId": "save-state", "value": "Saved" },
+      { "action": "text", "testId": "current-mode", "value": "Mode: off" },
+      { "action": "click", "testId": "mode-all" },
+      { "action": "text", "testId": "current-mode", "value": "Mode: all" },
+      { "action": "relaunch" },
+      { "action": "text", "testId": "save-state", "value": "Ready" },
+      { "action": "text", "testId": "current-mode", "value": "Mode: all" }
+    ]
+  }]
+}

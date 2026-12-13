@@ -1,0 +1,85 @@
+# <img src="assets/devbaton.svg" width="36" alt=""> DevBaton
+
+**English** · [简体中文](README.zh-CN.md) · [User guide](docs/guide.md) · [使用指南](docs/guide.zh-CN.md)
+
+DevBaton is a local workbench for turning a design, bug report, technical change or product brief into reviewable changes. Collect SVGs from a design tool, plan in your existing agent conversation, and inspect the evidence before accepting a candidate.
+
+[Quick start](#quick-start) · [Choose a workflow](#choose-a-workflow) · [Connect a repository](docs/guide.md#connect-a-repository) · [Testing and acceptance](docs/guide.md#testing-and-acceptance) · [Troubleshooting](docs/guide.md#troubleshooting)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/devbaton-dark.png">
+  <img src="docs/images/devbaton.png" alt="DevBaton · Projects and tasks">
+</picture>
+
+## Quick start
+
+Use Node.js 24, npm and Git. Browser verification also needs Chrome, Edge or Playwright Chromium. Run the commands from a local checkout.
+
+```sh
+git clone https://github.com/rainlotus97/DevBaton.git
+cd DevBaton
+npm ci
+npm run desktop
+npm run open -- -full
+```
+
+For daily work, open the [full workspace](http://127.0.0.1:47653/) with `npm run open -- -full`. The interface currently uses Chinese labels. Both guides include the labels you will see.
+
+### One workspace for every project
+
+Choose a project on first use or click **＋ 新建项目**. The browser remembers your choice per registry and reopens that task board. Use **全部记录** to search history. Click the project name to switch, add or remove projects. **更多** contains commands, folder bindings and the recycle bin. This preference leaves the agent’s folder binding unchanged.
+
+1. Choose **＋ 新建** → **新建任务** for one change or **从需求开始** for a brief. Save and return to the board.
+2. In [任务编排](http://127.0.0.1:47653/?view=plan), select tasks and click **复制编排指令**. Paste into the agent chat bound to that project to discuss dependencies, owners and acceptance. Copying never dispatches work.
+3. For an existing execution plan choose **编排与派发**. In **编辑任务**, set the developer, dependencies and allowed paths. Choose automatic, manual release, scheduled execution or skip. Click **保存草案 → 校验并预览 → 确认并执行**.
+4. Inspect cases and evidence in [测试中心](http://127.0.0.1:47653/?view=tests). Open **任务编排 → 进度与接管** to pause future dispatches, reschedule or reassign work.
+
+In [design assets](http://127.0.0.1:47653/?view=assets), paste SVG or use **导入 SVG**. Select artwork and choose **用于任务** or **用于需求**. Confirm **删除** in the project switcher to move it to the bin and suspend its folder binding. Source files, tasks and artwork remain intact. Active jobs continue. Use **回收站 → 恢复** to restore the project.
+
+- In Codex, type `$devbaton-` without a space to find individual skills. Choose `$devbaton-full` to open the dashboard and `$devbaton-help` for the [bilingual command guide](http://127.0.0.1:47653/?view=help). The terminal equivalents are `npm run open -- -full` and `npm run open -- -help`.
+- [Export UI tests](http://127.0.0.1:47653/?view=testui) from the same ID-based cases to Swift, Kotlin or JSON for existing runners. See [formats and verification limits](delivery/export-ui.md).
+- Upgrading from UIForge? Keep the existing checkout, project registry and hidden data. Run `npm run mcp:install` and reconnect clients. The legacy skill has been removed.
+
+## Choose a workflow
+
+| Goal | Start here | What happens |
+| --- | --- | --- |
+| One UI change, bug fix or technical task | `npm run open -- -task` | Describe the change or select artwork. Add reproduction steps and an expected outcome if useful. |
+| Plan from a document | `npm run open -- -brief` | Attach a brief, save its version and plan stories, tasks and acceptance cases. |
+| Inspect a real delivery | `npm run open -- workflow` | Open the current directory's connected dashboard for tests, scheduling, intervention and acceptance. |
+| Manage projects | `npm run open -- -full` | Organize collections, choose a workflow or change [directory bindings](http://127.0.0.1:47653/?settings=bindings). |
+
+**One change, one task.** Choose **＋ 新建 → 新建任务 → 保存任务** on the dashboard or **保存任务并交接** in a paired panel to keep a task ID, versioned feedback and verification notes. **只讨论，不保存** keeps the exchange temporary. Neither starts execution. [See the single-task examples](docs/guide.md#single-tasks).
+
+> [!IMPORTANT]
+> Focused commands use the directory from which you run npm. Opening an unregistered folder for the first time can create a design inbox. It supports task tracking and discussion. [Connect your application repository](docs/guide.md#connect-a-repository) before starting delivery.
+
+## Use it in an agent conversation
+
+```sh
+npm run mcp:install
+npm run mcp:doctor
+```
+
+This registers **devbaton** with the detected Codex CLI. Installation restarts the desktop service. Reconnect your client afterward. Other Streamable HTTP clients can use `http://127.0.0.1:47653/mcp`.
+
+In a client that discovers the [repository skill](.agents/skills/devbaton/SKILL.md), try `$devbaton-task`, select a design, click **保存任务并交接**, then send `$devbaton-read`. Plain language also works.
+
+> Open DevBaton for this folder in the right panel. Treat the selection as one component. Identify states and observable tests, then wait for my approval.
+
+The [browser extension](extensions/svg-inbox) collects SVGs. The [workspace](http://127.0.0.1:47653/) manages them. The MCP endpoint is for the agent. All three use the same local service on **47653**. The [entry point reference](docs/guide.md#entry-points) explains which processes run behind it.
+
+## Development
+
+```sh
+npm test
+npm run verify:desktop
+npm run verify:workspace
+```
+
+- [User guide](docs/guide.md) covers installation, single tasks, requirements, agents, tests, intervention and Draft PRs.
+- [Web configuration](delivery/examples/web.local.yaml) and [OpenHarmony configuration](delivery/examples/project.example.yaml) are starting points. Adapt their paths and commands.
+- [Implementation reference in Chinese](delivery/README.md) covers the workflow engine, limits and advanced commands.
+- [CI workflow](.github/workflows/acceptance.yml) runs isolated acceptance checks.
+
+Run `npm stop` to stop the Web sandbox and `npm run desktop:stop` to stop the desktop service. These commands retain saved projects. Use only trusted local projects and commands.

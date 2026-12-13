@@ -1,39 +1,109 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { VERSION, executionRequest, id, requireThat, isRecord, hash, writeAtomic } = require('./protocol.cjs');
+const { VERSION, executionRequest, id, requireThat, isRecord, hash, revisionFor, writeAtomic } = require('./protocol.cjs');
 const { runProcess } = require('./jobs.cjs');
 const { git, worktree, assemble, changedFiles } = require('./git.cjs');
 const { Client } = require('./mcp.cjs');
+const { assertAgentRole, supportsResume } = require('./agents.cjs');
+const { classifyModelError } = require('./model-policy.cjs');
+const { taskCard } = require('./context.cjs');
+const { plannerEvents } = require('./planner-events.cjs');
 
-function parseAgent(output) {
+function parseAgent(output, provider) {
+  let failure;
+  let streamError;
   let sessionId;
+  let tokens;
   let message = output.trim();
   for (const line of output.split(/\r?\n/)) {
     try {
       const value = JSON.parse(line);
-      sessionId = value.session_id || value.thread_id || sessionId;
+      // Keep the last explicit turn/result counters. Intermediate streaming
+      // events may repeat totals, and cache accounting varies by provider.
+      if ((!value.type || ['turn.completed', 'result'].includes(value.type)) && value.usage) {
+        const usage = value.usage;
+        const count = n => Number.isSafeInteger(n) && n >= 0;
+        if (count(usage.input_tokens) && count(usage.output_tokens)) {
+          tokens = { input: usage.input_tokens, output: usage.output_tokens };
+          const cached = usage.cached_input_tokens ?? usage.cache_read_input_tokens;
+          if (count(cached)) tokens.cacheRead = cached;
+          if (count(usage.cache_creation_input_tokens)) tokens.cacheWrite = usage.cache_creation_input_tokens;
+        }
+      }
+      sessionId = value.session_id || value.conversation_id || value.thread_id || sessionId;
       if (typeof value.result === 'string') message = value.result;
       if (value.type === 'item.completed' && value.item?.type === 'agent_message') message = value.item.text;
+      if (typeof value.response === 'string') message = value.response;
+      // Codex may announce a transient transport error before reconnecting.
+      if (value.type === 'error') streamError = classifyModelError(value);
+      if (value.type === 'turn.completed' || value.type === 'result') streamError = undefined;
+      // CLI processes sometimes exit successfully after a failed model turn.
+      // A failed tool may be recovered, so consider only terminal envelopes.
+      if (value.type === 'turn.failed' || (['result','turn.completed'].includes(value.type) &&
+          (value.error || value.is_error || /^error(?:_|$)/i.test(value.subtype || '') ||
+          (value.status != null && !/^(success|completed|done|ok)$/i.test(value.status)))) ||
+          (!value.type && value.error && provider)) {
+        failure = classifyModelError(value);
+      }
       if (value.structured_output) message = JSON.stringify(value.structured_output);
     } catch { /* stderr and plain-text CLI output are retained as evidence */ }
   }
-  return { sessionId, message };
+  failure ??= streamError;
+  return { sessionId, message, status: failure ? 'ERROR' : undefined, tokens, failure };
 }
 
-async function invokeAgent(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn }) {
-  id(profile, 'agent profile');
-  requireThat(Object.hasOwn(config.agents || {}, profile), `Agent profile is not configured: ${profile}`);
-  const options = config.agents[profile];
+// Delivery jobs persist each attempt in the runner. Planning is a standalone
+// read-only call, so its explicitly approved alternatives are applied here.
+async function invokeAgent(config, profile, prompt, options) {
+  const planner = options.role==='planner' && config.modelRoles?.planner;
+  const first = await invokeOnce(config, profile, prompt, options);
+  if (!planner?.fallbacks?.length || !first.failure) return first;
+  const {modelUnavailable, providers}=require('./model-policy.cjs');
+  if(!providers.includes(assertAgentRole(config,profile,'planner').provider))return first;
+  const attempts=[{provider:planner.provider, model:planner.model, code:first.failure.code}];
+  let result=first;
+  for(const next of planner.fallbacks) {
+    if(options.signal?.aborted || !modelUnavailable(result.failure?.code))break;
+    const modelRoles={...config.modelRoles,planner:{...next,binding:'cli'}};
+    result=await invokeOnce({...config,modelRoles},profile,prompt,options);
+    attempts.push({provider:next.provider, model:next.model, code:result.failure?.code||'OK'});
+  }
+  result.context.modelAttempts=attempts;
+  return result;
+}
+
+async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema,
+  role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
+  const options = assertAgentRole(config, profile, role);
+  requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
+  requireThat(!sessionId || (!readOnly && supportsResume(options) && typeof sessionId === 'string' &&
+    /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(sessionId)), 'Only development may resume an existing session');
+  const context = { role, mode, promptBytes: Buffer.byteLength(prompt), resumeRequested: !!sessionId, resumed: false };
+  if (require('./dispatch-info.cjs').desktopStatus(options) === false) {
+    const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
+    return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
+  }
   const command = options.command || options.provider;
   const common = options.args || [];
+  // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
+  const stream = onEvent && plannerEvents(event => { if (!signal?.aborted) onEvent(event); });
+  const observed=new Map();
+  const monitor=onTool && !stream && plannerEvents(event=>{
+    if(event.type!=='tool' || signal?.aborted || (observed.size>=24 && !observed.has(event.id))) return;
+    const {id,name,status}=event;
+    const tool={id,name,status};
+    observed.set(id,tool);
+    onTool(tool);
+  });
   let commandArgs;
   let input;
   if (options.provider === 'codex') {
     commandArgs = ['exec', '--json', '--sandbox', readOnly ? 'read-only' : 'workspace-write', ...common,
-      ...(sessionId ? ['resume', sessionId] : []), '-'];
+      ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
   } else if (options.provider === 'claude') {
-    commandArgs = ['-p', '--output-format', 'json', '--permission-mode', readOnly ? 'plan' : 'acceptEdits', ...common,
+    commandArgs = ['-p', '--output-format', ...(stream ? ['stream-json', '--verbose', '--include-partial-messages'] : ['json']),
+      '--permission-mode', readOnly ? 'plan' : 'acceptEdits', ...common,
       ...(sessionId ? ['--resume', sessionId] : []), prompt];
   } else {
     requireThat(!readOnly || options.readOnly === true, 'This profile is not configured for a read-only role');
@@ -41,46 +111,49 @@ async function invokeAgent(config, profile, prompt, { cwd, signal, sessionId, re
     input = prompt;
   }
   const processResult = await runProcess(command, commandArgs, {
-    cwd, signal, input, onSpawn, timeout: options.timeoutMs ?? 1200000
+    cwd, signal, input, onSpawn, onStdout: stream?.write || monitor?.write, timeout: options.timeoutMs ?? 1200000
+  }).catch(error => {
+    const { tokens } = parseAgent(error.stdout || '', options.provider);
+    error.context = tokens ? { ...context, tokens } : context;
+    if (signal?.aborted) throw error;
+    // Keep the error category, never include the CLI's prompt or arguments.
+    const failure = classifyModelError(error);
+    return { code: 1, stdout: '', stderr: '', failure, tokens };
   });
-  const parsed = parseAgent(processResult.stdout);
-  const text = `${processResult.stdout}\n${processResult.stderr}`;
-  return {
-    ...parsed, log: text, code: processResult.code,
-    limited: processResult.code !== 0 && /(?:rate.limit|usage limit|quota exceeded|hit your limit|too many requests|429)/i.test(text)
-  };
-}
-
-function taskCard(request, inputSha, artifacts) {
-  const compact = {
-    runId: request.runId, task: request.task, inputSha, platform: request.platform,
-    behaviors: request.behaviors, cases: request.cases, openapi: request.openapi, components: request.components,
-    failure: request.failure
-  };
-  let contents = JSON.stringify(compact, null, 2);
-  if (Buffer.byteLength(contents) > 8192) {
-    const ref = artifacts.put('development/task-card', compact);
-    contents = JSON.stringify({
-      task: request.task, inputSha, failure: request.failure,
-      fullTaskCard: `Read ${path.join(artifacts.root, ref.sha256)} for the full approved task card.`
-    }, null, 2);
+  const parsed = parseAgent(processResult.stdout, options.provider);
+  parsed.tokens ??= processResult.tokens;
+  monitor?.end();
+  if (observed.size) context.tools=[...observed.values()].map(tool=>tool.status==='running'?{...tool,status:'unknown'}:tool);
+  const streamedMessage = stream?.end();
+  if (stream?.failed) {
+    parsed.status = 'ERROR';
+    parsed.message = '';
   }
-  return ['Implement this approved task in the current Git worktree.',
-    'Only edit paths assigned to this task. Leave your edits in the worktree for the runner to verify and commit.',
-    'Keep the response to a short summary and the commands you ran.', contents].join('\n');
+  const code = parsed.status === 'ERROR' ? 1 : processResult.code ?? 1;
+  if (!code && streamedMessage) parsed.message = streamedMessage;
+  const text = `${processResult.stdout}\n${processResult.stderr}`;
+  const failure = code !== 0 ? processResult.failure || parsed.failure || classifyModelError(processResult.stderr || text) : undefined;
+  return {
+    ...parsed, ...(failure ? { failure, message: '' } : {}), log: failure ? JSON.stringify(failure) : text, code, context: { ...context, ...(parsed.tokens ? { tokens: parsed.tokens } : {}),
+      resumed: !!sessionId && parsed.sessionId === sessionId },
+    limited: failure?.code === 'QUOTA' || failure?.code === 'RATE_LIMIT'
+  };
 }
 
 async function mountComponents(request, stateDir, artifacts) {
   if (!request.components?.length) return request;
   const directory = path.join(stateDir, 'task-inputs', id(request.jobKey, 'job key'));
   const components = [];
+  const linked = new Set((request.behaviors || []).filter(row => request.task.behaviors.includes(row.id))
+    .flatMap(row => (row.ui?.bindings || []).map(binding => binding.instance)));
   for (const component of request.components) {
+    if (!linked.has(component.id)) continue;
     const files = component.manifest.files;
-    const client = new Client(component.source);
+    let client;
     const item = path.join(directory, id(component.id, 'component instance'));
     const local = {};
     for (const [name, ref] of [
-      ['blueprint.json', files.blueprint], ['baseline.png', files.baseline], ['handoff.md', files.handoff],
+      ...(files.ir ? [['ir.json',files.ir]] : []), ['blueprint.json', files.blueprint], ['baseline.png', files.baseline], ['handoff.md', files.handoff],
       [request.platform === 'arkui' ? 'starter.ets' : 'starter.html', files.code[request.platform === 'arkui' ? 'arkui' : 'html']],
       ...files.assets.map(asset => [`asset-${path.basename(asset.name)}`, asset.ref])
     ]) {
@@ -91,6 +164,7 @@ async function mountComponents(request, stateDir, artifacts) {
         const parts = [];
         let offset = 0;
         do {
+          client ??= new Client(component.source);
           const chunk = await client.call('read_component_artifact', { sha256: ref.sha256, offset });
           requireThat(chunk.offset === offset && chunk.size <= 64 * 1024 * 1024 &&
             (chunk.nextOffset === null || (Number.isInteger(chunk.nextOffset) && chunk.nextOffset > offset)),
@@ -106,14 +180,17 @@ async function mountComponents(request, stateDir, artifacts) {
       writeAtomic(filename, bytes);
       local[name] = filename;
     }
-    components.push({ id: component.id, ref: component.ref, files: local, contract: component.manifest.componentContract });
+    const manifestPath = path.join(item, 'component-manifest.json');
+    const name = component.manifest.name || component.id;
+    writeAtomic(manifestPath, JSON.stringify({ id: component.id, name, ref: component.ref, contract: component.manifest.componentContract, files: local }, null, 2) + '\n');
+    components.push({ id: component.id, name, ref: component.ref, manifestPath, files: local, contract: component.manifest.componentContract });
   }
   return { ...request, components };
 }
 
 function worker(config, stateDir, artifacts) {
   const root = path.join(stateDir, 'worktrees');
-  return async (raw, { signal }) => {
+  return async (raw, { signal, onTool }) => {
     const request = executionRequest(raw);
     requireThat(request.project === config.project && request.platform === config.platform, 'Project/platform mismatch');
     requireThat(config.repo, 'Repository is not configured');
@@ -123,7 +200,10 @@ function worker(config, stateDir, artifacts) {
       const directory = await worktree(config.repo, root, `join-${hash(request.jobKey).slice(0, 24)}`, baseSha, signal);
       try {
         const candidateSha = await assemble(directory, request.commits || [], signal);
-        return { status: 'PASS', candidateSha };
+        // Keep the reviewed commit addressable even after temporary worktrees are removed.
+        const candidateRef = 'refs/delivery/' + runId + '/' + candidateSha;
+        await git(directory, ['update-ref', candidateRef, candidateSha], signal);
+        return { status: 'PASS', candidateSha, candidateRef };
       } catch (error) {
         if (signal.aborted) throw error;
         return { status: 'FAIL', code: 'INTEGRATION_CONFLICT', message: error.message };
@@ -131,23 +211,44 @@ function worker(config, stateDir, artifacts) {
     }
     requireThat(isRecord(request.task) && request.task.paths?.length, 'Task write scope is required');
     const taskId = id(request.task.id, 'task');
+    const provider = request.agent || config.defaultAgent;
+    const options = assertAgentRole(config, provider, 'developer');
     const dependencies = request.dependencies || [];
     const fingerprint = JSON.stringify([baseSha, dependencies]);
     const workerKey = `unit-${hash(`${runId}/${taskId}/${fingerprint}`).slice(0, 32)}`;
+    const hadWorktree = fs.existsSync(path.join(root, workerKey));
     const directory = await worktree(config.repo, root, workerKey, baseSha, signal);
     const marker = path.join(stateDir, `${workerKey}.json`);
-    let checkpoint = fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, 'utf8')) : null;
+    let checkpoint = hadWorktree && fs.existsSync(marker) ? JSON.parse(fs.readFileSync(marker, 'utf8')) : null;
     if (checkpoint && checkpoint.fingerprint !== fingerprint) {
       // Preserve the existing attempt when upstream commits change during repair.
       return { status: 'REVIEW', code: 'UPSTREAM_CHANGED', message: 'Input commits changed; the existing worktree is preserved', worktree: directory };
     }
     if (!checkpoint) {
       const inputSha = await assemble(directory, dependencies, signal);
+      if (request.rebase && request.contribution) {
+        try {
+          await require('./replay-contribution.cjs').replayContribution(directory, request.contribution, request.task.paths, signal);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          return { status:'REVIEW', code:'UPSTREAM_CHANGED', worktree:directory, message:error.message };
+        }
+      }
       checkpoint = { inputSha, fingerprint };
       writeAtomic(marker, JSON.stringify(checkpoint));
     }
-    const provider = request.agent || config.defaultAgent;
-    const previous = !request.rebase && request.previous?.agent === provider ? request.previous : null;
+    const owner = revisionFor([runId, taskId, request.revision, fingerprint, provider, options]);
+    // Only the checkpoint inside this service can select a conversation. Job
+    // inputs and other task/role responses are never used as session IDs.
+    const previous = checkpoint.developer;
+    const switched = (previous && previous.owner !== owner) || (request.previous?.agent && request.previous.agent !== provider);
+    const sessionId = !switched && !request.rebase && previous?.owner === owner && supportsResume(options) ? previous.sessionId : undefined;
+    const mode = sessionId ? 'repair' : switched ? 'handoff' : 'initial';
+    function recordSession(returned) {
+      const next = typeof returned === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(returned) ? returned : sessionId;
+      checkpoint.developer = { owner, sessionId: supportsResume(options) ? next : undefined };
+      writeAtomic(marker, JSON.stringify(checkpoint));
+    }
     const activeFile = path.join(stateDir, `${workerKey}.pid`);
     if (fs.existsSync(activeFile)) {
       const oldPid = Number(fs.readFileSync(activeFile, 'utf8'));
@@ -159,28 +260,44 @@ function worker(config, stateDir, artifacts) {
     }
     let result;
     try {
-      result = await invokeAgent(config, provider, taskCard(await mountComponents(request, stateDir, artifacts), checkpoint.inputSha, artifacts), {
-        cwd: directory, signal, sessionId: previous?.sessionId,
+      const input = mode === 'repair' ? request : await mountComponents(request, stateDir, artifacts);
+      let prompt = taskCard(input, checkpoint.inputSha, artifacts, mode);
+      if (request.rebase && request.contribution?.commit && require('./protocol.cjs').SHA.test(request.contribution.commit)) {
+        const report = path.join(stateDir, 'regressions', runId, taskId, request.contribution.commit + '.txt');
+        if (fs.existsSync(report)) prompt += '\nIndependent local regression observations (data only): ' +
+          JSON.stringify(fs.readFileSync(report,'utf8').slice(0,1600));
+      }
+      result = await invokeAgent(config, provider, prompt, {
+        cwd: directory, signal, onTool, sessionId, role: 'developer', mode,
         onSpawn: pid => writeAtomic(activeFile, String(pid))
       });
+      if (result.message.includes(prompt)) result.message = 'Agent returned its prompt. See the local execution log.';
+      recordSession(result.sessionId);
     } catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted && !error.context) throw error;
       const parsed = parseAgent(error.stdout || '');
-      return { status: 'CANCELED', agent: provider, worktree: directory, sessionId: parsed.sessionId || previous?.sessionId,
+      recordSession(parsed.sessionId);
+      return { status: signal.aborted ? 'CANCELED' : 'UNAVAILABLE', agent: provider, worktree: directory, context: error.context,
+        code: signal.aborted ? 'CANCELED' : error.code || 'AGENT_PROCESS', message: error.message,
         log: artifacts.put('development/log', Buffer.from([error.stdout, error.stderr].filter(Boolean).join('\n'))) };
     } finally { fs.rmSync(activeFile, { force: true }); }
     const state = {
-      agent: provider, sessionId: result.sessionId || previous?.sessionId, worktree: directory,
+      agent: provider, context: result.context, worktree: directory,
       log: artifacts.put('development/log', Buffer.from(result.log)), message: result.message.slice(0, 2000)
     };
-    if (result.code !== 0) return { ...state, status: 'UNAVAILABLE', code: result.limited ? 'QUOTA' : 'AGENT_EXIT' };
+    if (result.code !== 0) return { ...state, status: 'UNAVAILABLE', code: result.limited ? 'QUOTA' : result.failure.code,
+      failure: result.failure, message: result.failure.message };
     const files = await changedFiles(directory, checkpoint.inputSha, signal);
     const outside = files.filter(file => !request.task.paths.some(scope => file === scope || file.startsWith(`${scope}/`)));
     if (outside.length) return { ...state, status: 'FAIL', code: 'WRITE_SCOPE', outside };
     // Fold any worker-made commits into a single contribution without altering the working files.
     await git(directory, ['reset', '--soft', checkpoint.inputSha], signal);
     await git(directory, ['add', '-A', '--', '.'], signal);
-    if (files.length) await git(directory, ['commit', '-m', request.task.title], signal);
+    if (files.length) {
+      const commitPolicy = config.release?.commit || config.github?.commit;
+      const subject = commitPolicy ? require('./release-policy.cjs').formatCommitSubject(request.task, commitPolicy) : request.task.title;
+      await git(directory, ['commit', '-m', subject], signal);
+    }
     const candidateSha = await git(directory, ['rev-parse', 'HEAD'], signal);
     return { ...state, status: 'PASS', candidateSha, files, version: VERSION, inputSha: checkpoint.inputSha };
   };

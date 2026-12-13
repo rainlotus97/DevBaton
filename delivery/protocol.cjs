@@ -114,6 +114,10 @@ function missingFunctionalCases(cases, checks) {
   }).map(test => test.id);
 }
 
+function acceptanceKey(run) {
+  return revisionFor([run.id, run.planHash, run.candidateSha, run.evidence, run.round || 1]);
+}
+
 function executionRequest(value, requireCandidate = false) {
   requireThat(isRecord(value) && value.version === VERSION, 'Unsupported execution contract');
   id(value.project, 'project');
@@ -123,7 +127,7 @@ function executionRequest(value, requireCandidate = false) {
   return value;
 }
 
-module.exports = {
+module.exports = { acceptanceKey,
   VERSION, SHA, HASH, PLATFORMS, VERDICTS, requireThat, json, hash, isRecord, id, artifactRef,
   inside, existingInside, writeAtomic, artifacts, revisionFor, evidence, verifyGate, missingFunctionalCases, executionRequest
 };

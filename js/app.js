@@ -21,7 +21,32 @@
   const { buildZip, base64DataUrlToBytes } = ns.ZipBuilder;
   const { measureDomSnapshot, verifyFidelity } = ns.DiffEngine;
 
+  const inStudio = /^(?:\/workflows\/[a-zA-Z][\w-]{0,31})?\/studio\//.test(location.pathname);
+  const binding = inStudio && new URLSearchParams(location.search).get('binding');
+  const embedded = inStudio && parent !== window;
+  const workflow = inStudio ? new URL('../', location.href) : new URL('http://127.0.0.1:4180/');
+  const workflowLink = document.getElementById('openDelivery');
+  if (inStudio) workflowLink.href = workflow.href;
+  document.documentElement.classList.toggle('embedded', embedded);
+  if (inStudio) document.querySelector('#workflowEntry span').hidden = true;
+  const endpoint = (location.protocol === 'file:' ? 'http://127.0.0.1:4173' : location.origin) + '/mcp';
+  document.querySelector('#mcpEndpointBadge code').textContent = endpoint;
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
+  function deliver(bundleId, itemId) {
+    if (embedded) parent.postMessage({ type: 'uiforge:deliver', bundleId, itemId }, location.origin);
+    else {
+      const url = new URL(workflow);
+      url.search = new URLSearchParams({ bundleId, itemId });
+      workflowLink.href = url.href;
+      window.open(url.href, '_blank', 'noopener,noreferrer');
+      setStatus('组件已归档。若浏览器未打开新页面，请点击上方「打开交付工作台」。');
+    }
+  }
+
   const state = {
+    dirty: false,
+    metaDirty: false,
+    saving: false,
     rawSvg: '',
     l1Scene: null,
     hydratedIrDoc: null,
@@ -92,6 +117,7 @@
     selTargetBundle: document.getElementById('selTargetBundle'),
     inpNewReqTitle: document.getElementById('inpNewReqTitle'),
     inpNewReqLink: document.getElementById('inpNewReqLink'),
+    btnSaveAndDeliver: document.getElementById('btnSaveAndDeliver'),
     btnSaveToRequirement: document.getElementById('btnSaveToRequirement'),
     btnSaveAsNewItem: document.getElementById('btnSaveAsNewItem'),
     lblSavedReqCount: document.getElementById('lblSavedReqCount'),
@@ -370,15 +396,13 @@
     const crops = await renderOcrGlyphCrops(state.hydratedIrDoc);
     if (crops.length === 0 || runToken !== state.parseToken) return;
 
-    const endpoints = window.location.protocol === 'file:'
-      ? ['http://127.0.0.1:4173/api/ocr']
-      : ['/api/ocr'];
+    const endpoints = [getApiBase() + '/api/ocr'];
 
     for (const url of endpoints) {
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
-        const resp = await fetch(url, {
+        const resp = await studioFetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ items: crops }),
@@ -404,11 +428,12 @@
       } catch (_) { }
     }
     if (runToken === state.parseToken) {
-      setStatus(`IR2 v2.2 构建完成（来源：${platform}）：${s.gridNodes} Grid、${s.assetCount} 资产、${s.tokenCount} Tokens（提示：启动 npm run dev 可自动识别转曲文字为原生文本）。`);
+      setStatus(`IR2 v2.2 构建完成（来源：${platform}）：${s.gridNodes} Grid、${s.assetCount} 资产、${s.tokenCount} Tokens（转曲文字未能自动识别，可在高级工具中回填）。`);
     }
   }
 
   function runPipeline() {
+    state.dirty = true;
     const raw = els.svgInput.value.trim();
     if (!raw.includes('<svg')) {
       setStatus('未检测到有效的 <svg> 标签。');
@@ -459,11 +484,12 @@
   };
 
   function resetDocument() {
+    state.dirty = false;
+    state.parseToken++;
     state.rawSvg = '';
     state.l1Scene = null;
     state.hydratedIrDoc = null;
     state.irDoc = null;
-    state.parseToken = (state.parseToken || 0) + 1;
     els.svgInput.value = '';
     els.jsonOutput.value = '';
     if (els.origPreview) els.origPreview.innerHTML = '';
@@ -613,6 +639,7 @@
     }
     try {
       const patch = JSON.parse(els.patchInput.value.trim());
+      state.dirty = true;
       const calibrated = await calibrateOutlinedTextTypography(state.hydratedIrDoc, patch);
       const { doc, updatedCount } = applyVlmPatch(state.hydratedIrDoc, calibrated);
       state.hydratedIrDoc = doc;
@@ -780,6 +807,7 @@
       if (node.children) node.children.forEach(walkAndUpdate);
     }
 
+    state.dirty = true;
     walkAndUpdate(state.hydratedIrDoc.root);
     recomputeAndRender();
     saveDraft();
@@ -788,12 +816,17 @@
   };
 
   // --- 3. Two-Page Navigation, Draft Persistence, Reset & Requirement Tree ---
-  const DRAFT_KEY = 'ui-forge:draft-v1';
+  const DRAFT_KEY = 'ui-forge:draft-v1' + (inStudio && workflow.pathname !== '/' ? ':' + workflow.pathname : '');
+
+  function studioFetch(url, options = {}) {
+    if (binding) options.headers = { ...options.headers, 'X-UIForge-Project': binding };
+    return fetch(url, options);
+  }
 
   function getApiBase() {
     return (typeof window !== 'undefined' && window.location?.protocol === 'file:')
       ? 'http://127.0.0.1:4173'
-      : '';
+      : (inStudio ? new URL('.', location.href).pathname.slice(0, -1) : '');
   }
 
   function saveDraft() {
@@ -812,6 +845,8 @@
   }
 
   function switchPage(pageName) {
+    if (!['workbench', 'requirements'].includes(pageName)) return;
+    if (embedded && state.activePage !== pageName) parent.postMessage({ type: 'uiforge:page', page: pageName }, location.origin);
     state.activePage = pageName;
     document.querySelectorAll('.page-tab').forEach(b => {
       b.classList.toggle('active', b.dataset.page === pageName);
@@ -826,13 +861,17 @@
     }
   }
 
+  if (embedded) window.addEventListener('message', event => {
+    if (event.source !== parent || event.origin !== location.origin || event.data?.type !== 'uiforge:navigate') return;
+    switchPage(event.data.page);
+  });
+
   document.querySelectorAll('.page-tab').forEach(btn => {
     btn.onclick = () => switchPage(btn.dataset.page);
   });
 
   document.getElementById('mcpEndpointBadge').onclick = () => {
-    navigator.clipboard?.writeText('http://127.0.0.1:4173/mcp')
-      .then(() => setStatus('已复制 MCP 地址：http://127.0.0.1:4173/mcp'));
+    navigator.clipboard?.writeText(endpoint).then(() => setStatus('已复制 MCP 地址 ' + endpoint));
   };
 
   function toggleNewReqInputs() {
@@ -845,15 +884,26 @@
     saveDraft();
   };
 
-  [els.inpItemName, els.inpItemNotes, els.inpNewReqTitle, els.inpNewReqLink, els.selExportLang].forEach(el => {
-    if (el) el.addEventListener('input', saveDraft);
+  [els.svgInput, els.inpItemName, els.inpItemNotes, els.inpNewReqTitle, els.inpNewReqLink, els.selExportLang].forEach(el => {
+    el.addEventListener('input', () => {
+      state.dirty = true;
+      if (el === els.svgInput) state.parseToken++;
+      saveDraft();
+    });
   });
-  els.svgInput.addEventListener('input', saveDraft);
+  els.reqDetailForm.addEventListener('input', () => { state.metaDirty = true; });
+  if (embedded) window.hasUnsavedStudioEdits = () => state.dirty || state.metaDirty || state.saving;
+  if (embedded) window.addEventListener('beforeunload', event => {
+    if (window.hasUnsavedStudioEdits()) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
 
   function updateSaveButtonMode() {
     const isEditingExisting = Boolean(state.activeEditingItemId);
     if (els.btnSaveToRequirement) {
-      els.btnSaveToRequirement.textContent = isEditingExisting ? '💾 更新当前组件' : '💾 保存到需求';
+      els.btnSaveToRequirement.textContent = isEditingExisting ? '更新当前组件' : '保存到归档';
     }
     if (els.btnSaveAsNewItem) {
       els.btnSaveAsNewItem.classList.toggle('hidden', !isEditingExisting);
@@ -861,6 +911,8 @@
   }
 
   document.getElementById('btnResetWorkspace').onclick = () => {
+    state.dirty = false;
+    state.parseToken++;
     state.rawSvg = '';
     state.l1Scene = null;
     state.hydratedIrDoc = null;
@@ -923,12 +975,13 @@
 
   function syncBundleDropdown() {
     const prev = els.selTargetBundle.value;
-    const opts = ['<option value="__new__">+ 新建需求</option>'];
+    const opts = [new Option('+ 新建需求', '__new__')];
     for (const b of state.mcpBundles) {
-      opts.push(`<option value="${b.id}">[${b.shortId}] ${b.title} (${b.items?.length || 0}项)</option>`);
+      opts.push(new Option('[' + b.shortId + '] ' + b.title + ' (' + (b.items?.length || 0) + '项)', b.id));
     }
-    els.selTargetBundle.innerHTML = opts.join('');
-    if (prev && state.mcpBundles.some(b => b.id === prev)) {
+    els.selTargetBundle.replaceChildren(...opts);
+    if (prev === '__new__') els.selTargetBundle.value = prev;
+    else if (prev && state.mcpBundles.some(b => b.id === prev)) {
       els.selTargetBundle.value = prev;
     } else if (state.activeEditingBundleId && state.mcpBundles.some(b => b.id === state.activeEditingBundleId)) {
       els.selTargetBundle.value = state.activeEditingBundleId;
@@ -939,6 +992,8 @@
   }
 
   function renderRequirementDetail(bundle) {
+    if (state.metaDirty && bundle?.id === state.selectedReqId) return;
+    state.metaDirty = false;
     if (!bundle) {
       els.lblDetailShortId.textContent = '未选择需求';
       els.reqDetailEmpty.classList.remove('hidden');
@@ -954,7 +1009,7 @@
     els.detReqLang.value = bundle.targetLang || 'html';
     els.detReqStatus.value = bundle.status || 'pending';
     els.detReqNotes.value = bundle.notes || '';
-    els.agentTipText.innerHTML = `在 Antigravity / Claude / Codex 中直接说：“请通过 <code>ui-forge</code> 读取并实现需求 <code>${bundle.shortId}</code>”（无需复制任何代码或文案）。`;
+    els.agentTipText.textContent = '从组件旁选择「用于交付」，即可将组件快照加入交付草案。归档 ID ' + bundle.shortId;
   }
 
   function renderRequirementsTree() {
@@ -976,26 +1031,27 @@
         : (b.items || []).map((it, idx) => (
             `<div class="req-tree-child">` +
               `<div>` +
-                `<strong>${idx + 1}. ${it.name}</strong>` +
-                `<span style="color:#57606a;margin-left:6px;">(${it.targetLang || b.targetLang}${it.viewport ? ` · ${Math.round(it.viewport.width)}×${Math.round(it.viewport.height)}` : ''})</span>` +
-                (it.notes ? `<div style="color:#57606a;font-size:11px;">备注：${it.notes}</div>` : '') +
+                `<strong>${idx + 1}. ${escape(it.name)}</strong>` +
+                `<span style="color:#57606a;margin-left:6px;">(${escape(it.targetLang || b.targetLang)}${it.viewport ? ` · ${Math.round(it.viewport.width)}×${Math.round(it.viewport.height)}` : ''})</span>` +
+                (it.notes ? `<div style="color:#57606a;font-size:11px;">备注：${escape(it.notes)}</div>` : '') +
               `</div>` +
-              `<div style="display:flex;gap:4px;">` +
-                `<button class="mini" data-load-item="${b.id}::${it.id}">在工作台打开</button>` +
-                `<button class="mini" data-remove-item="${b.id}::${it.id}" style="color:#cf222e;">移除</button>` +
+              `<div class="archive-actions">` +
+                `<button class="mini primary" data-deliver-item="${escape(b.id)}::${escape(it.id)}">用于交付</button>` +
+                `<button class="mini" data-load-item="${escape(b.id)}::${escape(it.id)}">在工作台打开</button>` +
+                `<button class="mini" data-remove-item="${escape(b.id)}::${escape(it.id)}" style="color:#cf222e;">移除</button>` +
               `</div>` +
             `</div>`
           )).join('');
 
       return (
-        `<div class="req-tree-node ${selected ? 'selected' : ''}" data-bundle-id="${b.id}">` +
-          `<div class="req-tree-parent" data-toggle-bundle="${b.id}">` +
+        `<div class="req-tree-node ${selected ? 'selected' : ''}" data-bundle-id="${escape(b.id)}">` +
+          `<div class="req-tree-parent" tabindex="0" role="button" aria-expanded="${expanded}" data-toggle-bundle="${escape(b.id)}">` +
             `<div class="req-tree-title-row">` +
               `<span>${expanded ? '▾' : '▸'}</span>` +
-              `<span class="short-id-pill" data-copy-shortid="${b.shortId}" title="点击复制需求ID">${b.shortId}</span>` +
-              `<strong>${b.title}</strong>` +
-              `<span class="badge">${statusLabel[b.status] || b.status}</span>` +
-              `<span style="color:#57606a;font-size:11.5px;">${b.items?.length || 0} 个组件 · ${b.targetLang}</span>` +
+              `<span class="short-id-pill" data-copy-shortid="${escape(b.shortId)}" title="点击复制需求ID">${escape(b.shortId)}</span>` +
+              `<strong>${escape(b.title)}</strong>` +
+              `<span class="badge">${escape(statusLabel[b.status] || b.status)}</span>` +
+              `<span style="color:#57606a;font-size:11.5px;">${b.items?.length || 0} 个组件 · ${escape(b.targetLang)}</span>` +
             `</div>` +
             `<span style="font-size:11px;color:#57606a;">${b.reqLink ? '🔗 已关联需求' : ''}</span>` +
           `</div>` +
@@ -1013,8 +1069,12 @@
     });
 
     els.reqTreeList.querySelectorAll('[data-toggle-bundle]').forEach(row => {
+      row.onkeydown = event => {
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); row.click(); }
+      };
       row.onclick = () => {
         const id = row.getAttribute('data-toggle-bundle');
+        if (id !== state.selectedReqId && state.metaDirty && !confirm('切换后会丢弃未保存的归档信息，是否继续？')) return;
         if (state.expandedBundleIds.has(id)) state.expandedBundleIds.delete(id);
         else state.expandedBundleIds.add(id);
         const found = state.mcpBundles.find(b => b.id === id);
@@ -1023,14 +1083,20 @@
       };
     });
 
+    els.reqTreeList.querySelectorAll('[data-deliver-item]').forEach(btn => {
+      btn.onclick = () => deliver(...btn.dataset.deliverItem.split('::'));
+    });
     els.reqTreeList.querySelectorAll('[data-load-item]').forEach(btn => {
       btn.onclick = async (e) => {
         e.stopPropagation();
+        if (state.saving || (state.dirty && !confirm('打开此组件会替换当前未保存的画布，是否继续？'))) return;
         const [bundleId, itemId] = btn.getAttribute('data-load-item').split('::');
         try {
-          const resp = await fetch(`${getApiBase()}/api/mcp/bundles/item-load?bundleId=${encodeURIComponent(bundleId)}&itemId=${encodeURIComponent(itemId)}`);
+          const resp = await studioFetch(`${getApiBase()}/api/mcp/bundles/item-load?bundleId=${encodeURIComponent(bundleId)}&itemId=${encodeURIComponent(itemId)}`);
           const data = await resp.json();
           if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+          if (!data.rawSvg) throw new Error('归档中缺少 SVG 源码');
+          state.parseToken++;
           state.activeEditingBundleId = bundleId;
           state.activeEditingItemId = itemId;
           state.loadedItemSvg = data.rawSvg || null;
@@ -1054,9 +1120,12 @@
             runPipeline();
           }
           syncBundleDropdown();
+          els.selTargetBundle.value = bundleId;
+          toggleNewReqInputs();
+          state.dirty = false;
           saveDraft();
           switchPage('workbench');
-          setStatus(`已载入组件「${data.item.name}」到工作台，修改后点击「💾 保存到需求」即可更新。`);
+          setStatus(`已载入组件「${data.item.name}」到工作台，修改后可更新或另存为新组件。`);
         } catch (err) {
           setStatus(`载入组件失败：${err.message}`);
         }
@@ -1066,8 +1135,9 @@
     els.reqTreeList.querySelectorAll('[data-remove-item]').forEach(btn => {
       btn.onclick = async (e) => {
         e.stopPropagation();
+        if (!confirm('确定从归档中移除此组件？')) return;
         const [bundleId, itemId] = btn.getAttribute('data-remove-item').split('::');
-        await fetch(`${getApiBase()}/api/mcp/bundles/item?bundleId=${encodeURIComponent(bundleId)}&itemId=${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+        await studioFetch(`${getApiBase()}/api/mcp/bundles/item?bundleId=${encodeURIComponent(bundleId)}&itemId=${encodeURIComponent(itemId)}`, { method: 'DELETE' });
         await refreshRequirementsList();
       };
     });
@@ -1075,7 +1145,7 @@
 
   async function refreshRequirementsList() {
     try {
-      const resp = await fetch(`${getApiBase()}/api/mcp/bundles`);
+      const resp = await studioFetch(`${getApiBase()}/api/mcp/bundles`);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       state.mcpBundles = Array.isArray(data.bundles) ? data.bundles : [];
@@ -1086,22 +1156,28 @@
         const cur = state.mcpBundles.find(b => b.id === state.selectedReqId);
         renderRequirementDetail(cur || null);
       }
-    } catch (_) {
-      // Service offline
+    } catch (error) {
+      setStatus('暂时无法读取归档，请检查服务并刷新。' + error.message);
     }
   }
 
-  async function saveCurrentItem(forceNew = false) {
-    if (!state.irDoc || !state.l1Scene) {
+  async function saveCurrentItem(forceNew = false, forDelivery = false) {
+    if (state.saving) return;
+    if (!state.irDoc || !state.l1Scene || els.svgInput.value.trim() !== state.rawSvg) {
       setStatus('请先解析 SVG 生成 IR2，再保存到需求。');
       return;
     }
+    const controls = [els.btnSaveToRequirement, els.btnSaveAndDeliver, els.btnSaveAsNewItem];
+    const version = state.parseToken;
+    state.saving = true;
+    controls.forEach(button => { button.disabled = true; });
     try {
       const targetVal = els.selTargetBundle.value;
       const bundleId = targetVal === '__new__' ? null : targetVal;
-      const isDifferentBundle = bundleId && state.activeEditingBundleId && bundleId !== state.activeEditingBundleId;
+      const isDifferentBundle = state.activeEditingBundleId && bundleId !== state.activeEditingBundleId;
       const item = await buildCurrentItemPayload(forceNew || isDifferentBundle);
-      const resp = await fetch(`${getApiBase()}/api/mcp/bundles/item`, {
+      if (version !== state.parseToken) throw new Error('画布已更改，请重新解析后保存');
+      const resp = await studioFetch(`${getApiBase()}/api/mcp/bundles/item`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1117,6 +1193,11 @@
       const data = await resp.json();
       if (!resp.ok || !data.ok) throw new Error(data.error || `HTTP ${resp.status}`);
 
+      if (version !== state.parseToken) {
+        setStatus('已保存上一版组件，当前画布的更新尚未保存。');
+        return;
+      }
+      state.dirty = false;
       // Keep activeEditingItemId null after saving a new item so subsequent SVGs append instead of overwriting!
       if (forceNew || !state.activeEditingItemId || isDifferentBundle) {
         state.activeEditingItemId = null;
@@ -1124,23 +1205,30 @@
       }
       state.activeEditingBundleId = data.bundle.id;
       state.expandedBundleIds.add(data.bundle.id);
+      if (!state.metaDirty) state.selectedReqId = data.bundle.id;
       updateSaveButtonMode();
       await refreshRequirementsList();
       els.selTargetBundle.value = data.bundle.id;
       toggleNewReqInputs();
       saveDraft();
-      setStatus(`💾 已保存「${item.name}」到需求 [${data.bundle.shortId}] ${data.bundle.title}（当前共 ${data.bundle.items?.length || 1} 个组件）。`);
+      setStatus(`已保存「${item.name}」到需求 [${data.bundle.shortId}] ${data.bundle.title}（当前共 ${data.bundle.items?.length || 1} 个组件）。`);
+      if (forDelivery) deliver(data.bundle.id, item.id);
     } catch (err) {
-      setStatus(`保存失败（请确认已启动 npm run dev）：${err.message}`);
+      setStatus('保存失败。' + err.message);
+    } finally {
+      state.saving = false;
+      controls.forEach(button => { button.disabled = false; });
     }
   }
 
+  els.btnSaveAndDeliver.onclick = () => saveCurrentItem(false, true);
   els.btnSaveToRequirement.onclick = () => saveCurrentItem(false);
   els.btnSaveAsNewItem.onclick = () => saveCurrentItem(true);
 
   document.getElementById('btnCreateEmptyReq').onclick = async () => {
+    if (state.metaDirty && !confirm('新建需求会丢弃未保存的归档信息，是否继续？')) return;
     try {
-      const resp = await fetch(`${getApiBase()}/api/mcp/bundles`, {
+      const resp = await studioFetch(`${getApiBase()}/api/mcp/bundles`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1152,6 +1240,7 @@
       const data = await resp.json();
       if (data.ok && data.bundle) {
         state.expandedBundleIds.add(data.bundle.id);
+        state.metaDirty = false;
         state.selectedReqId = data.bundle.id;
         await refreshRequirementsList();
       }
@@ -1166,7 +1255,7 @@
   document.getElementById('btnSaveReqMeta').onclick = async () => {
     if (!state.selectedReqId) return;
     try {
-      const resp = await fetch(`${getApiBase()}/api/mcp/bundles/meta`, {
+      const resp = await studioFetch(`${getApiBase()}/api/mcp/bundles/meta`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1180,6 +1269,7 @@
       });
       const data = await resp.json();
       if (data.ok) {
+        state.metaDirty = false;
         await refreshRequirementsList();
         setStatus(`已更新需求 [${data.bundle.shortId}] 信息。`);
       }
@@ -1189,8 +1279,9 @@
   };
 
   document.getElementById('btnDeleteReq').onclick = async () => {
-    if (!state.selectedReqId) return;
-    await fetch(`${getApiBase()}/api/mcp/bundles?id=${encodeURIComponent(state.selectedReqId)}`, { method: 'DELETE' });
+    if (!state.selectedReqId || !confirm('确定删除该归档及全部组件？')) return;
+    state.metaDirty = false;
+    await studioFetch(`${getApiBase()}/api/mcp/bundles?id=${encodeURIComponent(state.selectedReqId)}`, { method: 'DELETE' });
     state.selectedReqId = null;
     renderRequirementDetail(null);
     await refreshRequirementsList();

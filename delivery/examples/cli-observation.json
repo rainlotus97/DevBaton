@@ -1,0 +1,376 @@
+{
+  "independent": {
+    "sourceRun": "run-9d5fe12bf7258145f5a24879",
+    "title": "Isolated workbench CLI check",
+    "phase": "awaiting_acceptance",
+    "revision": "1564fc3e55275811faaea6d7d0ab58e70203cd723ba78934be17ed88f04185ff",
+    "round": 1,
+    "requiredChecks": [
+      "build",
+      "functional",
+      "qa",
+      "review"
+    ],
+    "modelAttempts": [
+      {
+        "effort": "low",
+        "index": 0,
+        "model": "gpt-6.1-terra",
+        "provider": "codex",
+        "role": "developer",
+        "round": 1,
+        "status": "PASS",
+        "unit": "save"
+      },
+      {
+        "effort": "low",
+        "index": 0,
+        "model": "gpt-6-luna",
+        "provider": "codex",
+        "role": "qa",
+        "round": 1,
+        "status": "PASS",
+        "unit": null
+      },
+      {
+        "effort": "medium",
+        "index": 0,
+        "model": "gpt-6.2-sol",
+        "provider": "codex",
+        "role": "review",
+        "round": 1,
+        "status": "PASS",
+        "unit": null
+      }
+    ],
+    "platform": "web",
+    "profile": "local",
+    "order": [
+      "save"
+    ],
+    "paused": false,
+    "candidateSha": "4bd2f2080447a5e3cba3d253a528cbfccb40d8e8",
+    "units": {
+      "save": {
+        "state": "PASS",
+        "repairs": 0,
+        "attempts": [
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 1326
+              }
+            }
+          }
+        ]
+      }
+    },
+    "tasks": [
+      {
+        "id": "save",
+        "title": "Change only the success message in host.cjs. Keep the existing API, labels and data-testid, no commit.",
+        "dependsOn": [],
+        "paths": [
+          "host.cjs"
+        ]
+      }
+    ],
+    "evidence": [
+      {
+        "check": "build",
+        "status": "PASS"
+      },
+      {
+        "check": "functional",
+        "status": "PASS"
+      },
+      {
+        "check": "qa",
+        "status": "PASS"
+      },
+      {
+        "check": "review",
+        "status": "PASS"
+      }
+    ],
+    "stageAttempts": [
+      {
+        "stage": "integrate",
+        "status": "PASS",
+        "round": 1
+      },
+      {
+        "stage": "test",
+        "status": "PASS",
+        "round": 1
+      },
+      {
+        "stage": "review",
+        "status": "PASS",
+        "round": 1
+      }
+    ]
+  },
+  "repair": {
+    "sourceRun": "run-4c538f848aaff96a5d58e97d",
+    "title": "Agent 与模型管理中心",
+    "phase": "complete",
+    "revision": "ddcb00f9ded5021a043783a07b697514b598d86d24595c49047218ecf4d3fc75",
+    "round": 2,
+    "requiredChecks": [
+      "standards",
+      "performance",
+      "memory",
+      "build",
+      "functional",
+      "qa",
+      "review"
+    ],
+    "platform": "web",
+    "profile": "local",
+    "order": [
+      "T01",
+      "T02",
+      "T03",
+      "T04"
+    ],
+    "paused": false,
+    "candidateSha": "d37f0c3922bb51ca3ac8fdeb8603c5b93d4914cd",
+    "units": {
+      "T01": {
+        "state": "PASS",
+        "repairs": 1,
+        "attempts": [
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 1799
+              }
+            }
+          },
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": true,
+                "mode": "repair",
+                "promptBytes": 1408
+              }
+            }
+          }
+        ]
+      },
+      "T02": {
+        "state": "PASS",
+        "repairs": 0,
+        "attempts": [
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 1711
+              }
+            }
+          }
+        ]
+      },
+      "T03": {
+        "state": "PASS",
+        "repairs": 0,
+        "attempts": [
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 1575
+              }
+            }
+          }
+        ]
+      },
+      "T04": {
+        "state": "PASS",
+        "repairs": 0,
+        "attempts": [
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 2561
+              }
+            }
+          },
+          {
+            "result": {
+              "status": "PASS",
+              "context": {
+                "role": "developer",
+                "resumed": false,
+                "mode": "initial",
+                "promptBytes": 2561
+              }
+            }
+          }
+        ]
+      }
+    },
+    "tasks": [
+      {
+        "id": "T01",
+        "title": "角色策略与错误分类",
+        "dependsOn": [],
+        "paths": [
+          "delivery/model-policy.cjs",
+          "delivery/worker.cjs",
+          "delivery/agents.cjs",
+          "delivery/planning.cjs",
+          "delivery/review.cjs",
+          "delivery/testing.cjs",
+          "tests/model-policy.test.js",
+          "tests/delivery-runner.test.js",
+          "tests/delivery-quality.test.js",
+          "tests/delivery-planning.test.js",
+          "tests/delivery-planner-events.test.js"
+        ]
+      },
+      {
+        "id": "T02",
+        "title": "工作台 · Agent 与模型",
+        "dependsOn": [],
+        "paths": [
+          "delivery/desktop/card.html",
+          "delivery/desktop/model-center.js",
+          "delivery/desktop/workbench.css",
+          "delivery/desktop/workbench.js"
+        ]
+      },
+      {
+        "id": "T03",
+        "title": "黑盒自动化与异常验证",
+        "dependsOn": [],
+        "paths": [
+          "tests/model-center.test.js"
+        ]
+      },
+      {
+        "id": "T04",
+        "title": "项目策略存储、调度集成与回归",
+        "dependsOn": [
+          "T01",
+          "T02",
+          "T03"
+        ],
+        "paths": [
+          "delivery/desktop.cjs",
+          "delivery/desktop/projects.cjs",
+          "delivery/desktop/setup.cjs",
+          "delivery/model-store.cjs",
+          "delivery/plan.cjs",
+          "delivery/server.cjs",
+          "delivery/runner.cjs",
+          "delivery/examples/model-center-host.cjs",
+          "delivery/examples/local-pilot.cjs",
+          "delivery/examples/web.local.yaml",
+          "tests/model-integration.test.js",
+          "docs/guide.md",
+          "docs/guide.zh-CN.md",
+          "delivery/README.md",
+          "README.md",
+          "README.zh-CN.md",
+          "delivery/desktop/flow.js",
+          "delivery/desktop/delivery.js",
+          "delivery/desktop/overview.cjs",
+          "delivery/cli.cjs"
+        ]
+      }
+    ],
+    "evidence": [
+      {
+        "check": "standards",
+        "status": "PASS"
+      },
+      {
+        "check": "performance",
+        "status": "PASS"
+      },
+      {
+        "check": "memory",
+        "status": "PASS"
+      },
+      {
+        "check": "build",
+        "status": "PASS"
+      },
+      {
+        "check": "functional",
+        "status": "PASS"
+      },
+      {
+        "check": "qa",
+        "status": "PASS"
+      },
+      {
+        "check": "review",
+        "status": "PASS"
+      }
+    ],
+    "stageAttempts": [
+      {
+        "stage": "preflight",
+        "status": "PASS",
+        "round": 1
+      },
+      {
+        "stage": "integrate",
+        "status": "PASS",
+        "round": 1
+      },
+      {
+        "stage": "test",
+        "status": "PASS",
+        "round": 1
+      },
+      {
+        "stage": "review",
+        "status": "FAIL",
+        "round": 1
+      },
+      {
+        "stage": "integrate",
+        "status": "PASS",
+        "round": 2
+      },
+      {
+        "stage": "test",
+        "status": "PASS",
+        "round": 2
+      },
+      {
+        "stage": "review",
+        "status": "PASS",
+        "round": 2
+      }
+    ],
+    "decision": {
+      "action": "local"
+    }
+  }
+}

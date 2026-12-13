@@ -10,15 +10,17 @@ const { parseArgs } = require('node:util');
 const { setTimeout: delay } = require('node:timers/promises');
 const { git } = require('../git.cjs');
 const { body, Client, send } = require('../mcp.cjs');
+const { revisionFor, writeAtomic } = require('../protocol.cjs');
 const { drafts } = require('./demo/draft.cjs');
 
-const { values } = parseArgs({ options: { port: { type: 'string', default: '4180' }, auto: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { workspace: { type: 'boolean' }, stop: { type: 'boolean' }, config: { type: 'string', short: 'c' }, port: { type: 'string', default: '4180' }, auto: { type: 'boolean' } } });
 const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('请使用 --port 指定有效的端口');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ir2-demo-'));
-const repo = path.join(root, 'project');
-const remote = path.join(root, 'local-remote.git');
+const persistent = values.workspace;
+const root = persistent ? path.resolve(process.env.UI_FORGE_DEMO_DIR || path.join(__dirname, '../../.delivery-state/workbench'))
+  : fs.mkdtempSync(path.join(os.tmpdir(), 'ir2-demo-'));
 const configFile = path.join(root, 'project.json');
+const desktop = require('../desktop/endpoint.cjs');
 const environment = { ...process.env, IR2_DEMO_RELEASE_GRANT: randomUUID(), IR2_DEMO_API_TOKEN: randomUUID() };
 const children = new Set();
 let github;
@@ -31,8 +33,10 @@ function shutdown() {
   github?.closeAllConnections();
   children.forEach(child => child.kill());
 }
-process.on('SIGINT', shutdown);
-process.on('SIGTERM', shutdown);
+if (!persistent) {
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
 process.on('exit', shutdown);
 
 async function stage(name, listen = 0) {
@@ -52,20 +56,67 @@ async function stage(name, listen = 0) {
   });
 }
 
-async function portForBrowser() {
-  const socket = http.createServer();
-  socket.listen(0, '127.0.0.1');
-  await once(socket, 'listening');
-  const selected = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  return selected;
+function repositoryRoot(saved) {
+  if (saved) {
+    const dir = path.dirname(saved.repo);
+    if (saved.project !== 'alert-settings-demo' || saved.repo !== path.join(dir, 'project') ||
+        (dir !== root && !(path.dirname(dir) === root && /^bootstrap-[a-zA-Z0-9]{6}$/.test(path.basename(dir))))) {
+      throw new Error('无法确认演练项目目录。请检查 UI_FORGE_DEMO_DIR 和 project.json。');
+    }
+    return dir;
+  }
+  if (fs.existsSync(path.join(root, 'state'))) {
+    throw new Error('已有演练记录但缺少 project.json。请恢复配置，或用 UI_FORGE_DEMO_DIR 指定新的演练目录。');
+  }
+  if (!['project', 'local-remote.git'].some(name => fs.existsSync(path.join(root, name)))) return root;
+  // An interrupted first launch may leave a partially initialized checkout.
+  // Never overwrite it or push to an existing bare repository.
+  const dir = fs.mkdtempSync(path.join(root, 'bootstrap-'));
+  console.warn('已保留原目录中的文件，改在新目录初始化演练仓库 ' + dir);
+  return dir;
+}
+
+async function checkRemote(repo, remote) {
+  const url = await git(repo, ['remote', 'get-url', '--push', '--all', 'origin']);
+  if (!path.isAbsolute(url) || /[\r\n]/.test(url) || path.resolve(url) !== remote ||
+      !fs.lstatSync(remote, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('演练已停止。origin 必须只指向本机演练仓库 ' + remote);
+  }
+  return url;
+}
+
+function demoGrant() {
+  // Pending release requests must still verify after restarting the workbench.
+  const file = path.join(root, '.demo-grant');
+  if (!fs.existsSync(file)) {
+    const tmp = file + '.' + randomUUID();
+    fs.writeFileSync(tmp, randomUUID(), { flag: 'wx', mode: 0o600 });
+    fs.renameSync(tmp, file);
+  }
+  const value = fs.readFileSync(file, 'utf8');
+  if (!/^[0-9a-f-]{36}$/.test(value)) throw new Error('演练授权文件异常，请恢复 ' + file);
+  return value;
+}
+
+async function listenLocal(server, requested, internal) {
+  if (internal && requested && requested === port) {
+    throw new Error('工作台与' + internal + '共用端口 ' + port + '。请用 npm start -- --port 指定其他工作台端口。');
+  }
+  server.listen(requested, '127.0.0.1');
+  try { await once(server, 'listening'); }
+  catch (error) {
+    if (error.code !== 'EADDRINUSE' || !internal) throw error;
+    throw new Error(internal + '端口 ' + requested + ' 已被占用。请释放该端口后重新启动，或用 UI_FORGE_DEMO_DIR 指定新的演练目录。');
+  }
+  return server.address().port;
 }
 
 const encode = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-async function localPullRequests() {
-  const prs = [];
+async function localPullRequests(remote, listen = 0) {
+  const file = path.join(root, 'local-pull-requests.json');
+  const prs = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
   const base = '/repos/demo/alert-settings/pulls';
-  function save() { fs.writeFileSync(path.join(root, 'local-pull-requests.json'), JSON.stringify(prs, null, 2)); }
+  function save() { writeAtomic(file, JSON.stringify(prs, null, 2)); }
   github = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     try {
@@ -104,42 +155,132 @@ async function localPullRequests() {
       return send(res, 404, { message: 'Not found' });
     } catch (error) { return send(res, 500, { message: error.message }); }
   });
-  github.listen(0, '127.0.0.1');
-  await once(github, 'listening');
-  return `http://127.0.0.1:${github.address().port}`;
+  return 'http://127.0.0.1:' + await listenLocal(github, listen, '模拟 PR 服务');
+}
+
+async function demoPorts(saved, remote) {
+  // Keep the three ports distinct, including when the OS assigns them.
+  const panel = http.createServer(), browser = http.createServer();
+  try {
+    if (port) await listenLocal(panel, port);
+    const browserPort = await listenLocal(browser, saved ? Number(new URL(saved.checks.functional.origin).port) : 0, '演练测试服务');
+    const api = await localPullRequests(remote, saved ? Number(new URL(saved.github.api).port) : 0);
+    return { browserPort, api };
+  } finally {
+    panel.close();
+    browser.close();
+  }
+}
+
+async function seedDraft(client, original, evolved) {
+  const seed = path.join(root, 'seed.json');
+  if (fs.existsSync(seed)) return;
+  // The process may have stopped between creating the two revisions and
+  // recording their ID. Only advance the exact, untouched demo baseline.
+  const { drafts } = await client.call('list_drafts');
+  let first;
+  for (const entry of drafts) {
+    if (entry.baseSha !== original.baseSha) continue;
+    const revision = await client.call('get_draft', { draftId: entry.id, version: 1 });
+    if (revisionFor(revision.draft) !== revisionFor(original)) continue;
+    first = entry;
+    break;
+  }
+  const draftId = first?.id || (await client.call('create_draft', { draft: original })).draftId;
+  if (!first || first.version === 1) await client.call('update_draft', { draftId, version: 1, draft: evolved });
+  writeAtomic(seed, JSON.stringify({ draftId }));
 }
 
 async function main() {
-  fs.mkdirSync(repo);
-  fs.copyFileSync(path.join(__dirname, 'demo', 'host.cjs'), path.join(repo, 'host.cjs'));
-  fs.writeFileSync(path.join(repo, 'delivery-options.json'), '{"sendRevision":false,"checkRevision":false}\n');
-  await git(repo, ['init', '-b', 'main']);
-  await git(repo, ['add', '.']);
-  await git(repo, ['commit', '-m', '演练基线：现有告警设置']);
+  if (persistent && values.stop) {
+    const file = values.config || configFile;
+    if (!values.config && !fs.existsSync(file)) return console.log('尚未启动本地演练。');
+    require('node:child_process').execFileSync(process.execPath,
+      [path.resolve(__dirname, '../cli.cjs'), 'down', '-c', file], { encoding: 'utf8' });
+    return console.log('工作台已停止，草案和记录已保留。');
+  }
+  if (values.config) {
+    if (!persistent || values.auto) throw new Error('业务项目请使用 npm start -- -c project.yaml');
+    // Use the regular supervisor with its preflight and project identity checks.
+    const output = require('node:child_process').execFileSync(process.execPath,
+      [path.resolve(__dirname, '../cli.cjs'), 'up', '-c', values.config], { encoding: 'utf8' });
+    const address = JSON.parse(output);
+    console.log('项目 ' + address.project + ' 已在后台运行。打开工作台 ' + desktop.dashboard(values.config,address.panel));
+    console.log('接入桌面清单后使用 MCP ' + desktop.endpoint + '\n停止服务 npm run delivery -- down -c "' + values.config + '"');
+    return;
+  }
+  if (persistent && (!port || values.auto)) throw new Error('工作台需固定端口和人工验收。自动化演练请用 npm run delivery:demo -- --auto');
+  // The demo has no network Git transport, including in its child stages.
+  process.env.GIT_ALLOW_PROTOCOL = environment.GIT_ALLOW_PROTOCOL = 'file';
+  fs.mkdirSync(root, { recursive: true });
+  if (persistent) {
+    const marker = path.join(root, 'state/manager.json');
+    if (fs.existsSync(marker)) {
+      const previous = JSON.parse(fs.readFileSync(marker, 'utf8'));
+      const info = await new Client(previous.mcp, previous.instance).call('project_info').catch(() => null);
+      if (info?.project === 'alert-settings-demo') return console.log('本地演练已启动。打开工作台 ' + desktop.dashboard(configFile,previous.panel) + '  停止演练用 npm stop');
+    }
+    require('../server.cjs').claimProcess(root);
+  }
+  const saved = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, 'utf8')) : null;
+  const directory = repositoryRoot(saved);
+  const repo = path.join(directory, 'project');
+  const remote = path.join(directory, 'local-remote.git');
+  const { browserPort, api } = await demoPorts(saved, remote);
+  if (!saved) {
+    fs.mkdirSync(repo);
+    fs.copyFileSync(path.join(__dirname, 'demo', 'host.cjs'), path.join(repo, 'host.cjs'));
+    fs.writeFileSync(path.join(repo, 'delivery-options.json'), '{"sendRevision":false,"checkRevision":false}\n');
+    await git(repo, ['init', '-b', 'main']);
+    await git(repo, ['add', '.']);
+    await git(repo, ['commit', '-m', '演练基线：现有告警设置']);
+    await git(root, ['init', '--bare', remote]);
+    await git(repo, ['remote', 'add', 'origin', remote]);
+  }
+  const testRemote = await checkRemote(repo, remote);
+  if (!saved) await git(repo, ['push', '--no-follow-tags', 'origin', 'HEAD:main']);
   const baseSha = await git(repo, ['rev-parse', 'HEAD']);
-  await git(root, ['init', '--bare', remote]);
-  await git(repo, ['remote', 'add', 'origin', remote]);
-  await git(repo, ['push', 'origin', 'HEAD:main']);
-  const browserPort = await portForBrowser();
   const agent = path.join(__dirname, 'demo', 'agent.cjs');
+  const measure = path.join(__dirname, 'demo', 'measure.cjs');
   const config = {
+    testIds: { files: ['host.cjs'] }, caseLibrary: { demo: true, path: 'page-cases.json' },
     project: 'alert-settings-demo', platform: 'web', profile: 'delivery', target: 'main', repo,
     state: path.join(root, 'state'), defaultAgent: 'demo-developer', qaAgent: 'demo-qa', reviewAgent: 'demo-review',
-    requiredChecks: ['build', 'functional', 'qa', 'review'], reviewNeeds: ['build', 'functional', 'qa'],
+    requiredChecks: ['standards', 'performance', 'memory', 'build', 'functional', 'qa', 'review'], reviewNeeds: ['build', 'functional', 'qa'],
     agents: Object.fromEntries(['developer', 'qa', 'review'].map(role => [`demo-${role}`, {
-      command: process.execPath, args: [agent, role], readOnly: role !== 'developer'
+      role, command: process.execPath, args: [agent, role], readOnly: role !== 'developer',
+      ...(role === 'developer' ? { resumeArgs: ['--resume', '{session}'] } : {})
     }])),
     checks: {
+      standards: { mode: 'quality', kind: 'standards', command: ['node', measure, 'standards'] },
+      performance: { mode: 'quality', kind: 'performance', command: ['node', measure, 'measure', '{output}'],
+        report: 'metrics.json', maxDurationMs: 3000 },
+      memory: { mode: 'quality', kind: 'memory', command: ['node', measure, 'measure', '{output}'],
+        report: 'metrics.json', maxRssMiB: 192 },
       build: { command: ['node', '--check', 'host.cjs'] },
       functional: { mode: 'web', origin: `http://127.0.0.1:${browserPort}`, start: ['node', 'host.cjs', '{port}'] }
     },
     publishGrantEnv: 'IR2_DEMO_RELEASE_GRANT',
     github: {
-      target: 'main', repository: 'demo/alert-settings', api: await localPullRequests(),
-      testRemote: await git(repo, ['remote', 'get-url', '--push', 'origin']),
+      target: 'main', repository: 'demo/alert-settings', api, testRemote, autoDraftPR: true,
       grantEnv: 'IR2_DEMO_RELEASE_GRANT', tokenEnv: 'IR2_DEMO_API_TOKEN'
     }
   };
+  const { original, evolved } = drafts(baseSha);
+  if (persistent) {
+    config.port = port;
+    environment.IR2_DEMO_RELEASE_GRANT = demoGrant();
+    Object.assign(process.env, { IR2_DEMO_API_TOKEN: environment.IR2_DEMO_API_TOKEN, IR2_DEMO_RELEASE_GRANT: environment.IR2_DEMO_RELEASE_GRANT });
+    writeAtomic(configFile, JSON.stringify(config, null, 2));
+    const { launch } = require('../cli.cjs');
+    await launch(config, path.join(config.state, 'manager.json'));
+    const panel = 'http://127.0.0.1:' + port + '/';
+    const client = new Client(panel + 'mcp');
+    await seedDraft(client, original, evolved);
+    console.log('打开 DevBaton 工作台 ' + desktop.dashboard(configFile,panel) + '\nSVG 归档与原加工台共用。交付使用本地演练仓库，不调用模型或 GitHub。');
+    console.log('按 Ctrl+C 停止。下次 npm start 会保留记录。接入自己的项目请用 npm start -- -c project.yaml');
+    return;
+  }
   fs.writeFileSync(configFile, JSON.stringify(config, null, 2));
   config.stages = Object.fromEntries(await Promise.all(['requirements', 'implement', 'test', 'review', 'publish']
     .map(async name => [name, await stage(name)])));
@@ -147,7 +288,6 @@ async function main() {
   const endpoint = await stage('workflow', port);
   const panel = new URL('/', endpoint);
   const client = new Client(endpoint);
-  const { original, evolved } = drafts(baseSha);
   const first = await client.call('create_draft', { draft: original });
   const second = await client.call('update_draft', { draftId: first.draftId, version: first.draftVersion, draft: evolved });
   panel.searchParams.set('draft', second.draftId);
@@ -159,7 +299,7 @@ async function main() {
   console.log(`打开演练面板：${panel.href}\n草案：保存告警模式 → 新增版本冲突保护。\n查看上一版，然后选择「校验并预览」和「确认并执行」。\n临时工作区：${root}`);
   if (!values.auto) return;
   const preview = await client.call('validate_draft', { draft: evolved });
-  const run = await client.call('approve_and_start', { draftId: second.draftId, version: second.draftVersion, approval: preview.revision });
+  const run = await client.call('approve_and_start', { draftId: second.draftId, version: second.draftVersion, approval: preview.revision, planHash: preview.planHash });
   panel.searchParams.delete('draft');
   panel.searchParams.set('run', run.id);
   summary.run = panel.href;
@@ -167,6 +307,11 @@ async function main() {
   console.log(`已启动演练：${summary.run}`);
   while (!stopping) {
     const status = await client.call('run_status', { runId: run.id });
+    if (status.phase === 'awaiting_acceptance') {
+      // Only --auto with the loopback GitHub substitute simulates a human decision.
+      await client.call('accept_candidate', { runId: run.id, candidateSha: status.candidateSha,
+        acceptanceKey: status.acceptance.acceptanceKey, action: 'draft_pr' });
+    }
     if (status.phase === 'complete') {
       summary.pr = status.pr.url;
       summary.attempts = status.units.settings.attempts.length;
@@ -180,4 +325,10 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; shutdown(); });
+main().catch(error => {
+  console.error(error.message);
+  if (error.code === 'EADDRINUSE') console.error('端口已被占用。可用 npm start -- --port 4280 切换工作台端口。');
+  shutdown();
+  if (persistent) process.exit(1);
+  process.exitCode = 1;
+});

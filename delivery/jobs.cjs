@@ -12,7 +12,12 @@ function database(root, name) {
   return db;
 }
 
-function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpawn, maxCapture = 2 ** 20 } = {}) {
+const privateEnvironment = new Set(['DELIVERY_PUBLISH_SECRET', 'DELIVERY_GITHUB_TOKEN']);
+function protectEnvironment(config) {
+  for (const key of [config.caseLibrary?.tokenEnv, config.publishGrantEnv, config.github?.tokenEnv, config.github?.grantEnv]) if (key) privateEnvironment.add(key);
+}
+
+function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpawn, onStdout, maxCapture = 2 ** 20 } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Canceled'));
     let child;
@@ -26,8 +31,10 @@ function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpa
         command = process.execPath;
       }
     }
+    const env = { ...process.env };
+    for (const key of privateEnvironment) delete env[key];
     child = spawn(command, args, {
-      cwd, windowsHide: true, detached: process.platform !== 'win32',
+      env, cwd, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe']
     });
     child.once('spawn', () => onSpawn?.(child.pid));
@@ -52,7 +59,12 @@ function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpa
       signal?.removeEventListener('abort', onAbort);
     };
     signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout.setEncoding('utf8').on('data', data => { stdout = (stdout + data).slice(-maxCapture); });
+    child.stdout.setEncoding('utf8').on('data', data => {
+      stdout = (stdout + data).slice(-maxCapture);
+      if (!stopped && onStdout) {
+        try { onStdout(data); } catch { terminate('Unable to process command output'); }
+      }
+    });
     child.stderr.setEncoding('utf8').on('data', data => { stderr = (stderr + data).slice(-maxCapture); });
     child.on('error', error => { cleanup(); reject(error); });
     child.on('close', code => {
@@ -75,6 +87,7 @@ function stageJobs(db, perform) {
     requireThat(row, 'Unknown job');
     return {
       jobId: row.id, state: row.state, updated: row.updated,
+      ...(active.get(key)?.activity?.size ? {tools:[...active.get(key).activity.values()]} : {}),
       result: row.result && JSON.parse(row.result)
     };
   };
@@ -99,7 +112,12 @@ function stageJobs(db, perform) {
       try {
         if (control.signal.aborted) return set(key, 'CANCELED', { status: 'CANCELED' });
         set(key, 'RUNNING');
-        const result = await perform(request, { key, signal: control.signal });
+        control.activity=new Map();
+        const onTool=tool=>{
+          if(!control.signal.aborted && (control.activity.size<24 || control.activity.has(tool.id)))
+            control.activity.set(tool.id,tool);
+        };
+        const result = await perform(request, { key, signal: control.signal, onTool });
         set(key, control.signal.aborted ? 'CANCELED' : 'FINISHED', result);
       } catch (error) {
         set(key, control.signal.aborted ? 'CANCELED' : 'FINISHED', {
@@ -120,7 +138,11 @@ function stageJobs(db, perform) {
     active.get(key).abort();
     return read(key);
   }
-  return { start, status: read, cancel };
+  async function close() {
+    for (const control of active.values()) control.abort();
+    while (active.size) await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  return { start, status: read, cancel, close };
 }
 
-module.exports = { database, runProcess, stageJobs };
+module.exports = { protectEnvironment, database, runProcess, stageJobs };

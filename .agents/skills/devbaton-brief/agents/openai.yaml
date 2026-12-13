@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 从需求开始 / Requirements"
+  short_description: "$devbaton-brief · 从文档和设计稿规划任务与用例"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-brief to open the requirements panel for this folder."

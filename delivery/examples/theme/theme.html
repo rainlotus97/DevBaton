@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Theme picker</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      font-optical-sizing: auto;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body { margin: 0; min-height: 100%; }
+
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: #fff;
+    }
+
+    .theme-picker {
+      width: min(100%, 1062px);
+      min-height: 235px;
+      overflow: hidden;
+      color: #4c5266;
+      background: #e9edf5;
+      border: 2px solid #e1e4ed;
+      border-radius: 10px;
+    }
+
+    .section-heading {
+      height: 59px;
+      margin: 0 18px;
+      display: flex;
+      align-items: center;
+      border-bottom: 1px solid #dadeeb;
+    }
+
+    .section-heading::before {
+      content: "";
+      width: 6px;
+      height: 26px;
+      flex: 0 0 auto;
+      margin-right: 8px;
+      border-radius: 3px;
+      background: #1a75ff;
+    }
+
+    .section-heading h1 {
+      margin: 0;
+      font-size: 18px;
+      line-height: 24px;
+      font-weight: 400;
+      letter-spacing: -.2px;
+    }
+
+    .options {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+      padding: 16px 18px 16px;
+    }
+
+    .theme-option {
+      position: relative;
+      display: block;
+      height: 140px;
+      min-width: 0;
+      padding: 14px 14px 12px;
+      overflow: hidden;
+      border: 2px solid transparent;
+      border-radius: 12px;
+      background: rgb(0 0 0 / 5%);
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .theme-option:has(input:checked) {
+      border-color: #1a75ff;
+      background: rgb(12 107 249 / 10%);
+    }
+
+    .theme-option:focus-within {
+      outline: none;
+    }
+
+    .theme-option:has(input:focus-visible) {
+      outline: 3px solid #1a75ff;
+      outline-offset: 3px;
+    }
+
+    .theme-option input {
+      position: absolute;
+      z-index: 2;
+      top: 14px;
+      right: 14px;
+      width: 24px;
+      height: 24px;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .radio-indicator {
+      position: absolute;
+      z-index: 1;
+      top: 14px;
+      right: 14px;
+      width: 24px;
+      height: 24px;
+      display: grid;
+      place-items: center;
+      border: 2px solid #bcc0d1;
+      border-radius: 50%;
+      background: #f7f9fc;
+      pointer-events: none;
+    }
+
+    .radio-indicator::after {
+      content: "";
+      width: 0;
+      height: 0;
+      border-radius: 50%;
+      background: #1a75ff;
+      transition: width 120ms ease, height 120ms ease;
+    }
+
+    .theme-option:has(input:checked) .radio-indicator {
+      border-color: #438eff;
+      border-width: 6px;
+    }
+
+    .theme-option:has(input:checked) .radio-indicator::after {
+      width: 8px;
+      height: 8px;
+      background: #fff;
+    }
+
+    .preview {
+      position: relative;
+      display: block;
+      width: min(418px, calc(100% - 48px));
+      height: 73px;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #e4ebf7;
+    }
+
+    .preview-rail,
+    .preview-window {
+      position: absolute;
+      top: 10px;
+      height: 108px;
+      border: 0;
+      border-radius: 10px;
+      background: #f2f6fc;
+    }
+
+    .preview-rail {
+      left: 10px;
+      width: 80px;
+    }
+
+    .preview-window {
+      left: 100px;
+      width: calc(100% - 110px);
+    }
+
+    .preview-window::after {
+      content: "";
+      position: absolute;
+      inset: 10px;
+      border: 1px solid #dadeeb;
+      border-radius: 4px;
+      background: #e6eefa;
+    }
+
+    .theme-option[data-theme="dark"] .preview {
+      background: #030812;
+    }
+
+    .theme-option[data-theme="dark"] .preview-rail,
+    .theme-option[data-theme="dark"] .preview-window {
+      border: 1px solid #1a2d42;
+      background: #060d1a;
+    }
+
+    .theme-option[data-theme="dark"] .preview-window::after {
+      inset: 9px;
+      border-color: #3d414c;
+      background: #141f33;
+      border-width: 1px;
+    }
+
+    .theme-option[data-theme="dark"] {
+      padding-left: 18px;
+    }
+
+    .option-title {
+      display: block;
+      margin: 17px 4px 0;
+      color: #4c5266;
+      font-size: 16px;
+      line-height: 20px;
+      font-weight: 600;
+      letter-spacing: -.1px;
+    }
+
+    @media (max-width: 620px) {
+      .theme-picker { min-height: 0; }
+      .section-heading { margin-inline: 18px; }
+      .options {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+        padding: 16px 18px 18px;
+      }
+      .theme-option { height: 140px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition-duration: 0.01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="theme-picker" data-testid="theme-picker" aria-labelledby="theme-heading">
+    <header class="section-heading">
+      <h1 id="theme-heading">Theme</h1>
+    </header>
+
+    <div class="options" role="radiogroup" aria-labelledby="theme-heading">
+      <label class="theme-option" data-testid="theme-light" data-theme="light">
+        <input type="radio" name="theme" value="light" checked>
+        <span class="radio-indicator" aria-hidden="true"></span>
+        <span class="preview" aria-hidden="true">
+          <span class="preview-rail"></span>
+          <span class="preview-window"></span>
+        </span>
+        <span class="option-title">Light Mode</span>
+      </label>
+
+      <label class="theme-option" data-testid="theme-dark" data-theme="dark">
+        <input type="radio" name="theme" value="dark">
+        <span class="radio-indicator" aria-hidden="true"></span>
+        <span class="preview" aria-hidden="true">
+          <span class="preview-rail"></span>
+          <span class="preview-window"></span>
+        </span>
+        <span class="option-title">Dark Mode</span>
+      </label>
+    </div>
+  </main>
+</body>
+</html>

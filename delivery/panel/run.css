@@ -1,0 +1,108 @@
+/* Run-specific actions. The run can also be embedded in a narrow split view. */
+#detail { container-type: inline-size; }
+#detail .header-card { margin-bottom: .9rem; }
+#detail .run-refs { gap: .4rem .85rem; }
+#detail .run-refs button, #detail .item .worktree + button {
+  font-size: .84rem;
+  font-weight: 550;
+  color: var(--brand);
+  padding: .15rem 0;
+  border-color: transparent;
+  background: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #bfd6cd;
+}
+#detail .run-refs button:hover, #detail .item .worktree + button:hover { text-decoration-color: currentColor; }
+.run-summary {
+  display: grid;
+  grid-template-columns: 1.22fr 1fr 1fr;
+  align-items: start;
+  margin-bottom: 1rem;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 1.1rem 0;
+}
+.run-summary > section { padding: 0 1.15rem; overflow-wrap: anywhere; }
+.run-summary > section + section { border-left: 1px solid var(--line); }
+.run-summary .section-head { gap: .35rem .6rem; }
+.run-summary .section-head button, .run-summary .job-row button { padding: .36rem .68rem; }
+.run-summary p, #detail .takeover-note { margin: .45rem 0; font-size: .91rem; line-height: 1.6; }
+.run-summary .next-step { font-size: .98rem; }
+.run-summary .checks { gap: .25rem; }
+.run-summary .badge, #detail .test-line .badge { white-space: normal; }
+.run-summary .dispatch-note { display: block; margin: .35rem 0; }
+.run-summary .job-row, #detail .handoff, #detail .takeover-note {
+  padding-top: .7rem;
+  margin-top: .7rem;
+  border-top: 1px solid var(--line);
+}
+.run-summary .job-row h3 { font: .82rem/1.6 var(--mono); }
+.run-summary .job-row small { display: block; margin-top: .3rem; }
+.run-summary .notice { margin-bottom: 0; padding: .8rem; }
+.run-summary .notice p { font-size: .86rem; }
+.run-summary .pr-status .code { margin: .55rem 0; }
+#detail .pr-status pre { font-size: .78rem; }
+#detail .handoff select { flex: 1 1 8rem; }
+#detail .worktree { padding: .63rem; background: var(--paper); font-size: .82rem; border-radius: 6px; user-select: all; }
+#detail .test-line .badge { flex-shrink: 0; }
+#detail .acceptance .preview-box { display: grid; gap: .4rem; margin: .75rem 0; }
+#detail .acceptance .preview-box > .actions { margin: 0; }
+#detail .acceptance .decisions small { font-size: .86rem; }
+@container (max-width: 940px) {
+  .run-summary { grid-template-columns: 1fr 1fr; }
+  .run-summary .run-controls { grid-column: 1 / -1; border-bottom: 1px solid var(--line); padding-bottom: .8rem; margin-bottom: .95rem; }
+  .run-summary > section.run-tests { border: none; }
+}
+@container (max-width: 600px) {
+  .run-summary { grid-template-columns: 1fr; }
+  .run-summary > section.pr-status { border: none; border-top: 1px solid var(--line); margin-top: .95rem; padding-top: .9rem; }
+  #detail .roadmap { font-size: .75rem; }
+  #detail .grid { grid-template-columns: 1fr; }
+}
+.run-summary > section > button { margin: .45rem .45rem 0 0; font-size: .85rem; }
+.run-summary .pr-status > button { margin-bottom: .45rem; }
+#detail .jump { border: 0; padding: .25rem 0; color: var(--brand); text-decoration: underline; text-underline-offset: .22em; }
+#detail .jump::after { content: " ↓"; }
+#run-decisions, #run-evidence, #run-tasks { scroll-margin-top: 5rem; }
+.reschedule { margin: .7rem 0; background: var(--paper); padding: .7rem; border-radius: 6px; }
+.reschedule button, .comparison button { font-size: .82rem; padding: .32rem .56rem; }
+.reschedule .local-time { margin-bottom: .55rem; }
+.comparison { border-left: 2px solid var(--line); padding-left: .65rem; margin-top: .5rem; }
+.comparison h3 { font-size: .87rem; font-weight: 600; }
+.comparison h3:last-child { margin-top: .7rem; }
+.comparison p { font-size: .88rem; color: var(--muted); }
+.hap-digest { user-select: all; background: var(--paper); padding: .55rem; border-radius: 5px; margin-bottom: .45rem; }
+.hap-digest + button { font-size: .8rem; padding: .28rem .6rem; }
+
+/* A test of an existing commit has no development workspace. */
+#detail .test-only { gap: 0; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+#detail .test-only .run-controls { grid-column: auto; border-bottom: 0; margin: 0; padding-bottom: 0; }
+#detail .test-only .run-tests { border-left: 1px solid var(--line); }
+#detail .test-only .pr-status { margin-top: .7rem; }
+#detail .test-only .pr-status summary { font-size: .83rem; }
+#detail .test-only .actions { margin-top: .85rem; }
+#detail .evidence-grid { grid-template-columns: minmax(0, 2.3fr) minmax(16rem, 1fr); }
+#detail .evidence-grid .timeline { grid-column: auto; }
+#detail .run-controls .failure {
+  margin-top: .65rem;
+  padding: .72rem .9rem;
+  background: #fff4f2;
+  color: #a12a21;
+  border-left: 3px solid #df5747;
+}
+#detail .failure p { color: var(--ink); margin-bottom: 0; }
+#detail .failure summary { font-size: .82rem; }
+#run-evidence .item { padding-block: .8rem; }
+#run-evidence .item:last-child { padding-bottom: 0; }
+#run-evidence .actions { gap: .45rem; }
+#run-evidence .actions button { font-size: .82rem; padding: .3rem .55rem; }
+#run-evidence .actions details { margin: 0; }
+#run-evidence .actions details[open] { flex-basis: 100%; }
+#run-evidence .actions summary { font-size: .82rem; }
+#run-evidence .failed-case p { color: #a12a21; font-weight: 550; margin-top: .18rem; }
+@container (max-width: 720px) {
+  #detail .test-only, #detail .evidence-grid { grid-template-columns: minmax(0, 1fr); }
+  #detail .test-only .run-tests { border-left: 0; margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+}

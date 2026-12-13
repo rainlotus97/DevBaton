@@ -1,79 +1,350 @@
 const { createHmac, timingSafeEqual } = require('node:crypto');
-const { requireThat, id, executionRequest, json, verifyGate } = require('./protocol.cjs');
+const path = require('node:path');
+const { id, HASH, SHA, acceptanceKey, executionRequest, json, verifyGate } = require('./protocol.cjs');
+const { policyFor, subjects, mergeDecision, isProtectedBranch } = require('./release-policy.cjs');
+const { createForgeClient, resolveForgeToken } = require('./forges.cjs');
+const { validQualityEvidence } = require('./quality.cjs');
+const { independentGaps } = require('./agents.cjs');
 const { git, commitExists } = require('./git.cjs');
 
 function grantFor(secret, request) {
   const claims = {
     project: request.project, runId: request.runId, revision: request.revision, platform: request.platform,
-    target: request.target, candidateSha: request.candidateSha, evidence: request.evidence
+    ...(request.scope && {scope:request.scope}),
+    target: request.target, candidateSha: request.candidateSha, cases: request.cases, evidence: request.evidence, baselineEvidence: request.baselineEvidence,
+    baseSha: request.baseSha, decision: request.decision, round: request.round,
+    qaAgent: request.qaAgent, reviewAgent: request.reviewAgent,
+    serviceContract: request.serviceContract, title: request.title
   };
   return createHmac('sha256', secret).update(json(claims)).digest('hex');
 }
 
+function check(condition, code, message, status = 'NOT_RUN') {
+  if (!condition) throw Object.assign(new Error(message), { verdict: { code, message, status } });
+}
+
+function authorize(config, request) {
+  const { decision, runId, candidateSha, target, round, evidence } = request;
+  const settings = { ...(config.github || {}), ...(config.release || {}) };
+  const { repository } = settings;
+  check(request.project === config.project && request.platform === config.platform && target === settings.target &&
+    (!config.target || target === config.target) && (!config.profile || config.profile === 'delivery') &&
+    typeof repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repository) && !repository.split('/').some(part => ['.', '..'].includes(part)),
+    'INVALID_DESTINATION', '请核对项目、平台、仓库及目标分支');
+  const required = require('./applicability.cjs').applicable(config,request.scope,config.requiredChecks);
+  check(Array.isArray(required) && required.includes('review') && required.some(key => !['review', 'qa'].includes(key)),
+    'MISSING_POLICY', '发布需要配置测试和独立评审');
+  const secret = process.env[settings.grantEnv || 'DELIVERY_PUBLISH_SECRET'];
+  check(secret && HASH.test(request.grant) && timingSafeEqual(Buffer.from(grantFor(secret, request)), Buffer.from(request.grant)),
+    'INVALID_GRANT', '发布授权缺失或与当前请求不匹配');
+  check(decision?.action === 'draft_pr' && decision.candidateSha === candidateSha &&
+    Number.isFinite(Date.parse(decision.at)) && decision.repository === repository && decision.target === target && HASH.test(decision.planHash) &&
+    Number.isSafeInteger(round) && round >= 1 && round === decision.round && SHA.test(request.baseSha) &&
+    decision.acceptanceKey === acceptanceKey({ id: runId, planHash: decision.planHash, candidateSha, evidence, round }),
+    'ACCEPTANCE_REQUIRED', '需要对当前候选、证据和发布目标明确确认创建 Draft PR');
+  if (decision.automatic) {
+    const consent = decision.authorization;
+    check(settings.autoDraftPR === true && consent?.planHash === decision.planHash &&
+      consent.repository === repository && consent.target === target && Number.isFinite(Date.parse(consent.at)) &&
+      Date.parse(consent.at) <= Date.parse(decision.at) && required.includes('functional'),
+      'AUTO_PR_NOT_AUTHORIZED', '项目与本轮计划都需要明确允许自动创建草稿 PR');
+  }
+  const rows = Array.isArray(evidence) ? evidence : [];
+  const missing = verifyGate(request, rows, required);
+  for (const role of independentGaps(config, required, rows, request)) {
+    if (!missing.includes(role)) missing.push(role);
+  }
+  for (const name of required) {
+    const matches = rows.filter(row => row.check === name);
+    const spec = config.checks?.[name];
+    if (spec?.mode === 'quality') {
+      const before = (request.baselineEvidence || []).filter(row => row.check === name);
+      check(before.length === 1 && !verifyGate({ ...request, candidateSha: request.baseSha }, before, [name]).length &&
+        validQualityEvidence(spec, before[0]) && validQualityEvidence(spec, matches[0]),
+        'QUALITY_EVIDENCE_REQUIRED', '缺少可复核的基线或候选质量证据 ' + name);
+    }
+    const cases = matches[0]?.cases || [];
+    if (name === 'functional') {
+      const { validBlackboxEvidence, isBlackbox } = require('./blackbox.cjs');
+      const approved = request.cases || [];
+      const complete = isBlackbox(spec, request.platform) && approved.length && approved.length === cases.length &&
+        new Set(approved.map(row => row.id)).size === approved.length && approved.every(test =>
+          test.check === 'functional' && validBlackboxEvidence(test, cases.find(row => row.id === test.id), request.platform));
+      if (!complete && !missing.includes(name)) missing.push(name);
+    }
+    if (matches.length !== 1 || (name === 'functional' && !cases.length) ||
+      cases.some(row => row.status !== 'PASS') || new Set(cases.map(row => row.id)).size !== cases.length) {
+      if (!missing.includes(name)) missing.push(name);
+    }
+  }
+  return missing;
+}
+
+function description(request, required) {
+  const { runId, revision, baseSha, candidateSha, platform, round, evidence, decision } = request;
+  const rows = required.map(name => {
+    const entry = evidence.find(row => row.check === name);
+    const cases = entry.cases || [];
+    const report = entry.report || entry.hap || entry.log;
+    return '| ' + id(name) + ' | PASS | ' + (cases.length || '—') + ' | ' +
+      (HASH.test(report?.sha256) ? report.sha256.slice(0, 12) : '—') + ' |';
+  });
+  return [
+    '## 交付验收', '',
+    '第 ' + round + ' 轮候选' + (decision.automatic ? '已通过自动检查，待人工复核' : '已通过人工验收') + '，目标平台为 ' + platform + '。', '',
+    '| 必验项 | 结果 | 用例数 | 本地工件摘要 |', '| --- | --- | ---: | --- |', ...rows, '',
+    '### 复核记录', '', '- 运行 ' + runId, '- 基线 ' + baseSha, '- 候选 ' + candidateSha,
+    ...(decision.automatic ? ['- 开工时授权自动创建草稿 PR ' + decision.authorization.at] : []),
+    (decision.automatic ? '- 自动检查通过时间 ' : '- 验收时间 ') + new Date(decision.at).toISOString(), '- 需求 ' + revision, '- 计划 ' + decision.planHash, '- 验收 ' + decision.acceptanceKey
+  ].join('\n');
+}
+
+function github(settings, branch, request, signal) {
+  const api = settings.api || 'https://api.github.com';
+  const token = resolveForgeToken('github', settings.tokenEnv);
+  check(token, 'GITHUB_TOKEN_MISSING', '缺少 GitHub 发布凭据');
+  const call = async (route, init = {}) => {
+    const response = await fetch(api + '/repos/' + settings.repository + route, {
+      ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }
+    });
+    check(response.ok, 'GITHUB_HTTP_' + response.status, 'GitHub 返回 HTTP ' + response.status,
+      response.status === 422 ? 'REVIEW' : 'UNAVAILABLE');
+    return response.json();
+  };
+  const head = settings.repository.split('/')[0] + ':' + branch;
+  const query = new URLSearchParams({ state: 'all', head, base: request.target });
+  async function lookup() {
+    const list = await call('/pulls?' + query);
+    check(Array.isArray(list) && list.length <= 1, 'PR_AMBIGUOUS', '请核对与此分支关联的 PR', 'REVIEW');
+    return list[0];
+  }
+  async function create(body) {
+    try {
+      return await call('/pulls', { method: 'POST', body: JSON.stringify({
+        title: request.title || 'Delivery ' + request.runId, head: branch, base: request.target, body, draft: true
+      }) });
+    } catch (error) {
+      // A dropped response does not imply a failed creation. Never POST twice here.
+      signal.throwIfAborted();
+      const saved = await lookup().catch(() => null);
+      if (!saved) throw error;
+      return saved;
+    }
+  }
+  return { lookup, create, call };
+}
+
+function verifyDraft(pr, request, branch) {
+  const { repository } = request.decision;
+  const base = typeof pr?.base === 'string' ? pr.base : pr?.base?.ref;
+  check(pr?.draft === true && (!pr.state || pr.state === 'open') && pr.head?.sha === request.candidateSha &&
+    (!pr.head.ref || pr.head.ref === branch) && base === request.target &&
+    (!pr.base.sha || pr.base.sha === request.baseSha) && Number.isInteger(pr.number) && pr.html_url &&
+    [pr.head.repo, pr.base.repo].every(repo => !repo || repo.full_name?.toLowerCase() === repository.toLowerCase()),
+    'PR_CHANGED', '检测到 PR 已关闭、退出草稿或引用发生变化，已保留远端内容', 'REVIEW');
+}
+
+function publicationBranch(runId,decision) {
+  const round=decision?.repairRound;
+  if (round===undefined) return 'codex/'+runId;
+  check(Number.isSafeInteger(round) && round>1 && round===decision.round,'INVALID_ROUND','修复轮次与授权不符');
+  return 'codex/'+runId+'-repair-'+round;
+}
+
 function gitHubPublisher(config) {
-  return async (raw, { signal }) => {
+  const pending = new Map();
+  async function publish(raw, { signal }) {
+    signal.throwIfAborted();
     const request = executionRequest(raw, true);
-    const settings = config.github || {};
-    requireThat(request.project === config.project && request.platform === config.platform &&
-      request.target === settings.target, 'Project/platform/target mismatch');
-    const runId = id(request.runId, 'run ID');
-    requireThat(typeof settings.repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(settings.repository), 'Configure the GitHub repository');
-    requireThat(Array.isArray(config.requiredChecks) && config.requiredChecks.includes('review') &&
-      config.requiredChecks.some(check => check !== 'review'), 'Configure mandatory test and review gates');
-    const missing = verifyGate(request, request.evidence || [], config.requiredChecks);
-    if (missing.length) return { status: 'NOT_RUN', code: 'MISSING_EVIDENCE', missing };
-    const secret = process.env[settings.grantEnv || 'DELIVERY_PUBLISH_SECRET'];
-    requireThat(secret && /^[a-f0-9]{64}$/.test(request.grant || '') &&
-      timingSafeEqual(Buffer.from(grantFor(secret, request)), Buffer.from(request.grant)), 'A valid release grant is required');
-    await commitExists(config.repo, request.candidateSha, signal);
-    await git(config.repo, ['check-ref-format', '--branch', request.target], signal);
-    const branch = `codex/${runId}`;
-    requireThat(branch !== request.target, 'Publication branch must differ from the target');
-    const remote = settings.remote || 'origin';
-    const remoteUrl = await git(config.repo, ['remote', 'get-url', '--push', remote], signal);
-    const allowed = [`https://github.com/${settings.repository}.git`, `https://github.com/${settings.repository}`,
-      `git@github.com:${settings.repository}.git`, `ssh://git@github.com/${settings.repository}.git`];
-    requireThat(allowed.includes(remoteUrl) || (settings.api && settings.testRemote === remoteUrl &&
-      /^http:\/\/127\.0\.0\.1:\d+$/.test(settings.api)), 'Push remote does not match the configured repository');
-    const token = process.env[settings.tokenEnv || 'DELIVERY_GITHUB_TOKEN'];
-    requireThat(token, 'GitHub API credentials are unavailable');
-    const api = settings.api || 'https://api.github.com';
-    requireThat(api === 'https://api.github.com' || /^http:\/\/127\.0\.0\.1:\d+$/.test(api), 'Invalid API endpoint');
-    const call = async (route, init = {}) => {
-      const response = await fetch(`${api}/repos/${settings.repository}${route}`, {
-        ...init, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json' }
-      });
-      const data = await response.json();
-      requireThat(response.ok, `GitHub HTTP ${response.status}: ${data.message || 'request failed'}`);
-      return data;
-    };
-    const head = encodeURIComponent(`${settings.repository.split('/')[0]}:${branch}`);
-    const lookup = () => call(`/pulls?state=open&head=${head}&base=${encodeURIComponent(request.target)}`);
-    let [pr] = await lookup();
-    if (pr?.head?.sha !== request.candidateSha) {
-      const old = (await git(config.repo, ['ls-remote', '--heads', remote, `refs/heads/${branch}`], signal)).split(/\s/)[0];
-      await git(config.repo, ['push', `--force-with-lease=refs/heads/${branch}:${old}`, remote,
-        `${request.candidateSha}:refs/heads/${branch}`], signal);
-    }
-    const body = [
-      `Delivery run: ${runId}`, `Revision: ${request.revision}`, `Candidate: ${request.candidateSha}`, `Platform: ${request.platform}`,
-      '', ...request.evidence.map(check => `- ${check.check}: ${check.status}${check.report ? ` (${check.report.sha256})` : ''}`)
-    ].join('\n');
-    if (!pr) {
-      try {
-        pr = await call('/pulls', { method: 'POST', body: JSON.stringify({ title: request.title || `Delivery ${runId}`,
-          head: branch, base: request.target, body, draft: true }) });
-      } catch (error) {
-        [pr] = await lookup();
-        if (!pr) throw error;
+    const branch = publicationBranch(request.runId,request.decision);
+    const { baseSha, candidateSha, target } = request;
+    const runGit = (...args) => git(config.repo, args, signal);
+    let stage = 'PREFLIGHT';
+    try {
+      const missing = authorize(config, request);
+      if (missing.length) return { status: 'NOT_RUN', code: 'MISSING_EVIDENCE', missing, message: '请重新验证 ' + missing.join(', ') };
+      const settings = { ...(config.github || {}), ...(config.release || {}) };
+      let policy;
+      try { policy = policyFor(config); }
+      catch (error) { check(false, 'INVALID_POLICY', error.message, 'REVIEW'); }
+      const hub = policy.provider === 'github'
+        ? github(settings, branch, request, signal)
+        : createForgeClient(policy.provider, settings, branch, request, signal);
+      const body = description(request, require('./applicability.cjs').applicable(config,request.scope,config.requiredChecks));
+      check(branch !== target && target && !target.startsWith('-'), 'INVALID_TARGET', '发布分支不能等于目标分支');
+      await runGit('check-ref-format', 'refs/heads/' + target);
+      await commitExists(config.repo, candidateSha, signal);
+      const [baseTree, candidateTree, ancestor] = await Promise.all([
+        runGit('rev-parse', baseSha + '^{tree}'), runGit('rev-parse', candidateSha + '^{tree}'),
+        runGit('merge-base', baseSha, candidateSha)
+      ]);
+      check(ancestor === baseSha && candidateTree !== baseTree, 'INVALID_CANDIDATE', '候选必须基于获批基线且包含实际改动', 'REVIEW');
+      const invalid = await subjects(config.repo, baseSha, candidateSha, policy.commit, signal);
+      check(!invalid.length, 'INVALID_SUBJECT', '提交格式不符合规则 · ' + invalid.join(', '), 'REVIEW');
+      const url = await runGit('remote', 'get-url', '--push', '--all', settings.remote || 'origin');
+      const loopback = /^http:\/\/127\.0\.0\.1:\d+$/.test(settings.api);
+      if (policy.provider === 'github') {
+        const allowed = ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/']
+          .map(prefix => prefix + settings.repository + '.git').concat('https://github.com/' + settings.repository);
+        check(loopback ? path.isAbsolute(url) && url === settings.testRemote
+          : (!settings.api || settings.api === 'https://api.github.com') && allowed.includes(url),
+          'REMOTE_MISMATCH', '请核对唯一的 Git 推送地址及 GitHub 仓库');
+      } else {
+        check(loopback ? path.isAbsolute(url) && url === settings.testRemote
+          : url.includes(settings.repository),
+          'REMOTE_MISMATCH', '请核对唯一的 Git 推送地址及目标仓库');
       }
-    } else if (pr.body !== body) {
-      pr = await call(`/pulls/${pr.number}`, { method: 'PATCH', body: JSON.stringify({ body }) });
+      const headRef = 'refs/heads/' + branch;
+      const baseRef = 'refs/heads/' + target;
+      async function inspect() {
+        stage = 'REMOTE_LOOKUP';
+        const refs = new Map((await runGit('ls-remote', '--refs', url, baseRef, headRef))
+          .split(/\r?\n/).map(line => line.split('\t').reverse()));
+        check(refs.get(baseRef) === baseSha, 'BASE_CHANGED', '目标分支已变化，请基于最新提交重新规划和验证', 'REVIEW');
+        const sha = refs.get(headRef);
+        check(!sha || sha === candidateSha, 'BRANCH_CHANGED', '远端已有其他提交，已停止推送并保留原分支', 'REVIEW');
+        return sha;
+      }
+      const existing = await inspect();
+      stage = 'PR_LOOKUP';
+      let pr = await hub.lookup();
+      if (pr) check(existing, 'BRANCH_DELETED', 'PR 的发布分支已删除，请人工核对', 'REVIEW');
+      else {
+        if (!existing) {
+          stage = 'PUSH';
+          // An empty lease allows creating a ref only. Never replace an observed remote SHA.
+          await runGit('push', '--no-follow-tags', '--force-with-lease=' + headRef + ':', url, candidateSha + ':' + headRef);
+        }
+        check(await inspect() === candidateSha, 'BRANCH_DELETED', '推送后未找到候选分支', 'REVIEW');
+        stage = 'PR_CREATE';
+        pr = await hub.create(body);
+      }
+      // Preserve edits to a pre-existing PR, including reviewer notes in its body.
+      verifyDraft(pr, request, branch);
+      return { status: 'PASS', candidateSha, url: pr.html_url, number: pr.number, branch };
+    } catch (error) {
+      signal.throwIfAborted();
+      return { branch, ...(error.verdict || { status: 'UNAVAILABLE', code: stage + '_FAILED',
+        message: '发布阶段 ' + stage + ' 未完成，请核对远端状态后重试' }) };
     }
-    return { status: 'PASS', candidateSha: request.candidateSha, url: pr.html_url, number: pr.number, branch };
+  }
+
+  // Different job IDs can represent the same run after a reconnect. Serialize by
+  // publication branch so a second job reconciles the first one's PR before acting.
+  return async (raw, context) => {
+    const key = id(raw?.runId, 'run ID');
+    const previous = pending.get(key) || Promise.resolve();
+    const next = previous.catch(() => {}).then(() => publish(raw, context));
+    pending.set(key, next);
+    try { return await next; }
+    finally { if (pending.get(key) === next) pending.delete(key); }
   };
 }
 
-module.exports = { grantFor, gitHubPublisher };
+// This endpoint is deliberately separate from draft creation. Every call is bound to
+// the previously published branch, its unchanged destination and an explicit user choice.
+const merging = new Set();
+async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(25000)) {
+  const settings = config.github;
+  const { candidateSha, repository, target, pr, decision } = run;
+  const policy = policyFor(config);
+  const branch = publicationBranch(run.id,decision);
+  check(policy.autoMerge && config.profile === 'delivery' && run.profile === 'delivery' &&
+    run.phase === 'complete' && !run.paused && !run.testOnly && decision?.action === 'draft_pr' &&
+    pr?.status === 'PASS' && pr.candidateSha === candidateSha && pr.branch === branch && pr.number > 0 &&
+    Number.isSafeInteger(pr.number) && decision.acceptanceKey === acceptanceKey(run) &&
+    decision.target === target && decision.repository === repository && decision.candidateSha === candidateSha &&
+    settings.repository === repository && settings.target === target && /^[\w.-]+\/[\w.-]+$/.test(repository) &&
+    !repository.split('/').some(part => ['.', '..'].includes(part)) &&
+    (!settings.api || settings.api === 'https://api.github.com' ||
+      (/^http:\/\/127\.0\.0\.1:\d+$/.test(settings.api) && path.isAbsolute(settings.testRemote || ''))) &&
+    approval?.confirm === true && approval.runId === run.id && approval.number === pr.number &&
+    approval.acceptanceKey === decision.acceptanceKey && approval.target === target &&
+    approval.repository === repository && approval.sha === candidateSha && approval.baseSha === run.baseline.baseSha,
+    'MERGE_AUTHORIZATION_REQUIRED','合并需单独确认当前已发布的 PR、候选与目标分支');
+  const key = [repository,pr.number].join('#');
+  check(!merging.has(key),'MERGE_IN_PROGRESS','正在核对该 PR，请勿重复操作');
+  merging.add(key);
+  try {
+    const { call } = github(settings, branch, run, signal);
+    const route = '/pulls/' + pr.number;
+    async function current() {
+      const item = await call(route);
+      check(item?.number === pr.number && item.head?.sha === candidateSha && item.head.ref === branch &&
+        item.base?.ref === target && item.head.repo?.full_name === repository && item.base.repo?.full_name === repository,
+        'PR_CHANGED','PR 已变化，请重新核对');
+      return item;
+    }
+    function state(item) {
+      if (item.merged === true) return 'already-merged';
+      if (item.state !== 'open' || item.draft !== false) return 'waiting';
+      if (item.mergeable === false) return 'return-to-developer';
+      if (item.base.sha !== approval.baseSha) return 'base-changed';
+      if (item.mergeable !== true || item.mergeable_state !== 'clean') return 'waiting';
+    }
+    const first = await current();
+    const hold = state(first);
+    if (hold) return {status:hold};
+    const commits = '/commits/' + candidateSha;
+    const [reviews, runs, statuses] = await Promise.all([
+      call(route + '/reviews?per_page=100'),
+      call(commits + '/check-runs?per_page=100'),
+      call(commits + '/status?per_page=100')
+    ]);
+    // Truncated data cannot establish that all approvals and checks still apply.
+    const latest = new Map();
+    if (!Array.isArray(reviews) || reviews.length >= 100) return {status:'waiting'};
+    for (const review of reviews) {
+      if (!review.user?.id || !['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state)) continue;
+      latest.set(review.user.id,review);
+    }
+    const approved = [...latest.values()].some(row => row.state === 'APPROVED' && row.commit_id === candidateSha &&
+      row.user.id !== first.user?.id) && ![...latest.values()].some(row => row.state === 'CHANGES_REQUESTED');
+    const pass = Array.isArray(runs.check_runs) && runs.total_count === runs.check_runs.length &&
+      runs.check_runs.every(row => row.head_sha === candidateSha && row.conclusion === 'success' && row.status === 'completed') &&
+      statuses.sha === candidateSha && (statuses.total_count === 0 || statuses.state === 'success') &&
+      (runs.total_count > 0 || statuses.total_count > 0);
+    const status = mergeDecision(policy,{sha:candidateSha, repository,target,number:pr.number,
+      draft:false,open:true,approved,checks:pass?'PASS':'BLOCKED',mergeable:true},approval);
+    if (status !== 'ready') return {status};
+    const changed = state(await current());
+    if (changed) return {status:changed};
+    try {
+      const result = await call(route + '/merge',{method:'PUT',body:JSON.stringify({sha:candidateSha,merge_method:'merge'})});
+      if (result.merged === true && SHA.test(result.sha)) return {status:'merged',sha:result.sha};
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (!(await current()).merged) throw error;
+      return {status:'already-merged'};
+    }
+    return {status:'waiting'};
+  } finally { merging.delete(key); }
+}
+
+async function mergePullRequest(config, run, approval, signal = AbortSignal.timeout(25000)) {
+  const policy = policyFor(config);
+  if (policy.provider === 'github') return mergeGitHub(config, run, approval, signal);
+  const settings = { ...(config.github || {}), ...(config.release || {}) };
+  const { candidateSha, repository, target, pr, decision } = run;
+  const branch = publicationBranch(run.id, decision);
+  check(!isProtectedBranch(target, policy.protectedBranches),
+    'PROTECTED_BRANCH', '受保护分支 ' + target + ' 禁止自动合并');
+  check(policy.autoMerge && config.profile === 'delivery' && run.profile === 'delivery' &&
+    run.phase === 'complete' && !run.paused && !run.testOnly && decision?.action === 'draft_pr' &&
+    pr?.status === 'PASS' && pr.candidateSha === candidateSha && pr.number > 0 &&
+    approval?.confirm === true && approval.runId === run.id && approval.number === pr.number &&
+    approval.acceptanceKey === decision.acceptanceKey && approval.target === target &&
+    approval.repository === repository && approval.sha === candidateSha,
+    'MERGE_AUTHORIZATION_REQUIRED', '合并需单独确认当前已发布的 PR/MR、候选与目标分支');
+  const forge = createForgeClient(policy.provider, settings, branch, run, signal);
+  const state = await forge.getState(pr.number);
+  if (state.merged) return { status: 'already-merged' };
+  if (!state.open || state.draft) return { status: 'waiting' };
+  if (state.conflict) return { status: 'return-to-developer' };
+  if (!state.mergeable) return { status: 'waiting' };
+  const res = await forge.merge(pr.number, candidateSha);
+  return res.merged ? { status: 'merged', sha: res.sha } : { status: 'waiting' };
+}
+
+module.exports = { publicationBranch, grantFor, gitHubPublisher, mergeGitHub, mergePullRequest };

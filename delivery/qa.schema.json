@@ -1,0 +1,19 @@
+{
+  "type":"object","additionalProperties":false,
+  "required":["cases","status","summary","caseId"],
+  "properties":{
+    "cases":{"type":"array","items":{
+      "type":"object","additionalProperties":false,
+      "required":["id","lastControl","status","reason"],
+      "properties":{
+        "id":{"type":"string"},
+        "lastControl":{"type":"string"},
+        "status":{"type":"string","enum":["PASS","FAIL"]},
+        "reason":{"type":"string"}
+      }
+    }},
+    "status":{"type":"string","enum":["PASS","FAIL"]},
+    "summary":{"type":"string"},
+    "caseId":{"type":["string","null"]}
+  }
+}

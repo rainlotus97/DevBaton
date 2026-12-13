@@ -1,22 +1,51 @@
 {
-  "name": "ir2-workbench",
+  "name": "devbaton",
   "version": "2.2.0",
-  "description": "IR2 Cross-Platform UI Node Tree Engine, Emitters (HTML/ArkUI), and Closed-Loop Verifier",
+  "description": "DevBaton — project and task delivery with agents, independent review and UI verification",
   "private": true,
+  "bin": {"devbaton":"delivery/desktop/open.cjs"},
   "scripts": {
+    "build:brand": "node scripts/brand.cjs",
+    "export:ui": "node delivery/export-ui.cjs",
     "dev": "node --watch scripts/serve.js",
+    "delivery": "node delivery/cli.cjs",
     "delivery:demo": "node delivery/examples/run-demo.cjs",
     "build:app": "node scripts/build-mcp-app.js",
     "test": "node --test tests/*.test.js",
-    "verify:web": "node packages/verifier/run-web-verify.js"
+    "verify:web": "node packages/verifier/run-web-verify.js",
+    "delivery:pilot": "node delivery/examples/local-pilot.cjs",
+    "verify:delivery": "node delivery/examples/verify-local.cjs",
+    "verify:panel": "node delivery/examples/verify-panel.cjs",
+    "start": "node delivery/examples/run-demo.cjs --workspace",
+    "verify:workspace": "node delivery/examples/verify-workspace.cjs",
+    "stop": "node delivery/examples/run-demo.cjs --workspace --stop",
+    "start:ohos": "node delivery/examples/openharmony.cjs",
+    "stop:ohos": "node delivery/examples/openharmony.cjs --stop",
+    "verify:ohos": "node delivery/examples/verify-openharmony.cjs",
+    "verify:cases": "node delivery/page-ci.cjs",
+    "verify:planning": "node delivery/examples/verify-planning.cjs",
+    "verify:discussion": "node delivery/examples/verify-discussion.cjs",
+    "desktop": "node delivery/desktop.cjs up",
+    "verify:desktop": "node delivery/examples/verify-desktop-card.cjs && node delivery/examples/verify-inbox-extension.cjs",
+    "desktop:stop": "node delivery/desktop.cjs down",
+    "mcp:install": "node delivery/desktop/setup.cjs --install",
+    "mcp:doctor": "node delivery/desktop/setup.cjs",
+    "verify:installed-inbox": "node delivery/examples/verify-installed-inbox.cjs",
+    "desk": "node delivery/desktop/online.cjs",
+    "open": "node delivery/desktop/open.cjs"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
     "esbuild": "^0.28.2",
     "playwright-core": "^1.65.2"
   },
   "dependencies": {
     "@gutenye/ocr-browser": "^1.4.9",
+    "cross-spawn": "^7.1.2",
+    "fflate": "^0.8.4",
+    "pdfjs-dist": "^5.7.284",
+    "saxes": "^6.0.0",
     "yaml": "^2.9.1"
   }
 }

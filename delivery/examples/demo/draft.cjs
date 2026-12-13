@@ -22,15 +22,7 @@ function drafts(baseSha) {
     },
     behaviors: [{ id: 'save-mode', requirement: '用户可以修改告警模式并保存。', flow: '读取当前设置 → 选择模式 → 保存 → 重新打开页面，仍显示保存后的值。',
       api: { ...operation, decision: 'reuse' }, ui, cases: ['save-and-reopen'] }],
-    cases: [{ id: 'save-and-reopen', check: 'functional', owner: 'settings', expected: '保存「所有告警」后重新进入页面，仍显示「所有告警」。',
-      steps: [
-        { action: 'text', testId: 'current', value: '当前模式：关闭' },
-        { action: 'select', testId: 'mode', value: 'all' },
-        { action: 'click', testId: 'save' },
-        { action: 'text', testId: 'state', value: '已保存' },
-        { action: 'reload' },
-        { action: 'text', testId: 'current', value: '当前模式：所有告警' }
-      ] }],
+    cases: [{ ...structuredClone(require('./page-cases.json').cases[0]), check: 'functional', owner: 'settings' }],
     tasks: [{ id: 'settings', title: '交付告警设置保存流程', behaviors: ['save-mode'], paths: ['delivery-options.json'], dependsOn: [] }]
   };
   const evolved = structuredClone(original);
@@ -47,25 +39,21 @@ function drafts(baseSha) {
     flow: 'A 读取设置 → B 保存「仅本地告警」→ A 提交旧版本 → 保留 A 的本地选择 → A 刷新后读取 B 已保存的模式。',
     api: operation, ui, cases: ['stale-save-protected']
   });
-  evolved.cases.push({
-    id: 'stale-save-protected', check: 'functional', owner: 'settings',
-    expected: 'A 看见冲突提示，旧提交返回 409，服务端仍保留 B 的值。A 刷新后看到 B 的模式。',
-    steps: [
-      { action: 'text', testId: 'current', value: '当前模式：所有告警' },
-      { action: 'response', method: 'PATCH', path: '/api/settings', body: { mode: 'local', revision: 2 }, status: 200, field: 'mode', value: 'local' },
-      { action: 'select', testId: 'mode', value: 'off' },
-      { action: 'click', testId: 'save' },
-      { action: 'text', testId: 'state', value: '设置已被其他客户端更新，请刷新后再保存' },
-      { action: 'value', testId: 'mode', value: 'off' },
-      { action: 'response', method: 'PATCH', path: '/api/settings', body: { mode: 'off', revision: 2 }, status: 409, field: 'code', value: 'SETTINGS_CHANGED' },
-      { action: 'response', path: '/api/settings', status: 200, field: 'mode', value: 'local' },
-      { action: 'click', testId: 'refresh' },
-      { action: 'text', testId: 'current', value: '当前模式：仅本地告警' }
-    ]
-  });
+  evolved.cases.push({ ...structuredClone(require('./page-cases.json').cases[1]), check: 'functional', owner: 'settings' });
   evolved.tasks[0].title = '实现版本校验和页面冲突提示';
   evolved.tasks[0].behaviors.push('reject-stale-save');
   return { original, evolved };
 }
 
-module.exports = { drafts };
+function exampleTasks(baseSha) {
+  const { evolved } = drafts(baseSha);
+  evolved.title = '多任务演练 · 操作指南与保存冲突保护';
+  evolved.tasks[0].behaviors = ['reject-stale-save'];
+  evolved.tasks[0].execution = { mode: 'manual' };
+  evolved.tasks.unshift({ id: 'guide', title: '编写操作指南并验证保存后回显', paths: ['usage.md'],
+    behaviors: ['save-mode'], dependsOn: [] });
+  evolved.cases[0].owner = 'guide';
+  return evolved;
+}
+
+module.exports = { drafts, exampleTasks };
