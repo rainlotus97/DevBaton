@@ -1,0 +1,275 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const http = require('node:http');
+const { once } = require('node:events');
+const { DatabaseSync } = require('node:sqlite');
+
+const { createRunner } = require('../delivery/runner.cjs');
+const { gitHubPublisher } = require('../delivery/publish.cjs');
+const { git } = require('../delivery/git.cjs');
+const { formatCommitSubject } = require('../delivery/release-policy.cjs');
+const { artifacts, revisionFor, evidence, VERSION } = require('../delivery/protocol.cjs');
+const { receipt } = require('./delivery-agent-fixture.cjs');
+const { passingCase } = require('./delivery-trace-fixture.cjs');
+
+test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-pr-e2e-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  const remoteDir = path.join(root, 'remote.git');
+  const repoDir = path.join(root, 'repo');
+  const stateDir = path.join(root, 'state');
+  fs.mkdirSync(remoteDir, { recursive: true });
+  fs.mkdirSync(stateDir, { recursive: true });
+
+  await git(remoteDir, ['init', '--bare', '-b', 'dev']);
+  await git(root, ['clone', remoteDir, repoDir]);
+  fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(repoDir, 'src/app.js'), 'export const v = 1;\n');
+  await git(repoDir, ['add', 'src/app.js']);
+  await git(repoDir, ['commit', '-m', 'chore(init): seed dev']);
+  await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/dev']);
+  const baseSha = await git(repoDir, ['rev-parse', 'HEAD']);
+
+  // Mock GitHub REST API supporting PR #10 (conflicting) and PR #11 (clean & mergeable)
+  const pulls = new Map();
+  let nextNumber = 10;
+  let mergedCount = 0;
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      res.setHeader('Content-Type', 'application/json');
+      const u = req.url.split('?')[0];
+      if (u === '/repos/acme/devbaton/pulls' && req.method === 'GET') {
+        const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+        const head = (q.get('head') || '').split(':')[1];
+        const found = [...pulls.values()].filter(p => p.head.ref === head && p.base.ref === q.get('base'));
+        return res.end(JSON.stringify(found));
+      }
+      if (u === '/repos/acme/devbaton/pulls' && req.method === 'POST') {
+        const body = JSON.parse(raw);
+        const num = nextNumber++;
+        const sha = fs.existsSync(remoteDir)
+          ? require('node:child_process').execFileSync('git', ['rev-parse', 'refs/heads/' + body.head], { cwd: remoteDir, encoding: 'utf8' }).trim()
+          : '';
+        const pr = {
+          number: num,
+          state: 'open',
+          draft: true,
+          merged: false,
+          mergeable: num === 11,
+          mergeable_state: num === 11 ? 'clean' : 'dirty',
+          user: { id: 1 },
+          html_url: 'https://github.com/acme/devbaton/pull/' + num,
+          head: { sha, ref: body.head, repo: { full_name: 'acme/devbaton' } },
+          base: { sha: baseSha, ref: body.base, repo: { full_name: 'acme/devbaton' } }
+        };
+        pulls.set(num, pr);
+        return res.end(JSON.stringify(pr));
+      }
+      const prMatch = /^\/repos\/acme\/devbaton\/pulls\/(\d+)$/.exec(u);
+      if (prMatch && req.method === 'GET') {
+        const pr = pulls.get(Number(prMatch[1]));
+        if (!pr) { res.statusCode = 404; return res.end('{}'); }
+        // Mark Ready for Review when merge_pr polls GET /pulls/:num
+        pr.draft = false;
+        return res.end(JSON.stringify(pr));
+      }
+      const revMatch = /^\/repos\/acme\/devbaton\/pulls\/(\d+)\/reviews$/.exec(u);
+      if (revMatch) {
+        const pr = pulls.get(Number(revMatch[1]));
+        return res.end(JSON.stringify([{ user: { id: 2 }, state: 'APPROVED', commit_id: pr.head.sha }]));
+      }
+      if (u.endsWith('/check-runs')) {
+        const sha = u.split('/commits/')[1].split('/')[0];
+        return res.end(JSON.stringify({ total_count: 1, check_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success' }] }));
+      }
+      if (u.endsWith('/status')) {
+        const sha = u.split('/commits/')[1].split('/')[0];
+        return res.end(JSON.stringify({ sha, total_count: 0 }));
+      }
+      const mergeMatch = /^\/repos\/acme\/devbaton\/pulls\/(\d+)\/merge$/.exec(u);
+      if (mergeMatch && req.method === 'PUT') {
+        const pr = pulls.get(Number(mergeMatch[1]));
+        pr.merged = true;
+        mergedCount++;
+        return res.end(JSON.stringify({ merged: true, sha: pr.head.sha }));
+      }
+      res.statusCode = 404;
+      res.end('{}');
+    });
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+
+  const prevSecret = process.env.DELIVERY_PUBLISH_SECRET;
+  const prevToken = process.env.PR_E2E_TOKEN;
+  process.env.DELIVERY_PUBLISH_SECRET = 'e2e-signing-secret';
+  process.env.PR_E2E_TOKEN = 'e2e-gh-token';
+  t.after(() => {
+    if (prevSecret === undefined) delete process.env.DELIVERY_PUBLISH_SECRET; else process.env.DELIVERY_PUBLISH_SECRET = prevSecret;
+    if (prevToken === undefined) delete process.env.PR_E2E_TOKEN; else process.env.PR_E2E_TOKEN = prevToken;
+  });
+
+  const configPath = path.join(root, 'project.json');
+  const config = {
+    configFile: configPath,
+    project: 'devbaton-e2e',
+    platform: 'web',
+    profile: 'delivery',
+    repo: repoDir,
+    state: stateDir,
+    target: 'dev',
+    agents: { dev: { provider: 'codex' }, qa: { provider: 'codex' }, review: { provider: 'codex' } },
+    defaultAgent: 'dev', qaAgent: 'qa', reviewAgent: 'review',
+    requiredChecks: ['functional', 'qa', 'review'],
+    checks: { functional: { mode: 'web', start: ['node', 's.cjs', '{port}'], origin: 'http://127.0.0.1:49000' } },
+    github: {
+      provider: 'github',
+      repository: 'acme/devbaton',
+      target: 'dev',
+      remote: 'origin',
+      api: 'http://127.0.0.1:' + server.address().port,
+      testRemote: remoteDir,
+      tokenEnv: 'PR_E2E_TOKEN',
+      autoMerge: true,
+      protectedBranches: ['main', 'master'],
+      commit: { template: '{type}({scope}): {description}', types: ['fix', 'feat'] }
+    },
+    release: {
+      provider: 'github',
+      repository: 'acme/devbaton',
+      target: 'dev',
+      remote: 'origin',
+      api: 'http://127.0.0.1:' + server.address().port,
+      testRemote: remoteDir,
+      tokenEnv: 'PR_E2E_TOKEN',
+      autoMerge: true,
+      protectedBranches: ['main', 'master'],
+      commit: { template: '{type}({scope}): {description}', types: ['fix', 'feat'] }
+    },
+    stages: { requirements: 'req', implement: 'impl', test: 'test', review: 'review', publish: 'pub' }
+  };
+  fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+  const draft = {
+    version: VERSION,
+    project: 'devbaton-e2e',
+    platform: 'web',
+    title: '修复 PR 自动合并流程',
+    baseSha,
+    behaviors: [{ id: 'B01', requirement: '支持 dev 自动合并', flow: '提交并合并', api: { decision: 'none' }, ui: { kind: 'none' }, cases: ['C01'] }],
+    tasks: [{ id: 'T01', title: '修复分支自动合并逻辑', paths: ['src/app.js'], behaviors: ['B01'] }],
+    cases: [{ id: 'C01', owner: 'T01', check: 'functional', expected: '合并成功', steps: [{ action: 'visible', testId: 'ok' }] }]
+  };
+
+  const store = artifacts(path.join(stateDir, 'artifacts'));
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+
+  let roundNum = 0;
+  let candidate1, candidate2;
+  const publisher = gitHubPublisher(config);
+
+  const clients = new Map([
+    ['req', { call: async () => ({ baseline: draft, revision: revisionFor(draft) }) }],
+    ['impl', { call: async (tool, { request } = {}) => {
+      if (tool === 'describe_stage') return { version: VERSION, stage: 'implement', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'implement' };
+      if (request.operation === 'integrate') {
+        const sha = request.commits[0];
+        return { state: 'FINISHED', result: { status: 'PASS', candidateSha: sha, candidateRef: 'refs/delivery/' + request.runId + '/' + sha } };
+      }
+      roundNum++;
+      // Create a real commit in a detached worktree using formatCommitSubject
+      const wt = path.join(root, 'wt-' + roundNum);
+      await git(repoDir, ['worktree', 'add', '--detach', wt, baseSha]);
+      fs.writeFileSync(path.join(wt, 'src/app.js'), 'export const v = ' + (roundNum + 1) + ';\n');
+      await git(wt, ['add', 'src/app.js']);
+      const msg = formatCommitSubject(request.task, config.release.commit);
+      await git(wt, ['commit', '-m', msg]);
+      const sha = await git(wt, ['rev-parse', 'HEAD']);
+      if (roundNum === 1) candidate1 = sha;
+      else candidate2 = sha;
+      return { state: 'FINISHED', result: { status: 'PASS', candidateSha: sha, files: ['src/app.js'], inputSha: baseSha, ...receipt(request.agent, 'developer') } };
+    } }],
+    ['test', { call: async (tool, { request } = {}) => tool === 'describe_stage'
+      ? { version: VERSION, stage: 'test', platform: 'web', project: 'devbaton-e2e', checks: ['functional', 'qa'], contract: 'test' }
+      : { state: 'FINISHED', result: { status: 'PASS', checks: [evidence(request, 'functional', 'PASS', { cases: draft.cases.map(c => passingCase(c, store)) }), evidence(request, 'qa', 'PASS', receipt(request.qaAgent, 'qa'))] } } }],
+    ['review', { call: async (tool, { request } = {}) => tool === 'describe_stage'
+      ? { version: VERSION, stage: 'review', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'review' }
+      : { state: 'FINISHED', result: { status: 'PASS', check: evidence(request, 'review', 'PASS', receipt(request.agent, 'review')) } } }],
+    ['pub', { call: async (tool, { request } = {}) => {
+      if (tool === 'describe_stage') return { version: VERSION, stage: 'publish', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'publish' };
+      const res = await publisher(request, { signal: AbortSignal.timeout(10000) });
+      return { state: 'FINISHED', result: res };
+    } }]
+  ]);
+
+  const runner = createRunner(db, config, store, clients);
+
+  // Verify main branch auto-merge is rejected via configure_git_pr
+  await assert.rejects(runner.tools.configure_git_pr.call({
+    provider: 'github', repository: 'acme/devbaton', target: 'main', autoMerge: true, apply: false
+  }), /受保护分支 main 禁止自动合并/);
+
+  const plan = await runner.tools.validate_draft.call({ draft });
+  const run = await runner.tools.approve_and_start.call({
+    draftId: 'draft-e2e', version: 1, planHash: plan.planHash, approval: plan.revision
+  });
+
+  // Drive round 1 through awaiting_acceptance -> publish Draft PR #10
+  for (let i = 0; i < 8; i++) await runner.tick();
+  const r1 = await runner.tools.run_status.call({ runId: run.id });
+  assert.equal(r1.phase, 'awaiting_acceptance');
+  assert.equal(r1.candidateSha, candidate1);
+
+  await runner.tools.accept_candidate.call({
+    runId: run.id, candidateSha: candidate1, acceptanceKey: r1.acceptance.acceptanceKey,
+    action: 'draft_pr', repository: 'acme/devbaton', target: 'dev'
+  });
+  for (let i = 0; i < 4; i++) await runner.tick();
+  const afterPub1 = await runner.tools.run_status.call({ runId: run.id });
+  assert.equal(afterPub1.phase, 'complete', JSON.stringify({ hold: afterPub1.hold, jobs: afterPub1.jobs }));
+  assert.equal(afterPub1.pr.number, 10);
+
+  // Attempt merge_pr on PR #10 -> conflict -> return-to-developer!
+  const merge1 = await runner.tools.merge_pr.call({
+    runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 10,
+    sha: candidate1, baseSha, acceptanceKey: afterPub1.decision.acceptanceKey, confirm: true
+  });
+  assert.equal(merge1.status, 'return-to-developer');
+
+  const bounced = await runner.tools.run_status.call({ runId: run.id });
+  assert.equal(bounced.phase, 'develop');
+  assert.equal(bounced.units.T01.state, 'READY');
+
+  // Drive round 2 -> publish repair PR #11 -> merge_pr succeeds!
+  for (let i = 0; i < 8; i++) await runner.tick();
+  const r2 = await runner.tools.run_status.call({ runId: run.id });
+  assert.equal(r2.phase, 'awaiting_acceptance');
+  assert.equal(r2.candidateSha, candidate2);
+
+  await runner.tools.accept_candidate.call({
+    runId: run.id, candidateSha: candidate2, acceptanceKey: r2.acceptance.acceptanceKey,
+    action: 'draft_pr', repository: 'acme/devbaton', target: 'dev'
+  });
+  for (let i = 0; i < 4; i++) await runner.tick();
+  const afterPub2 = await runner.tools.run_status.call({ runId: run.id });
+  assert.equal(afterPub2.phase, 'complete', JSON.stringify({ hold: afterPub2.hold, jobs: afterPub2.jobs }));
+  assert.equal(afterPub2.pr.number, 11);
+  assert.match(afterPub2.pr.branch, /-repair-2$/);
+
+  const merge2 = await runner.tools.merge_pr.call({
+    runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 11,
+    sha: candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true
+  });
+  assert.equal(merge2.status, 'merged');
+  assert.equal(merge2.sha, candidate2);
+  assert.equal(mergedCount, 1);
+});

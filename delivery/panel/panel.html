@@ -3,47 +3,253 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>交付工作台</title>
-  <link rel="stylesheet" href="/panel.css">
-  <script src="/panel.js" defer></script>
+  <title>DevBaton · 交付工作台</title>
+  <link rel="stylesheet" href="./panel.css">
+  <link rel="stylesheet" href="./workspace.css">
+  <link rel="stylesheet" href="./run.css">
+  <link rel="stylesheet" href="./desk.css">
+  <link rel="stylesheet" href="./editor.css">
+  <link rel="stylesheet" href="./brief.css">
+  <script src="./run-evidence.js" defer></script>
+  <script src="./release.js" defer></script>
+  <script src="./panel.js" defer></script>
+  <link rel="stylesheet" href="./pool.css">
+  <link rel="stylesheet" href="./acceptance.css">
+  <script src="./pool-graph.js" defer></script>
+  <script src="./pool.js" defer></script>
+  <script src="./documents.js" defer></script>
+  <script src="./editor.js" defer></script>
+  <script src="./case-library.js" defer></script>
+  <script src="./desk.js" defer></script>
+  <script src="./discussion.js" defer></script>
+  <script src="./brief.js" defer></script>
+  <script src="./workspace.js" defer></script>
 </head>
 <body>
   <header class="bar">
-    <a class="brand" href="/">交付工作台</a>
-    <div id="project" class="muted"></div>
-    <span id="connection" aria-live="polite"></span>
+    <a class="brand" href="./" data-view="home">
+      <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#18213a"/>
+        <path d="M8.5 21 16 28.5" stroke="#ffcb52" stroke-width="6.2" stroke-linecap="round"/>
+        <path d="M20 24.5 32 10.5" stroke="#fff" stroke-width="6.2" stroke-linecap="round"/>
+        <path d="M13 15 17.5 10" stroke="#ffcb52" stroke-width="5" stroke-linecap="round"/>
+      </svg>DevBaton
+    </a>
+    <nav aria-label="主导航" id="tabs">
+      <button data-view="home">项目概览</button>
+      <button data-view="draft">需求计划<span id="unsaved" hidden> · 未保存</span></button>
+      <button data-view="tests">功能测试与 PR</button>
+      <button data-view="workbench">粘贴 SVG</button>
+      <button data-view="requirements">组件归档</button>
+    </nav>
+    <button id="quick-find" title="查找需求与运行 (⌘ K)" aria-label="快速查找"><span data-icon="search"></span><kbd>⌘ K</kbd></button>
+    <button id="activity" hidden></button>
+    <span id="connection" aria-live="polite">连接中</span>
+    <button class="setup-link" data-view="setup">接入项目</button>
   </header>
-  <main>
+  <div id="service-warning" role="status" hidden></div>
+  <div id="error" role="alert" hidden></div>
+  <iframe id="studio" title="SVG 加工台与组件归档" hidden></iframe>
+  <main id="workspace">
     <aside>
-      <div class="section-head"><h2>运行</h2><button id="draft-toggle" class="small">需求草案</button></div>
-      <div id="runs" class="run-list"></div>
+      <div class="project-meta">
+        <div class="project-pair"><span class="project-icon" data-icon="box"></span><div><strong id="project"></strong><span id="mode"></span></div></div>
+        <a id="project-tickets" hidden><span data-icon="file"></span>任务记录</a>
+      </div>
+      <div class="section-head">
+        <h2>交付任务 <span id="draft-count"></span></h2><div class="row"><button class="quiet" id="sync" data-icon="refresh" aria-label="刷新" title="刷新"></button><button id="draft-new" class="quiet" aria-label="新建草案" title="新建草案" data-icon="plus"></button></div>
+      </div>
+      <button id="continue-brief" class="quiet" hidden><span data-icon="spark"></span>需求讨论</button>
+      <nav id="drafts" class="run-list" aria-label="交付任务"></nav>
+      <div class="section-head" hidden><h2>运行记录 <span id="count"></span></h2></div>
+      <nav id="runs" class="run-list" aria-label="运行记录" hidden></nav>
+      <div class="side-end"><button data-view="setup" class="quiet"><span data-icon="plug"></span>连接桌面 Agent</button></div>
     </aside>
-    <section class="workspace">
-      <p id="error" role="alert" hidden></p>
+    <div class="workspace">
+      <section id="home" hidden>
+        <div class="home-title">
+          <div><h1>交付概览</h1><span id="home-kicker"></span></div>
+          <div class="toolbar">
+            <div id="demo-tasks" hidden><button id="create-task-demo">新建示例</button></div>
+            <button id="quick-new"><span data-icon="plus"></span>新建需求</button>
+            <a id="quick-task" hidden><span data-icon="plus"></span>新建任务</a>
+          </div>
+        </div>
+        <div id="board" aria-label="当前交付">
+          <div id="resume" aria-live="polite"></div>
+          <div id="pipeline"></div>
+        </div>
+        <div class="home-columns">
+          <section class="desk-panel" id="inbox">
+            <div class="board-tabs"><button id="show-tasks">任务</button><button id="show-cases">验收用例</button>
+              <button id="show-history">运行</button>
+              <button id="board-edit" class="quiet">编辑计划</button></div>
+            <div id="board-list"></div>
+          </section>
+          <section id="crew" class="desk-panel"></section>
+        </div>
+      </section>
+      <section id="brief" hidden>
+        <div class="section-head">
+          <h1>需求设计</h1>
+          <div class="toolbar">
+            <select id="brief-recent" aria-label="最近讨论"></select>
+            <button id="brief-history" hidden aria-expanded="false">讨论与资料</button>
+            <button id="brief-reset">新讨论</button>
+            <button id="brief-manual" class="quiet">手动建计划</button>
+          </div>
+        </div>
+        <div class="brief-grid">
+          <section class="desk-panel" id="brief-sources">
+            <div class="section-head"><h2>原始资料</h2><small id="brief-stamp"></small></div>
+            <div id="brief-upload">
+              <input type="file" multiple id="brief-files" hidden accept=".pdf,.docx,.md,.txt,.csv,.yaml,.yml,.json,.xml,.rst,.ts,.ets">
+              <button id="brief-drop"><span data-icon="file"></span><strong>拖入或选择文档</strong><small>PDF · DOCX · Markdown · 文本</small></button>
+              <button id="brief-designs"><span data-icon="layers"></span>选择归档 SVG / IR</button>
+              <button class="quiet" id="brief-svg">去粘贴 SVG ↗</button>
+            </div>
+            <div id="brief-library"></div>
+          </section>
+          <section class="desk-panel" id="brief-room">
+            <div class="section-head"><h2 id="brief-title">和 Agent 讨论</h2><small id="brief-state" aria-live="polite"></small></div>
+            <div id="brief-thread"></div>
+            <div id="brief-preview"></div>
+            <div id="brief-compose">
+              <div id="brief-suggest" role="listbox" aria-label="插入资源或操作" hidden></div>
+              <div id="brief-refs"></div>
+              <textarea rows="4" aria-controls="brief-suggest" aria-autocomplete="list" aria-label="需求对话" id="brief-message" placeholder="粘贴需求，或告诉 Agent 你希望解决什么问题…"></textarea>
+              <div class="brief-actions">
+                <button data-reference="@"><b>@</b> 设计与文档</button>
+                <button data-reference="$"><b>$</b> 用例与任务</button>
+                <button data-reference="/"><b>/</b> 操作</button>
+              </div>
+              <div class="toolbar">
+                <select id="brief-agent" aria-label="规划方式"><option value="desktop">当前桌面对话</option></select>
+                <button id="brief-save">保存资料</button>
+                <button id="brief-send" class="primary">保存补充</button>
+                <button id="brief-stop" hidden>停止规划</button>
+              </div>
+              <small id="brief-hint"></small>
+            </div>
+          </section>
+        </div>
+      </section>
+      <dialog id="brief-picker"><div class="section-head"><h2>选择设计稿</h2><button id="picker-done">完成</button></div>
+        <input type="search" id="picker-search" placeholder="搜索归档名称"><div id="picker-rows"></div>
+      </dialog>
       <section id="draft-panel" hidden>
-        <div class="section-head"><h2>需求草案</h2><button id="draft-close">关闭</button></div>
-        <p class="muted">先审阅需求和用例，保存修改后校验，确认这一版再执行。</p>
+        <div class="section-head">
+          <h1>需求计划</h1>
+          <div class="actions"><button id="draft-fork" hidden>另存为新草案</button><button id="draft-history" hidden>查看上一版</button><button id="draft-handoff">复制给 Agent</button><button id="brief-adjust" hidden>与 Agent 调整</button></div>
+        </div>
+        <p id="draft-mode" class="muted"></p>
+        <div id="ohos-draft" class="platform-guide" hidden>
+          <p>未签名 HAP · 本地编译</p>
+          <button id="ohos-test" class="primary">去测试当前版本</button>
+        </div>
+        <div id="draft-update" class="notice" hidden></div>
         <form id="draft-form">
-          <label>草案 ID <input id="draft-id" autocomplete="off"></label>
-          <button type="button" id="draft-load">载入</button>
-          <button type="button" id="draft-history" hidden>查看上一版</button>
-          <div id="draft-summary" aria-live="polite"></div>
+          <input id="draft-id" type="hidden">
           <div id="draft-prior"></div>
-          <details id="draft-editor" open>
-            <summary>查看或编辑需求工件</summary>
-            <label class="editor-label">需求工件 <textarea id="draft-json" rows="14" spellcheck="false"></textarea></label>
+          <div id="draft-summary" aria-live="polite"></div>
+          <div id="component-list"></div>
+          <details id="fields">
+            <summary>编辑需求、任务与验收用例</summary>
+            <div id="form-fields"></div>
           </details>
-          <label id="candidate-field" hidden>候选提交 <input id="candidate" placeholder="候选验收模式使用完整 SHA"></label>
-          <div class="actions">
-            <button type="submit">保存草案</button>
+          <details id="case-library" hidden>
+            <summary>导入 Git / GitHub 用例</summary>
+            <p class="muted">替换目标用例的步骤和预期，保存后生效。</p>
+            <div class="actions"><button id="read-cases" type="button">读取页面用例</button><span id="case-origin" class="code"></span></div>
+            <div id="case-picker" hidden>
+              <label>测试库中的用例<select id="library-source"></select></label>
+              <ol id="case-steps"></ol>
+              <label>替换草案中的用例<select id="library-target"></select></label>
+              <button id="bind-case" type="button">使用这条用例</button>
+            </div>
+            <div id="bound-cases"></div>
+          </details>
+          <details id="draft-editor">
+            <summary>高级 · 编辑完整 JSON</summary>
+            <label class="editor-label">草案 JSON<textarea id="draft-json" rows="14" spellcheck="false"></textarea></label>
+          </details>
+          <label id="candidate-field" hidden>只验证指定提交 <input id="candidate" placeholder="候选提交的完整 SHA"></label>
+          <div id="draft-info" aria-live="polite"></div>
+          <div id="next-step" aria-live="polite"></div>
+          <div class="actions start-actions">
+            <button type="submit" id="draft-save">保存草案</button>
+            <button type="button" id="draft-test">只测当前提交</button>
             <button type="button" id="draft-validate">校验并预览</button>
             <button type="button" id="draft-start" class="primary" disabled>确认并执行</button>
           </div>
-          <p id="draft-info" aria-live="polite"></p>
         </form>
       </section>
-      <div id="detail"><p class="muted empty">选择一个运行以查看任务和证据。</p></div>
-    </section>
+      <section id="tests" hidden>
+        <a id="test-center" href="/?view=tests" hidden>← 全部项目测试中心</a>
+        <div class="section-head">
+          <h1>UI 功能黑盒测试</h1>
+          <button id="export-ui" hidden disabled>导出 UI 测试</button>
+        </div>
+        <p id="entry-hint" class="notice" role="status" hidden></p>
+        <section class="block test-entry">
+          <label>选择已保存的任务或需求<select id="test-source" disabled></select></label>
+          <div class="test-execution">
+            <div>
+              <h2 id="test-runtime">核对测试环境和用例…</h2>
+              <p id="head-checks"></p>
+              <small>只测当前提交 · 不调用模型 · 不发 PR</small>
+            </div>
+            <button id="test-start" class="primary" disabled>运行测试</button>
+          </div>
+          <div id="arkui-test-guide" class="device-guide" hidden></div>
+          <div id="last-test" role="status" hidden></div>
+          <div id="test-brief"></div>
+          <section id="test-delivery" hidden>
+            <div><h2 id="full-title">开发、测试与人工验收</h2><p id="publish-hint"></p></div>
+            <button id="test-plan" disabled>查看开工计划</button>
+          </section>
+        </section>
+        <div class="section-head"><h2>运行与验收</h2></div>
+        <div id="test-runs" class="run-list"></div>
+      </section>
+      <section id="setup" class="block" hidden>
+        <h1>接入项目</h1>
+        <p class="intro" id="setup-mode"></p>
+        <section id="arkui-setup" class="device-guide" hidden></section>
+        <h2>桌面 Agent</h2>
+        <p>Codex / Antigravity · HTTP MCP</p>
+        <div class="actions"><code id="endpoint"></code><button id="copy-endpoint">复制 MCP 地址</button></div>
+        <h2>连接自己的 Git 仓库</h2>
+        <p>把接入指令交给桌面 Agent，默认保留本地提交。</p>
+        <div class="actions"><button id="copy-setup" class="primary">复制项目接入指令</button><button id="copy-publish">复制 GitHub 接入指令</button></div>
+        <details><summary>手动配置与启动</summary>
+          <p>根据测试执行器选择项目清单模板，复制 <code>delivery/examples/web.local.yaml</code> 或 <code>delivery/examples/project.example.yaml</code> 为项目清单。替换项目名、Git 路径、命令、状态目录与端口。演练占用 4180 时可给新项目选 4280。请只使用可信的检查命令。</p>
+          <pre>npm start -- -c project.yaml</pre>
+          <p>在终端打开新项目打印的网址。业务服务后台运行，停止用 <code>npm run delivery -- down -c project.yaml</code>。分配独立状态目录避免项目混用。</p>
+        </details>
+        <details><summary>如何发出真正的 Draft PR</summary>
+        <p>选择 delivery 模式，配置 GitHub 仓库、目标分支和 Git 推送权限。启动前在本机提供 DELIVERY_GITHUB_TOKEN 和 DELIVERY_PUBLISH_SECRET。请勿将凭据粘贴到草案或对话里。</p>
+        <p>默认等你验收。测试与评审通过后，在「待人工验收」核对候选、选择创建 Draft PR，再次确认才会推送。仅测试和仅本地记录不能直接转为远程 PR。</p>
+        <p>需要自动创建时，在清单中将 <code>github.autoDraftPR</code> 设为 <code>true</code> 并重启服务。项目必须有功能验收，Web 用例还需验证页面内容或控件。此设置只开放选项。</p>
+        <p>每次开工前，单独勾选自动创建 Draft PR，校验计划并确认仓库和目标分支。检查和评审通过后会自动推送，不再等待面板验收。请在 PR 中人工复核，系统不会自动合并。本机演练只模拟以上操作。</p></details>
+      </section>
+      <div id="detail" hidden></div>
+    </div>
   </main>
+  <dialog id="finder" aria-label="快速查找">
+    <label><span data-icon="search"></span><input id="finder-input" type="search" placeholder="查找需求、运行或操作…" aria-label="查找需求、运行或操作" autocomplete="off"><kbd>Esc</kbd></label>
+    <div id="finder-list"></div>
+  </dialog>
+  <dialog id="attach-dialog" aria-labelledby="attach-title">
+    <h2 id="attach-title">将组件用于交付</h2>
+    <p id="attach-source"></p>
+    <label>添加到<select id="attach-to"></select></label>
+    <label id="attach-field">关联的用户行为<select id="attach-behavior"></select></label>
+    <label>组件用途或触发事件<input id="attach-event" value="展示" placeholder="如点击保存、展示提示"></label>
+    <p class="muted">会固定当前组件的快照。确认后仍可编辑草案，不会立即开始开发。</p>
+    <div class="actions"><button id="attach-cancel">取消</button><button id="attach-confirm" class="primary">带入需求计划</button></div>
+  </dialog>
+  <dialog id="copy-dialog"><h2>请复制以下内容</h2><textarea aria-label="待复制内容" rows="8" readonly></textarea><form method="dialog"><button>关闭</button></form></dialog>
+  <div id="toast" role="status" hidden></div>
 </body>
 </html>

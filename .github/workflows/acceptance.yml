@@ -1,0 +1,36 @@
+name: Workbench acceptance
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - name: Run the sample settings scenarios in Chromium
+        run: npm run verify:cases
+      - name: Exercise the task scheduler, gates and device adapter
+        run: npm test
+      - name: Exercise user controls and the local PR simulator
+        run: npm run verify:workspace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: acceptance-results
+          path: |
+            reports/page-cases/
+            reports/workspace/*.png
+          retention-days: 7

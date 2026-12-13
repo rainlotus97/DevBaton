@@ -1,0 +1,121 @@
+{
+  "version": "uiforge/page-cases/v1",
+  "cases": [
+    {
+      "id": "save-and-reopen",
+      "expected": "保存「所有告警」后重新进入页面，仍显示「所有告警」。",
+      "steps": [
+        {
+          "action": "text",
+          "testId": "current",
+          "value": "当前模式：关闭"
+        },
+        {
+          "action": "select",
+          "testId": "mode",
+          "value": "all"
+        },
+        {
+          "action": "click",
+          "testId": "save"
+        },
+        {
+          "action": "text",
+          "testId": "state",
+          "value": "已保存"
+        },
+        {
+          "action": "reload"
+        },
+        {
+          "action": "text",
+          "testId": "current",
+          "value": "当前模式：所有告警"
+        }
+      ]
+    },
+    {
+      "id": "stale-save-protected",
+      "expected": "A 看见冲突提示，旧提交返回 409，服务端仍保留 B 的值。A 刷新后看到 B 的模式。",
+      "steps": [
+        {
+          "action": "response",
+          "method": "PATCH",
+          "path": "/fixture/reset",
+          "body": {
+            "mode": "all",
+            "revision": 2
+          },
+          "status": 200
+        },
+        {
+          "action": "reload"
+        },
+        {
+          "action": "text",
+          "testId": "current",
+          "value": "当前模式：所有告警"
+        },
+        {
+          "action": "response",
+          "method": "PATCH",
+          "path": "/api/settings",
+          "body": {
+            "mode": "local",
+            "revision": 2
+          },
+          "status": 200,
+          "field": "mode",
+          "value": "local"
+        },
+        {
+          "action": "select",
+          "testId": "mode",
+          "value": "off"
+        },
+        {
+          "action": "click",
+          "testId": "save"
+        },
+        {
+          "action": "text",
+          "testId": "state",
+          "value": "设置已被其他客户端更新，请刷新后再保存"
+        },
+        {
+          "action": "value",
+          "testId": "mode",
+          "value": "off"
+        },
+        {
+          "action": "response",
+          "method": "PATCH",
+          "path": "/api/settings",
+          "body": {
+            "mode": "off",
+            "revision": 2
+          },
+          "status": 409,
+          "field": "code",
+          "value": "SETTINGS_CHANGED"
+        },
+        {
+          "action": "response",
+          "path": "/api/settings",
+          "status": 200,
+          "field": "mode",
+          "value": "local"
+        },
+        {
+          "action": "click",
+          "testId": "refresh"
+        },
+        {
+          "action": "text",
+          "testId": "current",
+          "value": "当前模式：仅本地告警"
+        }
+      ]
+    }
+  ]
+}

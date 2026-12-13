@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 单任务 / Single task"
+  short_description: "$devbaton-task · 处理一个改动、问题或排查任务"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-task to open the single task panel for this folder."

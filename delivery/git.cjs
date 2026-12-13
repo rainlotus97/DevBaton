@@ -26,9 +26,13 @@ async function worktree(repo, root, key, sha, signal) {
   if (!fs.existsSync(directory)) {
     await git(repo, ['worktree', 'add', '--detach', '--', directory, sha], signal);
   } else {
-    const registered = await git(repo, ['worktree', 'list', '--porcelain'], signal);
-    requireThat(registered.split(/\r?\n/).some(line => line.startsWith('worktree ') &&
-      path.resolve(line.slice('worktree '.length)) === directory), 'Worktree is not registered for this repository');
+    const registered = await git(repo, ['worktree', 'list', '--porcelain', '-z'], signal, true);
+    const real = fs.realpathSync(directory);
+    requireThat(!fs.lstatSync(directory).isSymbolicLink() && registered.split('\0').some(line => {
+      if (!line.startsWith('worktree ')) return false;
+      try { return fs.realpathSync(line.slice(9)) === real; }
+      catch { return false; } // Deleted worktrees can remain registered.
+    }), 'Worktree is not registered for this repository');
   }
   return directory;
 }

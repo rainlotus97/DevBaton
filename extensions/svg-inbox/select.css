@@ -1,0 +1,64 @@
+/* Shared selectors for the isolated collector and desktop card. */
+select:not([multiple]), .uf-select[hidden] { display: none !important; }
+button.uf-select {
+  display: inline-flex; align-items: center; justify-content: space-between;
+  min-width: 0; gap: 8px; text-align: left;
+  cursor: pointer; font-weight: 450;
+}
+button.uf-select:disabled { cursor: default; }
+.uf-select::after {
+  content: ""; display: block; width: 6px; height: 6px; flex: none;
+  margin: -3px 4px 0 2px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg); opacity: .74; transition: transform .14s;
+}
+.uf-select[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
+.uf-select .uf-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+button.uf-select[aria-expanded=true] {
+  border-color: var(--green, var(--brand)); outline: 3px solid #22846c18;
+  color: var(--green, var(--brand));
+}
+.uf-menu {
+  --uf-color: var(--green, var(--brand, #3248c8));
+  --uf-paper: var(--paper, #fff);
+  --uf-tint: var(--tint, #edf1ff);
+  position: fixed; z-index: 2147483646; box-sizing: border-box;
+  display: flex; flex-direction: column; padding: 5px;
+  background: var(--uf-paper); color: var(--ink, #18213a);
+  border: 1px solid var(--line, #dfe4eb); border-radius: 12px;
+  box-shadow: 0 5px 12px #082b2310, 0 14px 38px #082b2320;
+  text-align: left; font-size: 13px; line-height: 1.45; font-weight: 450;
+  overflow: hidden; animation: uf-pop .12s ease-out;
+}
+.uf-options {
+  min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #8eada588 transparent;
+}
+.uf-option {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 10px; border-radius: 7px; min-height: 34px;
+  cursor: pointer; user-select: none; overflow-wrap: anywhere;
+}
+.uf-option[aria-selected=true] { font-weight: 600; color: var(--uf-color); }
+.uf-caption { min-width: 0; }
+.uf-detail {
+  display: block; margin-top: 2px; color: var(--muted, #626f81);
+  font-size: 11.5px; font-weight: 400; line-height: 1.4;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.uf-option[aria-selected=true]::after {
+  content: ""; flex: none; width: 5px; height: 10px; margin: -2px 3px 0;
+  border: solid currentColor; border-width: 0 1.75px 1.75px 0; transform: rotate(45deg);
+}
+.uf-option.uf-active { background: var(--uf-tint); color: var(--uf-color); }
+.uf-option[aria-disabled=true] { opacity: .54; cursor: default; }
+.uf-empty { color: var(--muted, #626f81); text-align: center; padding: 16px 6px; }
+.uf-menu input.uf-filter {
+  width: 100%; margin: 0 0 4px; padding: 8px 10px; border: 0; border-radius: 7px;
+  color: inherit; background: var(--bg, #f4f6f4); font: inherit; flex: none;
+  outline: 0; box-shadow: inset 0 0 0 1px #17846d30;
+}
+@keyframes uf-pop { from { opacity: 0; transform: translateY(2px); } }
+@media (prefers-reduced-motion: reduce) {
+  .uf-menu { animation: none; }
+  .uf-select::after { transition: none; }
+}

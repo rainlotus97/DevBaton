@@ -1,0 +1,52 @@
+{
+  "model": "gpt-6-luna",
+  "browser": "158.0.8127.109",
+  "at": "2026-12-12T07:47:14.117Z",
+  "tests": [
+    {
+      "label": "默认选中浅色",
+      "detail": "打开页面，只选中 Light Mode。",
+      "pass": true
+    },
+    {
+      "label": "点击深色卡片",
+      "detail": "点击 theme-dark 预览区，选中 Dark Mode，取消浅色。",
+      "pass": true
+    },
+    {
+      "label": "再次点击与反选",
+      "detail": "再点深色保留选中，再点浅色恢复初始状态。",
+      "pass": true
+    },
+    {
+      "label": "键盘切换",
+      "detail": "重新加载，按 Tab 聚焦后用 → 和 ← 切换。",
+      "pass": true
+    },
+    {
+      "label": "窄屏触控",
+      "detail": "375 px 宽度下两项可见，预览与圆点无重叠，轻触深色生效。",
+      "pass": true
+    },
+    {
+      "label": "原稿对照",
+      "detail": "检查 1062 × 235 截图，最大通道色差超过 12 的像素比例须低于 2%（演示阈值）。",
+      "pass": true
+    }
+  ],
+  "diff": {
+    "count": 1830,
+    "total": 249570,
+    "exact": 244595,
+    "threshold": 12
+  },
+  "sha256": "5877235832d30aba4b799ed901c1970844d626ad6405717f689299f72676bd54",
+  "before": {
+    "diff": {
+      "count": 59180,
+      "total": 249570,
+      "exact": 186240,
+      "threshold": 12
+    }
+  }
+}

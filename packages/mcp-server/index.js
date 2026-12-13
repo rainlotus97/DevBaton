@@ -12,7 +12,7 @@ function loadAppHtml() {
   if (fs.existsSync(htmlPath)) {
     return fs.readFileSync(htmlPath, 'utf8');
   }
-  return '<!doctype html><html><body><p>UI Forge App bundle missing. Run npm run build:app.</p></body></html>';
+  return '<!doctype html><html><body><p>DevBaton App bundle missing. Run npm run build:app.</p></body></html>';
 }
 
 function summarizeBundlesForApp(bundles) {
@@ -54,8 +54,8 @@ const TOOLS = [
   },
   {
     name: 'open_ui_forge',
-    title: 'UI Forge',
-    description: 'Open the interactive UI Forge requirement tree & component previewer inside Antigravity (inline, side pane, or full-page). All arguments are optional.',
+    title: 'DevBaton',
+    description: 'Open the interactive DevBaton requirement tree & component previewer inside Antigravity (inline, side pane, or full-page). All arguments are optional.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -69,21 +69,21 @@ const TOOLS = [
       ui: { resourceUri: APP_RESOURCE_URI },
       'com.google.antigravity/ui': {
         entrypoints: [
-          { type: 'aux_pane', title: 'UI Forge' },
-          { type: 'global', title: 'UI Forge' }
+          { type: 'aux_pane', title: 'DevBaton' },
+          { type: 'global', title: 'DevBaton' }
         ]
       }
     }
   },
   {
     name: 'app_list_bundles',
-    description: 'App-only tool: list summarized requirement bundles for UI Forge App.',
+    description: 'App-only tool: list summarized requirement bundles for DevBaton App.',
     inputSchema: { type: 'object', properties: {} },
     _meta: { ui: { visibility: ['app'] } }
   },
   {
     name: 'app_get_item_detail',
-    description: 'App-only tool: retrieve component preview image, blueprint, and generated code for UI Forge App.',
+    description: 'App-only tool: retrieve component preview image, blueprint, and generated code for DevBaton App.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -96,7 +96,7 @@ const TOOLS = [
   },
   {
     name: 'app_update_bundle_meta',
-    description: 'App-only tool: persist requirement metadata edits from UI Forge App.',
+    description: 'App-only tool: persist requirement metadata edits from DevBaton App.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -113,7 +113,7 @@ const TOOLS = [
   },
   {
     name: 'app_delete_bundle',
-    description: 'App-only tool: delete a requirement bundle from UI Forge App.',
+    description: 'App-only tool: delete a requirement bundle from DevBaton App.',
     inputSchema: {
       type: 'object',
       properties: { bundleId: { type: 'string' } },
@@ -324,8 +324,8 @@ function handleToolCall(name, args = {}) {
     const found = args.query ? store.findBundle(args.query) : null;
     const selectedId = found ? found.id : (bundles[0]?.id || null);
     const summaryText = bundles.length === 0
-      ? 'UI Forge 需求池当前为空。请在 Web 加工台 (http://127.0.0.1:4173) 保存 SVG 组件。'
-      : `UI Forge 共有 ${bundles.length} 个需求包：\n` + bundles.map((b, i) => `${i + 1}. [${b.shortId}] ${b.title} (${b.status}, ${b.items.length}个组件)`).join('\n');
+      ? 'DevBaton 需求池当前为空。请在 Web 加工台 (http://127.0.0.1:4173) 保存 SVG 组件。'
+      : `DevBaton 共有 ${bundles.length} 个需求包：\n` + bundles.map((b, i) => `${i + 1}. [${b.shortId}] ${b.title} (${b.status}, ${b.items.length}个组件)`).join('\n');
     return {
       content: [{ type: 'text', text: summaryText }],
       structuredContent: { bundles, selectedId }
@@ -526,7 +526,7 @@ function processJsonRpcRequest(msg) {
         protocolVersion: negotiatedVersion,
         capabilities: { tools: {}, resources: {} },
         serverInfo: SERVER_INFO,
-        instructions: 'Use ui-forge to inspect and implement UI requirement bundles created in the UI Forge workbench. Call list_requirements to see available requirement IDs (e.g. R-xxxxxx), get_requirement_bundle to retrieve all decomposed UI components, blueprints, ground-truth PNGs, and external requirement links (reqLink), and update_requirement_status when implementation finishes.'
+        instructions: 'Use ui-forge to inspect and implement UI requirement bundles created in the DevBaton workbench. Call list_requirements to see available requirement IDs (e.g. R-xxxxxx), get_requirement_bundle to retrieve all decomposed UI components, blueprints, ground-truth PNGs, and external requirement links (reqLink), and update_requirement_status when implementation finishes.'
       }
     };
   }
@@ -547,8 +547,8 @@ function processJsonRpcRequest(msg) {
         resources: [
           {
             uri: APP_RESOURCE_URI,
-            name: 'UI Forge',
-            description: 'Interactive UI Forge requirement tree & component previewer',
+            name: 'DevBaton',
+            description: 'Interactive DevBaton requirement tree & component previewer',
             mimeType: APP_MIME_TYPE,
             _meta: { ui: { prefersBorder: false } }
           }

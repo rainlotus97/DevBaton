@@ -1,0 +1,53 @@
+'use strict';
+// Local acceptance target. The actual panel and desktop talk to isolated projects.
+// Historical evidence is read-only. This host has no access to a publishing account.
+const {once}=require('node:events');
+const {serve,tool,record}=require('../mcp.cjs');
+const {panel}=require('../panel.cjs');
+const {bridge}=require('../desktop.cjs');
+const workspaceKey='1'.repeat(64);
+const project='devbaton';
+function roundHistory(){
+  const {round,draftVersion,stageAttempts,checks,events}=require('./round-history.json');
+  const previousFailures=stageAttempts.filter(s=>s.status==='FAIL').length;
+  return {id:'round2',revision:'history-v1',title:'历史回放 · 验收前',project,platform:'web',profile:'local',
+    draftVersion,round,phase:'awaiting_acceptance',events,stageAttempts:stageAttempts.map(s=>({...s,result:s.result||{}})),units:{},tasks:[],order:[],jobs:{},
+    policy:{concurrency:1,maxAttempts:32,maxRepairs:3},attempts:stageAttempts.length,
+    requiredChecks:checks.map(x=>x.check),evidence:checks,
+    acceptance:{round,requirementVersion:draftVersion,actions:[],previousFailures,checks,cases:[],behaviors:[]}};
+}
+async function start(port,selection='ab,cf,e'){
+  const loaded={}, runs={round2:roundHistory()};
+  const config={project,platform:'web',profile:'local',agents:{dev:{},D:{},qa:{},review:{}},requiredChecks:['build','functional','qa','review']};
+  const info={...config,workspaceKey,hasPlanning:true,baseSha:'2'.repeat(40),hasTestIds:false,agents:Object.keys(config.agents),
+    testChecks:['build','functional'],caseChecks:['functional'],checkModes:{build:'command',functional:'web'},
+    defaultAgent:'dev',developmentAgents:['dev','D'],reviewAgent:'review',qaAgent:'qa',qaAgents:['qa'],reviewAgents:['review'],
+    policy:{concurrency:2,maxAttempts:32,maxRepairs:3,maxMinutes:90,fallbackAgents:[]}};
+  const handlers={
+    project_info:()=>info, list_runs:()=>({runs:Object.values(runs)}),
+    run_status:({runId})=>{if(!Object.hasOwn(runs,runId))throw Error('未知场景');return Object.values(loaded).find(f=>Object.hasOwn(f.runs||{},runId))?.runs[runId] || runs[runId]},
+    list_components:()=>({bundles:[]}), list_drafts:()=>({drafts:[]}),list_briefs:()=>({briefs:[],planners:[]}),
+    reassign:args=>loaded.cf.action('reassign',args),resume_run:args=>loaded.cf.action('resume_run',args)
+  };
+  for(const key of ['ab','cf','e']){
+    if(!selection.split(',').includes(key))continue;
+    const fixture=loaded[key]=await require('./accept-'+key+'.cjs').scenarios();
+    Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
+  }
+  const tools=Object.fromEntries(Object.entries(handlers).map(([name,fn])=>[name,tool(name,record,fn)]));
+  const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
+  await once(server,'listening');
+  const base='http://127.0.0.1:'+server.address().port;
+  const projects=[project,'order'].map(id=>({id,label:id,profile:'local',online:true}));
+  const desktop=bridge({list:async()=>projects,async resolve(id){
+    const item=projects.find(p=>p.id===id);if(!item)throw Error('未知验收项目');
+    return {...item,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>handlers[name](args||{})};
+  },tasks:{call:()=>({items:[],total:0})}},port);
+  await once(desktop,'listening');
+  return async()=>{for(const s of [desktop,server]){s.close();s.closeAllConnections()}
+    for(const f of Object.values(loaded))await f.close?.()};
+}
+if(require.main===module)start(Number(process.argv[2]),process.env.DB_SCENARIOS).then(close=>{
+  process.once('SIGINT',close);process.once('SIGTERM',close);
+}).catch(e=>{console.error(e);process.exit(1)});
+module.exports={start};

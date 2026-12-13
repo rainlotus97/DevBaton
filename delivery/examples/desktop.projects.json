@@ -1,0 +1,6 @@
+{
+  "projects": [
+    {"id":"web","label":"告警设置 · 协作演练","example":true,"config":"../../.delivery-state/workbench/project.json"},
+    {"id":"ohos","label":"告警设置 · 离线验证","example":true,"config":"../../.delivery-state/openharmony/project.json"}
+  ]
+}

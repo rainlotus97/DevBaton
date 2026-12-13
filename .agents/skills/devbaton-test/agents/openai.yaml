@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 测试中心 / Test center"
+  short_description: "$devbaton-test · 查看用例、测试执行与证据"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-test to open test center in this chat’s right panel."

@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 命令帮助 / Command guide"
+  short_description: "$devbaton-help · 搜索中英文命令和快捷入口"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-help to open command guide in this chat’s right panel."

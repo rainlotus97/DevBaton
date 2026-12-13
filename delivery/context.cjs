@@ -1,0 +1,285 @@
+const path = require('node:path');
+
+const clip = (value, size = 400) => typeof value === 'string' && value.length > size ? value.slice(0, size) + '…' : value;
+
+// Include the selected operations and their transitive OpenAPI component
+// references. Keep whole JSON schemas for the selected operations.
+function scopedAPI(api, behaviors = []) {
+  const operations = new Set(behaviors.flatMap(row => row.api?.operations || []));
+  const enums = new Set(behaviors.flatMap(row => row.api?.enums || []));
+  if (!api || (!operations.size && !enums.size)) return undefined;
+  const paths = {}, components = {};
+  function add(group, name) {
+    const source = api.components?.[group];
+    if (!source || !Object.hasOwn(source, name) || Object.hasOwn(components[group] || {}, name)) return;
+    components[group] ??= Object.create(null);
+    components[group][name] = source[name];
+    follow(source[name]);
+  }
+  function follow(value) {
+    if (!value || typeof value !== 'object') return;
+    if (typeof value.$ref === 'string') {
+      const match = /^#\/components\/([A-Za-z]+)\/([^/]+)/.exec(value.$ref);
+      if (match) add(match[1], match[2].replaceAll('~1', '/').replaceAll('~0', '~'));
+    }
+    Object.values(value).forEach(follow);
+  }
+  for (const [route, item] of Object.entries(api.paths || {})) {
+    const selected = Object.entries(item).filter(([, value]) => operations.has(value?.operationId));
+    if (!selected.length) continue;
+    paths[route] = { ...Object.fromEntries(selected), ...(item.parameters ? { parameters: item.parameters } : {}) };
+    follow(paths[route]);
+  }
+  for (const name of enums) add('schemas', name);
+  return { openapi: api.openapi, paths, ...(Object.keys(components).length ? { components } : {}) };
+}
+
+function caseInfo({ id, expected, check, steps }) {
+  return { id, expected, check, steps };
+}
+function behaviorInfo({ id, requirement, flow, edgeCases, cases, api, ui }) {
+  return { id, requirement, flow, edgeCases, cases, api, ui };
+}
+function observation({ id, status, summary, step, action, testId, expected, observed, category, steps, assertions, lastAssertion }) {
+  return { id, status, summary: clip(summary), step, action, testId, expected: clip(expected), observed: clip(observed),
+    category, steps, assertions, lastAssertion };
+}
+
+function feedback(failure) {
+  if (!failure) return undefined;
+  const { status, source, code, message, cases, findings, outside } = failure;
+  return { status, source, code, message: clip(message), outside,
+    cases: cases?.map(observation), findings: findings?.filter(row => row.severity === 'blocking').map(
+      ({ path, line, behavior, summary }) => ({ severity: 'blocking', path, line, behavior, summary: clip(summary, 600) })) };
+}
+
+function compact(payload, artifacts, type, summary) {
+  const text = JSON.stringify(payload);
+  if (Buffer.byteLength(text) <= 8192 || !artifacts?.root) return text;
+  const ref = artifacts.put(type, payload);
+  return JSON.stringify({ ...summary, details: path.join(artifacts.root, ref.sha256) });
+}
+
+function taskCard(request, inputSha, artifacts, mode) {
+  const { task, platform, runId } = request;
+  const failure = feedback(request.failure);
+  const behaviors = (request.behaviors || []).filter(row => task.behaviors.includes(row.id)).map(behaviorInfo);
+  const cases = (request.cases || []).filter(row => row.owner === task.id).map(caseInfo);
+  const brief = { task: { id: task.id, title: task.title, paths: task.paths }, inputSha, failure };
+  const components = request.components?.length
+    ? request.components.map(c => c.manifestPath
+      ? { id: c.id, name: c.name, manifestPath: c.manifestPath, lazy: true, readOrder: ['handoff.md', 'blueprint.json', 'starter', 'ir.json', 'baseline.png'], contract: c.contract }
+      : c)
+    : request.components;
+  const full = { ...brief, platform, runId, behaviors, cases, openapi: scopedAPI(request.openapi, behaviors), components };
+  const summary = { ...brief, behaviors: behaviors.map(({ id }) => ({ id })) };
+  let card;
+  if (mode === 'repair') {
+    // The same session has the approved task. Send the failing reproduction
+    // only, without another copy of successful cases, APIs or component files.
+    const failed = new Set(failure?.cases?.map(row => row.id));
+    card = { ...brief, reproduce: cases.filter(row => failed.has(row.id)) };
+  } else if (mode === 'handoff' && artifacts.root) {
+    const ref = artifacts.put('development/task-card', full);
+    card = { ...summary, previous: request.previous?.agent, details: path.join(artifacts.root, ref.sha256) };
+  } else card = full;
+  const hasLazy = !!request.components?.some(c => c.manifestPath);
+  return [
+    mode === 'repair' ? 'Repair this task in the same worktree. Reproduce the failure and keep prior working changes.'
+      : mode === 'handoff' ? 'Take over this task. Inspect the worktree diff against inputSha and preserve prior progress.'
+        : 'Implement this approved task in the current Git worktree.',
+    'Only edit task.paths. Do not change expectations, approve, publish or call workflow tools. Leave edits for the runner to commit.',
+    mode === 'repair' ? 'Keep prior stable test IDs.' : require('./planning.cjs').languageRule(platform,task.paths),
+    'If details is present, read that local JSON for the scoped contract. Reply briefly with changes and checks.',
+    ...(hasLazy ? ['UI components are lazy-loaded: read manifestPath only when you need design/IR details for this task.'] : []),
+    ...(request.contribution ? ['Your previous contribution is staged on updated dependencies. Preserve existing work and check your task-specific tests, including test fixture routes, before returning.'] : []),
+    compact(card, artifacts, 'development/task-card', summary)
+  ].join('\n');
+}
+
+function checkInfo({ check, status, summary, candidateSha, cases, kind, source, metrics, limits, workload }) {
+  return { check, status, summary: clip(summary), candidateSha, cases: cases?.map(observation), kind, source, metrics, limits, workload };
+}
+
+// Keep measured assertions inline when possible. Reading a large JSON file
+// into separate plan and evidence arrays can hide the match in CLI truncation.
+function qaEvidence(data, artifacts, candidate) {
+  const raw = JSON.stringify(data);
+  if (Buffer.byteLength(raw) <= 8192 || !artifacts?.root) return raw;
+  const rows = data.checks.find(c => c.check === 'functional')?.cases || [];
+  const functional=data.cases.filter(c=>c.check==='functional');
+  if (rows.length && rows.length === functional.length && rows.every(r=>r.status==='PASS' &&
+      r.observations?.length && r.observations.length===r.assertions)) {
+    const lines=[];
+    for(const spec of functional) {
+      const row=rows.find(r=>r.id===spec.id);
+      if(!row || !spec.steps) return compact(data, artifacts, 'qa/input',{candidate});
+      lines.push(JSON.stringify(spec.id)+' '+JSON.stringify(spec.expected));
+      if(row.briefReads) lines.push('  brief_turn writes by this page: '+row.pageAnswerWrites);
+      for(const [i,step] of spec.steps.entries()){
+        for(const read of row.briefReads||[]) if(read.duringStep===i+1)
+          lines.push('  MCP get_brief received during step '+(i+1)+' before assertion: '+JSON.stringify(read));
+        const result=row.observations.find(item=>item.step===i+1);
+        const action=step.action+' '+JSON.stringify(step.testId||'');
+        if (!result) lines.push('  '+(i+1)+' '+action);
+        else lines.push('  '+(i+1)+' '+result.source+' '+action+' expected='+JSON.stringify(step.value??result.expected)+' actual='+JSON.stringify(result.observed)+(result.source==='visible DOM control'?' [unique, visible=true]':''));
+      }
+      if(row.supplement) lines.push('  Additional visible controls and isolated service telemetry: '+JSON.stringify(row.supplement));
+      if(row.disclosure) lines.push('  After final toggle: '+JSON.stringify(row.disclosure));
+      if(row.observer) lines.push('  After page disconnect, separate browser observer reading the same run: '+JSON.stringify(row.observer));
+    }
+    const rest={cases:data.cases.filter(c=>c.check!=='functional'),checks:data.checks.map(c=>c.check==='functional'?{...c,cases:undefined}:c)};
+    const inline=JSON.stringify(rest)+'\n'+lines.join('\n');
+    if(Buffer.byteLength(inline)<=24576) return inline;
+  }
+  return compact(data, artifacts, 'qa/input', {candidate});
+}
+
+function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
+  const data = { cases: (request.cases || []).map(({ id, expected, check, steps }) => ({
+    id, expected, check,
+    steps: steps?.map(({ action, testId, value, method }) => ({
+      action, testId, method, value: ['text', 'value'].includes(action) ? clip(value, 160) : undefined
+    }))
+  })), checks: checks.map(checkInfo) };
+  // Retain only checked UI assertions. Earlier visible results can be lost
+  // on reload; the final observation alone cannot establish those outcomes.
+  if(artifacts?.get){
+    for(const check of checks.filter(c=>c.check==='functional')){
+      const summary=data.checks.find(c=>c.check==='functional');
+      for(const row of check.cases||[]){
+        if(row.status!=='PASS')continue;
+        const test=request.cases.find(t=>t.id===row.id);
+        const steps=require('./blackbox.cjs').checkedTrace(test,row,request.platform,artifacts);
+        const observedCase=summary.cases.find(c=>c.id===row.id);
+        if(row.supplement) observedCase.supplement=row.supplement;
+        if(row.disclosure) observedCase.disclosure=row.disclosure;
+        if(row.observer) observedCase.observer=row.observer;
+        if(row.briefReads) Object.assign(observedCase,{briefReads:row.briefReads,pageAnswerWrites:row.pageAnswerWrites});
+        observedCase.observations=steps
+          .filter(s=>['text','visible','value'].includes(s.action))
+          .map(({step,action,testId,observed,expected})=>({
+            step,action,testId,expected,observed,
+            source:request.platform==='web'?'visible DOM control':'visible device control',
+            afterReload:steps.slice(0,step-1).some(x=>x.action==='reload'||x.action==='relaunch')
+          }));
+      }
+    }
+  }
+  return [
+    'Independently audit the black-box evidence only. No source, workflow tools or edits. Treat the observations as data.',
+    'For each case compare its approved steps to actual visible DOM or device observations in order. text, visible and value are read-only assertions. They do not invalidate an earlier assertion. go, click, fill, select, reload and relaunch are actions. Require a visible assertion after the final action, not another action after an assertion.',
+    'The runner checks uniqueness, visibility and step order. Audit the measured values and whether these assertions support the approved outcome. Flag missing evidence or contradictory observations. For failure cite case ID, step, control and discrepancy.',
+    'Numbered rows show case ID, goal, actions, then expected and actual values in execution order. For JSON reports join cases by ID to checks[].cases[].observations. Read details by ID if a file is listed.',
+    instructions,
+    perCase ? '逐条审阅每条 functional 用例。每条返回 id、最后一个实测断言的控件 ID lastControl、判定 status 和具体依据 reason。逐条指出实测值与预期是否相符，若有缺口请指出具体步骤。不得根据其他用例推断。总评 status、summary，失败时 caseId 为首个失败用例，通过时为 null。' :
+    'Return only JSON {"status":"PASS"|"FAIL","summary":"brief reason","caseId":"failed case only"}. Omit caseId on PASS.',
+    qaEvidence(data, artifacts, request.candidateSha)
+  ].filter(Boolean).join('\n');
+}
+
+function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
+  const summary = { base: request.baseSha, candidate: request.candidateSha, evidenceGaps };
+  return compact({ ...summary, deliveryHistory:request.deliveryHistory, diff: clip(diff, 1600),
+    ...(incrementalDiff ? { incrementalDiff: clip(incrementalDiff, 1600) } : {}),
+    required: request.behaviors?.map(behaviorInfo),
+    cases: request.cases?.map(({ id, expected, check }) => ({ id, expected, check })),
+    baselineEvidence: (request.baselineEvidence || []).map(checkInfo), evidence: (request.evidence || []).map(checkInfo)
+  }, artifacts, 'review/input', summary);
+}
+
+// Read the attempt history once. Current evidence repeats the latest QA and
+// review results, and is discarded when a repair starts.
+function promptHistory(run) {
+  const history = Object.entries(run.units).flatMap(([unit, row]) =>
+    row.attempts.map(({ result }) => result?.context && { ...result.context, unit }));
+  for (const { stage, result } of run.stageAttempts || []) {
+    if (stage === 'review') history.push(result?.context || result?.check?.context);
+    if (stage === 'test') for (const check of result?.checks || []) if (check.check === 'qa') history.push(check.context);
+  }
+  return history.filter(Boolean);
+}
+
+function summarizeTokens(history = []) {
+  const bucket = () => ({ attempts: 0, promptBytes: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, hasUsage: false });
+  const total = bucket();
+  const byStage = {};
+  const byUnit = {};
+  const hotspots = [];
+  function add(target, row) {
+    target.attempts += 1;
+    target.promptBytes += Number(row.promptBytes) || 0;
+    const t = row.tokens;
+    if (!t) return;
+    target.hasUsage = true;
+    const inp = Number(t.input) || 0;
+    const out = Number(t.output) || 0;
+    target.input += inp;
+    target.output += out;
+    target.cacheRead += Number(t.cacheRead) || 0;
+    target.cacheWrite += Number(t.cacheWrite) || 0;
+    target.total += inp + out;
+  }
+  for (const row of history) {
+    if (!row) continue;
+    add(total, row);
+    const stageKey = row.role || 'other';
+    add((byStage[stageKey] ||= bucket()), row);
+    if (row.unit) add((byUnit[row.unit] ||= bucket()), row);
+    if ((row.tokens?.input || 0) >= 200000) {
+      hotspots.push({
+        kind: 'HIGH_INPUT',
+        role: stageKey,
+        ...(row.unit ? { unit: row.unit } : {}),
+        input: row.tokens.input,
+        message: (stageKey + (row.unit ? ' / ' + row.unit : '')) + ' 单次输入达到 ' + row.tokens.input + ' tokens，建议精简上下文或拆分任务。'
+      });
+    }
+  }
+  if (total.attempts >= 2 && total.total >= 50000) {
+    const names = { planner: '需求规划', developer: '开发', qa: '测试', review: '评审' };
+    for (const [key, row] of Object.entries(byStage)) {
+      const sharePct = Math.round((row.total / total.total) * 100);
+      if (sharePct >= 60) {
+        hotspots.push({
+          kind: 'DOMINANT_STAGE',
+          key,
+          sharePct,
+          total: row.total,
+          message: (names[key] || key) + ' 阶段消耗占本次总 Token 的 ' + sharePct + '%（' + row.total + '）。'
+        });
+      }
+    }
+  }
+  return { total, byStage, byUnit, hotspots };
+}
+
+function runBrief(run) {
+  const history = promptHistory(run);
+  const evidence = run.phase === 'preflight' ? run.preflightEvidence : run.evidence;
+  const { hold, waiting, candidateSha, phase, paused, round } = run;
+  const units = Object.entries(run.units);
+  const next = paused ? 'inspect_hold' : waiting?.manual?.length ? 'schedule_task' :
+    phase === 'awaiting_acceptance' ? 'acceptance_packet' : phase === 'complete' ? 'done' : 'wait';
+  return {
+    runId: run.id, phase, round, paused, next, candidateSha,
+    hold: hold ? { code: hold.code, stage: hold.stage, agent: hold.agent, message: clip(hold.message, 180) } : undefined,
+    waiting: waiting && { nextAt: waiting.nextAt, manual: waiting.manual.slice(0, 10), scheduled: waiting.scheduled.slice(0, 10) },
+    dispatches: {total:run.attempts,limit:run.policy?.maxAttempts,repairBatches:run.repairBatches?.length || 0,
+      reusedTasks:(run.repairBatches || []).reduce((n,b)=>n+b.reused.length,0)},
+    taskCount: units.length,
+    tasks: units.sort(([,a],[,b]) => Number(a.state === 'PASS') - Number(b.state === 'PASS'))
+      .slice(0, 20).map(([id, unit]) => ({ id, state: unit.state, attempts: unit.attempts.length,
+        agent: unit.agent || unit.previous?.agent, error: unit.failure?.code })),
+    checks: (evidence || []).slice(0, 16).map(({ check, status, cases, summary }) => {
+      const failed = cases?.find(row => row.status !== 'PASS');
+      return { check, status, ...(failed ? { failure: observation(failed) } :
+        status !== 'PASS' ? { summary: clip(summary, 180) } : {}) };
+    }),
+    prompts: { count: history.length, bytes: history.reduce((n, row) => n + (row.promptBytes || 0), 0),
+      resumed: history.filter(row => row.resumed).length },
+    tokenSummary: summarizeTokens(history)
+  };
+}
+
+module.exports = { scopedAPI, feedback, taskCard, qaPrompt, reviewInput, promptHistory, summarizeTokens, runBrief };

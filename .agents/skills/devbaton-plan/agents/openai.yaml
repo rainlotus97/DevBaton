@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 任务编排 / Task planning"
+  short_description: "$devbaton-plan · 任务依赖、开发执行器与排期"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-plan to open task planning in this chat’s right panel."

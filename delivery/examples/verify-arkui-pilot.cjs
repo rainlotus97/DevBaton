@@ -13,14 +13,13 @@ if (!target) throw new Error('Set DELIVERY_HDC_TARGET to the pilot device');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-arkui-'));
 const repo = path.join(root, 'repo');
 const output = path.resolve(process.argv[2] || 'reports/arkui-delivery-proof');
-const cases = [{ id: 'save-mode', check: 'functional', owner: 'settings', expected: 'Persist the alert mode after reopening the ability' }];
+const cases = require('./arkui-pilot/test/page-cases.json').cases.map(test => ({ ...test, check: 'functional', owner: 'settings' }));
 const proof = {};
 const project = {
   project: 'arkui-pilot', platform: 'arkui', repo, artifacts: path.join(output, 'blobs'),
   arkui: { device: target, bundle: 'com.example.deliverypilot', ability: 'EntryAbility',
     build: ['node', 'test/build-hap.cjs'], hap: 'entry/build/default/outputs/default/entry-default-signed.hap' },
-  checks: { build: { mode: 'arkui', installOnly: true }, functional: { mode: 'arkui',
-    command: ['node', 'test/arkui-cases.cjs', '{device}', '{output}'], report: 'cases.json' } }
+  checks: { build: { mode: 'arkui', installOnly: true }, functional: { mode: 'arkui', uiTest: true } }
 };
 
 async function withService(name, config, run) {

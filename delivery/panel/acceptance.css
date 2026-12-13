@@ -1,0 +1,46 @@
+/* Acceptance is a checkpoint for the owner. Diagnostic material is opt-in. */
+#detail .review-detail { max-width: 860px; margin: 0 auto; }
+.review-summary { margin-bottom: 1rem; }
+.review-summary p { margin-top: .45rem; }
+#detail .review-detail .acceptance { padding: clamp(.85rem, 3cqi, 1.35rem); border: 1px solid var(--line); border-radius: 15px; }
+.acceptance .acceptance-meta { justify-content: flex-start; gap: .4rem .8rem; }
+.acceptance-meta .badge { margin-inline-start: auto; }
+#detail .acceptance-meta + .actions { margin-block: .9rem; }
+.acceptance-meta + .actions > .actions { margin: 0; }
+#detail .review-detail .decision-fold,
+#detail .review-detail .return-form { margin: 0; padding: .85rem 0; border-top: 1px solid var(--line); }
+#detail .review-detail .acceptance > .decision-fold { margin-top: .75rem; }
+#detail .review-detail .return-form { padding: .85rem 0 0; }
+.review-detail :is(.decision-fold,.return-form) > summary {
+  display: flex; align-items: center; justify-content: space-between; list-style: none; color: var(--ink);
+}
+.review-detail :is(.decision-fold,.return-form) > summary::-webkit-details-marker { display: none; }
+.review-detail :is(.decision-fold,.return-form) > summary::after {
+  content: ""; width: .37rem; height: .37rem; margin: 0 .36rem; border-right: 1.5px solid;
+  border-bottom: 1.5px solid; transform: rotate(-45deg); transition: transform .15s;
+}
+.review-detail :is(.decision-fold,.return-form)[open] > summary::after { transform: rotate(45deg); }
+#detail .review-detail .decisions { margin-top: 0; padding: .75rem 0; }
+#detail .review-detail .run-summary { grid-template-columns: repeat(auto-fit,minmax(min(21rem,100%),1fr)); }
+#detail .review-detail .timeline .item { padding-left: 1.2rem; }
+#detail .review-detail .timeline .item::before { top: 1rem; }
+#detail .review-detail .timeline details > summary { font-size: .8rem; }
+#detail .review-detail .run-tests > button { margin: .35rem .35rem 0 0; }
+#detail .review-detail .run-tests p { color: var(--muted); font-size: .85rem; }
+#detail .review-detail .decision-fold > .item { padding: .75rem 0; }
+#detail .review-detail .acceptance .actions > .decision-fold { border-top: none; margin-left: auto; padding: 0; }
+#detail .review-detail .acceptance .actions > .decision-fold[open] { flex-basis: 100%; }
+#runs .run-archive summary, #drafts .draft-archive summary { font-size: .83rem; padding: .5rem; color: var(--muted); }
+@media (prefers-reduced-motion: reduce) {
+  .review-detail :is(.decision-fold,.return-form) > summary::after { transition: none; }
+}
+#detail .manual-card { display:grid; gap:.85rem; margin:0 0 1rem; padding:clamp(1rem,3vw,1.5rem); border:1px solid var(--line); border-radius:16px; }
+.manual-choice,.manual-step { display:flex; align-items:flex-start; gap:.85rem; border-top:1px solid var(--line); padding:.9rem 0; }
+.manual-choice { align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.manual-choice button { flex-shrink:0; }
+.manual-card .manual-step input[type=checkbox] { width:1.15rem; height:1.15rem; margin:.24rem 0; flex:none; accent-color:var(--ink); }
+.manual-step details { flex:1; }
+.manual-card textarea { width:100%; min-height:6rem; font:inherit; }
+.manual-card summary { font-size:.95rem; }
+.manual-card a[hidden],.manual-card button[hidden] { display:none; }
+.manual-card .actions { margin:0; flex-wrap:wrap; }
