@@ -23,18 +23,18 @@ npm run desktop
 npm run open -- -full
 ```
 
-For daily work, open the [full workspace](http://127.0.0.1:47653/) with `npm run open -- -full`. The interface currently uses Chinese labels. Both guides include the labels you will see.
+For daily work, open the [full workspace](http://127.0.0.1:47653/) with `npm run open -- -full`. Use the language switcher at the top if you prefer the Chinese guide.
 
 ### One workspace for every project
 
-Choose a project on first use or click **＋ 新建项目**. The browser remembers your choice per registry and reopens that task board. Use **全部记录** to search history. Click the project name to switch, add or remove projects. **更多** contains commands, folder bindings and the recycle bin. This preference leaves the agent’s folder binding unchanged.
+Choose a project on first use or click **+ New Project**. The browser remembers your choice per registry and reopens that task board. Use **All Records** to search history. Click the project name to switch, add or remove projects. **More** contains commands, folder bindings and the recycle bin. This preference leaves the agent’s folder binding unchanged.
 
-1. Choose **＋ 新建** → **新建任务** for one change or **从需求开始** for a brief. Save and return to the board.
-2. In [任务编排](http://127.0.0.1:47653/?view=plan), select tasks and click **复制编排指令**. Paste into the agent chat bound to that project to discuss dependencies, owners and acceptance. Copying never dispatches work.
-3. For an existing execution plan choose **编排与派发**. In **编辑任务**, set the developer, dependencies and allowed paths. Choose automatic, manual release, scheduled execution or skip. Click **保存草案 → 校验并预览 → 确认并执行**.
-4. Inspect cases and evidence in [测试中心](http://127.0.0.1:47653/?view=tests). Open **任务编排 → 进度与接管** to pause future dispatches, reschedule or reassign work.
+1. Choose **+ New** -> **New Task** for one change or **Start from Brief** for a brief. Save and return to the board.
+2. In [Task Orchestration](http://127.0.0.1:47653/?view=plan), select tasks and click **Copy Orchestration Prompt**. Paste into the agent chat bound to that project to discuss dependencies, owners and acceptance. Copying never dispatches work.
+3. For an existing execution plan choose **Plan & Dispatch**. In **Edit Task**, set the developer, dependencies and allowed paths. Choose automatic, manual release, scheduled execution or skip. Click **Save Draft -> Validate & Preview -> Confirm & Run**.
+4. Inspect cases and evidence in [Test Center](http://127.0.0.1:47653/?view=tests). Open **Task Orchestration -> Progress & Takeover** to pause future dispatches, reschedule or reassign work.
 
-In [design assets](http://127.0.0.1:47653/?view=assets), paste SVG or use **导入 SVG**. Select artwork and choose **用于任务** or **用于需求**. Confirm **删除** in the project switcher to move it to the bin and suspend its folder binding. Source files, tasks and artwork remain intact. Active jobs continue. Use **回收站 → 恢复** to restore the project.
+In [design assets](http://127.0.0.1:47653/?view=assets), paste SVG or use **Import SVG**. Select artwork and choose **Use for Task** or **Use for Brief**. Confirm **Delete** in the project switcher to move it to the bin and suspend its folder binding. Source files, tasks and artwork remain intact. Active jobs continue. Use **Recycle Bin -> Restore** to restore the project.
 
 - In Codex, type `$devbaton-` without a space to find individual skills. Choose `$devbaton-full` to open the dashboard and `$devbaton-help` for the [bilingual command guide](http://127.0.0.1:47653/?view=help). The terminal equivalents are `npm run open -- -full` and `npm run open -- -help`.
 - [Export UI tests](http://127.0.0.1:47653/?view=testui) from the same ID-based cases to Swift, Kotlin or JSON for existing runners. See [formats and verification limits](delivery/export-ui.md).
@@ -49,7 +49,7 @@ In [design assets](http://127.0.0.1:47653/?view=assets), paste SVG or use **导�
 | Inspect a real delivery | `npm run open -- workflow` | Open the current directory's connected dashboard for tests, scheduling, intervention and acceptance. |
 | Manage projects | `npm run open -- -full` | Organize collections, choose a workflow or change [directory bindings](http://127.0.0.1:47653/?settings=bindings). |
 
-**One change, one task.** Choose **＋ 新建 → 新建任务 → 保存任务** on the dashboard or **保存任务并交接** in a paired panel to keep a task ID, versioned feedback and verification notes. **只讨论，不保存** keeps the exchange temporary. Neither starts execution. [See the single-task examples](docs/guide.md#single-tasks).
+**One change, one task.** Choose **+ New -> New Task -> Save Task** on the dashboard or **Save Task & Handoff** in a paired panel to keep a task ID, versioned feedback and verification notes. **Discuss Only (Do Not Save)** keeps the exchange temporary. Neither starts execution. [See the single-task examples](docs/guide.md#single-tasks).
 
 > [!IMPORTANT]
 > Focused commands use the directory from which you run npm. Opening an unregistered folder for the first time can create a design inbox. It supports task tracking and discussion. [Connect your application repository](docs/guide.md#connect-a-repository) before starting delivery.
@@ -63,7 +63,7 @@ npm run mcp:doctor
 
 This registers **devbaton** with the detected Codex CLI. Installation restarts the desktop service. Reconnect your client afterward. Other Streamable HTTP clients can use `http://127.0.0.1:47653/mcp`.
 
-In a client that discovers the [repository skill](.agents/skills/devbaton/SKILL.md), try `$devbaton-task`, select a design, click **保存任务并交接**, then send `$devbaton-read`. Plain language also works.
+In a client that discovers the [repository skill](.agents/skills/devbaton/SKILL.md), try `$devbaton-task`, select a design, click **Save Task & Handoff**, then send `$devbaton-read`. Plain language also works.
 
 > Open DevBaton for this folder in the right panel. Treat the selection as one component. Identify states and observable tests, then wait for my approval.
 

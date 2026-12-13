@@ -14,13 +14,13 @@ function workspaceTools(registry){
     async({projectId,...args})=>callback(await registry.resolve(projectId),args));
   const tools={
     task:require('./task-tool.cjs').taskTool(scoped,registry),
-    open_workspace:tool('Open the DevBaton selection card or list available project aliases. Each window chooses its own project.',
+    open_workspace:tool('打开 DevBaton 工作台或列出可用项目 / Open DevBaton workspace or list available projects.',
       object({projectId,collection:string}),async args=>{
         const projects=(await registry.list()).map(({binding,...project})=>project);
         if(args.projectId)requireThat(projects.some(p=>p.id===args.projectId),'未知项目');
         return {projects,...(registry.scope&&{scope:registry.scope}),...args};
       }),
-    design_catalog:scoped('List SVG/IR IDs or resume a brief in this project. Query by design name, collection or S- ID. Use briefQuery to search all past discussions.',
+    design_catalog:scoped('列出设计稿 SVG/IR 编号或历史需求 / List SVG/IR IDs or resume a brief in this project (query, collection, briefQuery).',
       {query:string,collection:string,offset:integer,limit:integer,briefQuery:string},[],async(p,{briefQuery='',...args})=>{
         const [catalog,history]=await Promise.all([p.call('inbox_list',args),p.call('list_briefs')]);
         return {projectId:p.id,...catalog,briefs:history.briefs.filter(b=>(b.id+' '+b.title).toLowerCase().includes(briefQuery.toLowerCase())).slice(0,16)};
@@ -28,7 +28,7 @@ function workspaceTools(registry){
     design_preview:scoped('Card preview only. Do not send images to the language model.',{id:string},['id'],(p,args)=>p.call('inbox_preview',args)),
     design_manage:scoped('Organize selected SVGs. Move to collection, rename one item, or remove from the inbox only after explicit user confirmation. Stored briefs are preserved.',
       {ids:array(string),collection:string,name:string,remove:{type:'boolean'}},['ids'],(p,args)=>p.call('inbox_manage',args)),
-    compose_brief:scoped('Pin notes, documents and selected SVGs as a new discussion. In a standalone project use local:true for inputs only, or targetProjectId to import selected SVGs into a connected workflow and build IR. No model or delivery starts. For later edits use design_turn.',
+    compose_brief:scoped('整理需求说明、文档与设计稿为新讨论 / Pin notes, documents and SVGs as a new brief (use local:true for standalone inbox).',
       {local:{type:'boolean'},targetProjectId:string,note:string,files:array(record),collection:string,designs:array(object({id:string,use:{type:'string',enum:['auto','page','component','existing']}},['id'])),references:array(record)},[],
       async(p,{local=false,targetProjectId,note='',files=[],collection,designs,references=[]})=>{
         requireThat(typeof local==='boolean'&&(!local||(p.info?.profile==='inbox'&&targetProjectId===undefined)),
@@ -104,13 +104,13 @@ function workspaceTools(registry){
         return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,title:result.draft.title,
           ...(result.createdAt&&{createdAt:result.createdAt}),...(result.updatedAt&&{updatedAt:result.updatedAt})};
       }),
-    workflow:scoped('Continue in the same project. Set describe=true to fetch just one action schema before using input. Always validate before requesting human approval. Never approve or publish for the user.',
+    workflow:scoped('执行当前项目的工作流操作（validate_draft / approve_and_start / pending_work / merge_pr 等） / Run workflow actions in the same project (set describe=true for schema).',
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
         return describe?p.schema(action):p.call(action,input);
       }),
-    setup_project:tool('Auto-detect a local Git repository and onboard it into DevBaton without manually writing YAML. Omit apply or set apply:false to preview detection first; set apply:true (and optional start:true) to register and bind the directory.',
+    setup_project:tool('自动识别本地 Git 仓库并接入 DevBaton，无需手写 YAML / Auto-detect a local Git repository and onboard into DevBaton without YAML.',
       object({
         directory:string,id:string,label:string,prUrl:string,repository:string,target:string,
         profile:{type:'string',enum:['local','delivery']},apply:{type:'boolean'},start:{type:'boolean'}
