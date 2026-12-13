@@ -45,7 +45,7 @@ npm run open -- -full
 | 目标 | 从这里开始 | 接下来做什么 |
 | --- | --- | --- |
 | 单项改动、修复 Bug 或技术工作 | `npm run open -- -task` | 写一句目标或选择设计稿，按需补充复现步骤和预期结果。 |
-| 从需求文档做完整功能 | `npm run open -- -brief` | 上传文档，保存需求版本，讨论 Story、任务依赖和验收用例。 |
+| 从需求文档做完整功能 | `npm run open -- -brief` | 上传文档，保存需求版本，讨论需求拆解、任务依赖和验收用例。 |
 | 查看业务项目进度 | `npm run open -- workflow` | 进入当前目录关联的交付后台，测试、排期、接管或验收。 |
 | 管理项目 | `npm run open -- -full` | 整理收集组、进入交付工作台，或调整[目录绑定](http://127.0.0.1:47653/?settings=bindings)。 |
 
@@ -77,7 +77,7 @@ npm run verify:desktop
 npm run verify:workspace
 ```
 
-- [完整使用指南](docs/guide.zh-CN.md)覆盖安装、单任务、需求规划、分工、测试、接管和 Draft PR。
+- [完整使用指南](docs/guide.zh-CN.md)覆盖安装、单任务、需求规划、分工、测试、接管和草稿 PR。
 - [Web 配置](delivery/examples/web.local.yaml)和 [OpenHarmony 配置](delivery/examples/project.example.yaml)需要替换为业务仓库的路径和命令。
 - [工程参考](delivery/README.md)包含工作流实现、配置限制及进阶命令。
 - [CI 工作流](.github/workflows/acceptance.yml)在隔离环境中运行验收检查。

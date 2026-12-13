@@ -107,11 +107,12 @@ function session(registry,shared,origin=address.origin){
           Object.assign(result.structuredContent,panel);
         }
         const data=result.structuredContent;
-        result.content=[{type:'text',text:data.needsDirectory?'Call open_workspace with directory set to this chat’s absolute workspace folder.':data.chooseBound?'Multiple bound projects found:\n'+data.projects.map(p=>p.id+' · '+p.label+(p.profile==='inbox'?' (standalone)':'')+(p.online?'':' (offline)')).join('\n')+'\nSelect a project or call open_workspace with directory.':data.projects.map(p=>p.id+' · '+p.label+(p.profile==='inbox'?' (standalone)':'')+(p.online?'':' (offline)')).join('\n')+
-          (result.structuredContent.url?'\nPanel '+result.structuredContent.url+' · read_selection with selectionId after explicit handoff.':'')+
-          (data.workflowUrl?'\nDelivery dashboard '+data.workflowUrl:'')+
-          (data.review?.length?'\nNeeds attention: '+JSON.stringify(data.review):'')+
-          (focused?'\nUse design_catalog without projectId.':'\nUse design_catalog with projectId, then compose_brief by collection or S- IDs.')}];
+        const projLines=data.projects.map(p=>p.id+' · '+p.label+(p.profile==='inbox'?' (独立项目 / standalone)':'')+(p.online?'':' (离线 / offline)'));
+        result.content=[{type:'text',text:data.needsDirectory?'请传入当前对话的绝对工作目录调用 open_workspace / Call open_workspace with directory set to this chat’s absolute workspace folder.':data.chooseBound?'检测到多个已绑定项目 / Multiple bound projects found:\n'+projLines.join('\n')+'\n请选择项目或传入 directory 调用 open_workspace / Select a project or call open_workspace with directory.':projLines.join('\n')+
+          (result.structuredContent.url?'\n面板 / Panel '+result.structuredContent.url+' · 确认交接后调用 read_selection(selectionId) / call read_selection with selectionId after handoff.':'')+
+          (data.workflowUrl?'\n交付工作台 / Delivery dashboard '+data.workflowUrl:'')+
+          (data.review?.length?'\n待处理 / Needs attention: '+JSON.stringify(data.review):'')+
+          (focused?'\n请直接调用 design_catalog（无需传 projectId） / Use design_catalog without projectId.':'\n请传 projectId 调用 design_catalog，再按收集组或 S- 编号调用 compose_brief / Use design_catalog with projectId, then compose_brief.')}];
       }
     }
     return out;

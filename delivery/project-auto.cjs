@@ -56,8 +56,10 @@ async function readGitSummary(dir) {
   }
   const primary = remotes.find(r => r.name === 'origin' && r.repository) || remotes.find(r => r.repository);
   const headRef = await git(dir, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']).catch(() => undefined);
+  const hasDev = await git(dir, ['rev-parse', '--verify', 'refs/heads/dev']).catch(() => null)
+    || await git(dir, ['rev-parse', '--verify', 'refs/remotes/origin/dev']).catch(() => null);
   const branch = branchRaw && branchRaw !== 'HEAD' ? branchRaw : undefined;
-  const target = headRef?.startsWith('origin/') ? headRef.slice(7) : (branch || 'main');
+  const target = hasDev ? 'dev' : (headRef?.startsWith('origin/') ? headRef.slice(7) : (branch || 'main'));
   return {
     isGitRepo: true,
     hasHead: !!baseSha,
