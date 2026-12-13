@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "findings"],
+  "properties": {
+    "status": { "type": "string", "enum": ["PASS", "FAIL", "REVIEW"] },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["severity", "path", "line", "summary", "behavior"],
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocking", "note"] },
+          "path": { "type": ["string", "null"] },
+          "line": { "type": ["integer", "null"] },
+          "summary": { "type": "string" },
+          "behavior": { "type": ["string", "null"] }
+        }
+      }
+    }
+  }
+}

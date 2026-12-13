@@ -2,3 +2,6 @@ node_modules/
 reports/
 .delivery-state/
 *.log
+.DS_Store
+
+.uiforge-inbox/

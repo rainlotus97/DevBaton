@@ -2,15 +2,24 @@ const { randomUUID } = require('node:crypto');
 const { VERSION, SHA, PLATFORMS, id, requireThat, isRecord, artifactRef, revisionFor, json } = require('./protocol.cjs');
 const { object, record, string, integer, tool } = require('./mcp.cjs');
 
+function distinctList(value, label) {
+  requireThat(Array.isArray(value) && new Set(value).size === value.length, label + ' must be a list with no duplicates');
+  return value;
+}
+
 function validateBaseline(draft) {
+  const saved = draft;
   requireThat(isRecord(draft) && draft.version === VERSION, 'Unsupported requirements contract');
   id(draft.project, 'project');
   requireThat(PLATFORMS.includes(draft.platform) && SHA.test(draft.baseSha || ''), 'Choose one platform and pin baseSha');
   requireThat(Array.isArray(draft.behaviors) && draft.behaviors.length &&
-    Array.isArray(draft.cases) && Array.isArray(draft.tasks) && draft.tasks.length, 'Behaviors, cases and tasks must be defined');
+    Array.isArray(draft.cases) && draft.cases.length && Array.isArray(draft.tasks) && draft.tasks.length, 'Behaviors, cases and tasks must be defined');
+  draft = require('./scheduling.cjs').selectTasks(draft).draft;
   function unique(rows, kind) {
+    requireThat(Array.isArray(rows), kind + ' list is required');
     const ids = new Set();
     for (const row of rows) {
+      requireThat(isRecord(row), 'Expected an object for ' + kind);
       id(row.id, kind);
       requireThat(!ids.has(row.id), `Duplicate ${kind}: ${row.id}`);
       ids.add(row.id);
@@ -22,12 +31,15 @@ function validateBaseline(draft) {
   const taskIds = unique(draft.tasks, 'task');
   const components = unique(draft.components || [], 'component instance');
   for (const component of draft.components || []) {
-    requireThat(artifactRef(component.ref).type === 'ui-forge/component', 'Expected a UI Forge component');
+    requireThat(artifactRef(component.ref).type === 'ui-forge/component', 'Expected a DevBaton component');
   }
   const operations = new Set();
   for (const endpoints of Object.values(draft.openapi?.paths || {})) {
-    for (const operation of Object.values(endpoints)) {
-      if (operation?.operationId) {
+    requireThat(isRecord(endpoints), 'Invalid OpenAPI path');
+    for (const [method, operation] of Object.entries(endpoints)) {
+      if (!['get','put','post','delete','options','head','patch','trace'].includes(method)) continue;
+      if (operation?.operationId !== undefined) {
+        requireThat(typeof operation.operationId === 'string' && operation.operationId.trim(), 'Invalid OpenAPI operationId');
         requireThat(!operations.has(operation.operationId), `Duplicate operationId: ${operation.operationId}`);
         operations.add(operation.operationId);
       }
@@ -36,17 +48,22 @@ function validateBaseline(draft) {
   for (const behavior of draft.behaviors) {
     requireThat(typeof behavior.requirement === 'string' && behavior.requirement.trim() &&
       typeof behavior.flow === 'string' && behavior.flow.trim(), `${behavior.id}: requirement and flow are required`);
-    requireThat(behavior.cases?.length && behavior.cases.every(key => caseIds.has(key)), `${behavior.id}: missing acceptance case`);
+    distinctList(behavior.cases, behavior.id + ': cases');
+    requireThat(behavior.cases.length && behavior.cases.every(key => caseIds.has(key)), `${behavior.id}: missing acceptance case`);
     requireThat(['none', 'reuse', 'add', 'change'].includes(behavior.api?.decision), `${behavior.id}: choose an API decision`);
-    const uses = behavior.api.operations || [];
+    const uses = distinctList(behavior.api.operations ?? [], behavior.id + ': API operations');
+    distinctList(behavior.api.enums ?? [], behavior.id + ': API enums');
     requireThat(behavior.api.decision === 'none' ? !uses.length :
       uses.length && uses.every(use => operations.has(use)), `${behavior.id}: invalid OpenAPI operation`);
     requireThat(['none', 'component', 'new_page', 'modify_page'].includes(behavior.ui?.kind), `${behavior.id}: choose a UI kind`);
     if (['new_page', 'modify_page'].includes(behavior.ui.kind)) {
       requireThat(typeof behavior.ui.route === 'string' && behavior.ui.route.trim(), `${behavior.id}: UI route is required`);
     }
-    for (const binding of behavior.ui.bindings || []) {
-      requireThat(components.has(binding.instance) && typeof binding.node === 'string' && binding.node.trim() &&
+    const bindings = behavior.ui.bindings ?? [];
+    requireThat(Array.isArray(bindings) && (behavior.ui.kind !== 'none' || !bindings.length),
+      behavior.id + ': invalid UI bindings');
+    for (const binding of bindings) {
+      requireThat(isRecord(binding) && components.has(binding.instance) && typeof binding.node === 'string' && binding.node.trim() &&
         typeof binding.event === 'string' && binding.event.trim(), `${behavior.id}: invalid component binding`);
     }
     for (const enumName of behavior.api.enums || []) {
@@ -61,12 +78,15 @@ function validateBaseline(draft) {
   const paths = [];
   const byId = new Map(draft.tasks.map(task => [task.id, task]));
   for (const task of draft.tasks) {
-    requireThat(task.behaviors?.length && task.behaviors.every(behavior => behaviorIds.has(behavior)), `${task.id}: unknown behavior`);
+    distinctList(task.behaviors, task.id + ': behaviors');
+    distinctList(task.paths, task.id + ': paths');
+    distinctList(task.dependsOn ?? [], task.id + ': dependencies');
+    requireThat(task.behaviors.length && task.behaviors.every(behavior => behaviorIds.has(behavior)), `${task.id}: unknown behavior`);
     requireThat(typeof task.title === 'string' && task.title.trim(), `${task.id}: title is required`);
     for (const scope of task.paths || []) {
       requireThat(typeof scope === 'string' && scope.length && !/^[./]|[\\:\x00]/.test(scope) &&
         !scope.split('/').some(part => !part || part === '.' || part === '..'), `${task.id}: invalid write scope`);
-      const folded = scope.toLowerCase();
+      const folded = scope.normalize('NFC').toLowerCase();
       requireThat(!paths.some(([other, owner]) => owner !== task.id &&
         (folded === other || folded.startsWith(`${other}/`) || other.startsWith(`${folded}/`))), `${task.id}: overlapping write ownership for ${scope}`);
       paths.push([folded, task.id]);
@@ -75,6 +95,12 @@ function validateBaseline(draft) {
     requireThat((task.dependsOn || []).every(dep => taskIds.has(dep)), `${task.id}: unknown dependency`);
   }
   requireThat([...behaviorIds].every(behavior => draft.tasks.some(task => task.behaviors.includes(behavior))), 'Some behaviors have no development task');
+  for (const test of draft.cases) {
+    const linked = draft.behaviors.filter(behavior => behavior.cases.includes(test.id));
+    requireThat(linked.length, test.id + ': orphan acceptance case');
+    requireThat(linked.every(behavior => byId.get(test.owner).behaviors.includes(behavior.id)),
+      test.id + ': case owner must implement the linked behavior');
+  }
   const visiting = new Set();
   const done = new Set();
   function visit(key) {
@@ -86,27 +112,45 @@ function validateBaseline(draft) {
     done.add(key);
   }
   draft.tasks.forEach(task => visit(task.id));
-  return { order: [...done], revision: revisionFor(draft) };
+  return { order: [...done], revision: revisionFor(saved) };
 }
 
 function requirementTools(db, artifacts) {
-  db.exec(`CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, version INTEGER NOT NULL, body TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS draft_revisions (id TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL,
+  db.exec(`CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, version INTEGER NOT NULL, body TEXT NOT NULL, createdAt TEXT, updatedAt TEXT);
+    CREATE TABLE IF NOT EXISTS draft_revisions (id TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL, createdAt TEXT,
       PRIMARY KEY(id,version));`);
+  const draftCols = new Set(db.prepare('PRAGMA table_info(drafts)').all().map(r => r.name));
+  if (!draftCols.has('createdAt')) db.exec('ALTER TABLE drafts ADD COLUMN createdAt TEXT');
+  if (!draftCols.has('updatedAt')) db.exec('ALTER TABLE drafts ADD COLUMN updatedAt TEXT');
+  const revCols = new Set(db.prepare('PRAGMA table_info(draft_revisions)').all().map(r => r.name));
+  if (!revCols.has('createdAt')) db.exec('ALTER TABLE draft_revisions ADD COLUMN createdAt TEXT');
   function read(draftId, version) {
     id(draftId, 'draft ID');
-    const row = version === undefined ? db.prepare('SELECT * FROM drafts WHERE id=?').get(draftId)
-      : db.prepare('SELECT * FROM draft_revisions WHERE id=? AND version=?').get(draftId, version);
+    const row = version === undefined ? db.prepare('SELECT id, version, body, createdAt, updatedAt FROM drafts WHERE id=?').get(draftId)
+      : db.prepare('SELECT r.id, r.version, r.body, COALESCE(d.createdAt, r.createdAt) AS createdAt, COALESCE(r.createdAt, d.updatedAt) AS updatedAt FROM draft_revisions r LEFT JOIN drafts d ON d.id=r.id WHERE r.id=? AND r.version=?').get(draftId, version);
     requireThat(row, 'Unknown draft/version');
-    return { draftId: row.id, draftVersion: row.version, draft: JSON.parse(row.body) };
+    return { draftId: row.id, draftVersion: row.version, draft: JSON.parse(row.body),
+      ...(row.createdAt && { createdAt: row.createdAt }), ...(row.updatedAt && { updatedAt: row.updatedAt }) };
   }
   return {
-    create_draft: tool('Create an independently editable requirement draft.', object({ draft: record }, ['draft']), ({ draft }) => {
+    list_drafts: tool('List saved draft summaries, most recently edited first.', object(), () => ({
+      drafts: db.prepare('SELECT d.id, d.version, d.body, d.createdAt, d.updatedAt FROM drafts d LEFT JOIN draft_revisions r ' +
+        'ON r.id=d.id AND r.version=d.version ORDER BY r.rowid DESC').all().map(({ id, version, body, createdAt, updatedAt }) => {
+        const { title, project, platform, baseSha, origin } = JSON.parse(body);
+        return { id, version, title: typeof title === 'string' && title.trim() ? title : id, project, platform, baseSha,
+          ...(origin?.briefId && { briefId:origin.briefId }),
+          ...(createdAt && { createdAt }), ...(updatedAt && { updatedAt }) };
+      })
+    })),
+    create_draft: tool('Create an independently editable requirement draft.', object({ draft: record, createdAt: string }, ['draft']), ({ draft, createdAt }) => {
       const draftId = randomUUID();
+      if (createdAt !== undefined) requireThat(typeof createdAt === 'string' && Number.isFinite(Date.parse(createdAt)), 'Invalid createdAt');
+      const now = new Date().toISOString();
+      const created = createdAt || now;
       db.exec('BEGIN IMMEDIATE');
       try {
-        db.prepare('INSERT INTO drafts VALUES (?, 1, ?)').run(draftId, json(draft));
-        db.prepare('INSERT INTO draft_revisions VALUES (?, 1, ?)').run(draftId, json(draft));
+        db.prepare('INSERT INTO drafts(id, version, body, createdAt, updatedAt) VALUES (?, 1, ?, ?, ?)').run(draftId, json(draft), created, created);
+        db.prepare('INSERT INTO draft_revisions(id, version, body, createdAt) VALUES (?, 1, ?, ?)').run(draftId, json(draft), created);
         db.exec('COMMIT');
       } catch (error) { db.exec('ROLLBACK'); throw error; }
       return read(draftId);
@@ -115,11 +159,12 @@ function requirementTools(db, artifacts) {
       ({ draftId, version }) => read(draftId, version)),
     update_draft: tool('Replace a draft using optimistic version locking.', object({ draftId: string, version: integer, draft: record }, ['draftId', 'version', 'draft']),
       ({ draftId, version, draft }) => {
+        const now = new Date().toISOString();
         db.exec('BEGIN IMMEDIATE');
         try {
-          const update = db.prepare('UPDATE drafts SET version=version+1, body=? WHERE id=? AND version=?').run(json(draft), draftId, version);
+          const update = db.prepare('UPDATE drafts SET version=version+1, body=?, updatedAt=? WHERE id=? AND version=?').run(json(draft), now, draftId, version);
           requireThat(update.changes === 1, 'Draft changed; reload before editing');
-          db.prepare('INSERT INTO draft_revisions VALUES (?, ?, ?)').run(draftId, version + 1, json(draft));
+          db.prepare('INSERT INTO draft_revisions(id, version, body, createdAt) VALUES (?, ?, ?, ?)').run(draftId, version + 1, json(draft), now);
           db.exec('COMMIT');
         } catch (error) { db.exec('ROLLBACK'); throw error; }
         return read(draftId, version + 1);

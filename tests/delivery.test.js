@@ -144,7 +144,7 @@ test('stopping an active stage waits for its process then preserves a canceled r
   assert.equal(jobs.start({ jobKey: 'stoppable' }).state, 'CANCELED');
 });
 
-test('Web test MCP independently fails a real save assertion and returns candidate-bound evidence', { timeout: 40000 }, async t => {
+test('Web test MCP independently fails a real save assertion and returns candidate-bound evidence', { timeout: 90000 }, async t => {
   const root = tempfile(t);
   const { repo, baseSha } = await setupRepo(root);
   const port = await freePort();
@@ -158,7 +158,7 @@ test('Web test MCP independently fails a real save assertion and returns candida
   const outcome = await eventually(async () => {
     const current = await client.call('status', { jobId: job.jobId });
     return current.state === 'FINISHED' && current.result;
-  }, 'Browser check did not finish');
+  }, 'Browser check did not finish', 75000);
   assert.equal(outcome.status, 'FAIL', JSON.stringify(outcome));
   assert.equal(outcome.checks[0].cases[0].id, 'save-mode');
   assert.equal(outcome.checks[0].cases[0].status, 'FAIL');
@@ -166,7 +166,7 @@ test('Web test MCP independently fails a real save assertion and returns candida
   assert.equal(outcome.checks[0].cases[0].screenshot.type, 'image/png');
 });
 
-test('independent MCPs deliver through quota takeover, real test failure, rework and one Draft PR', { timeout: 90000 }, async t => {
+test('independent MCPs deliver through quota takeover, real test failure, rework and one Draft PR', { timeout: 240000 }, async t => {
   const root = tempfile(t);
   const { repo, baseSha } = await setupRepo(root);
   const remote = path.join(root, 'remote.git');
@@ -202,7 +202,8 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
       if (mode === 'review') return console.log(JSON.stringify({status:'PASS',findings:[]}));
       if (mode === 'qa') return console.log(JSON.stringify({status:'PASS',summary:'Evidence exercised'}));
       const file = fs.readFileSync('server.cjs', 'utf8');
-      fs.writeFileSync('server.cjs', input.includes('"status": "FAIL"') ? file.replace('const broken = true;', 'const broken = false;') : file + '\\n// development attempt\\n');
+      const card = JSON.parse(input.slice(input.indexOf('\\n{') + 1));
+      fs.writeFileSync('server.cjs', card.failure?.status === 'FAIL' ? file.replace('const broken = true;', 'const broken = false;') : file + '\\n// development attempt\\n');
       console.log(JSON.stringify({session_id:'mock-session',result:'Changed settings'}));
     });`);
   const port = await freePort();
@@ -246,7 +247,9 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
   draft.components = [{ id: 'settings-card', ref: imported.ref }];
   draft.behaviors[0].ui.bindings = [{ instance: 'settings-card', node: 'settings', event: 'change' }];
   const created = await runner.tools.create_draft.call({ draft });
-  const args = { draftId: created.draftId, version: 1, approval: validateBaseline(draft).revision };
+  const { planHash } = await runner.tools.validate_draft.call({ draft });
+  const args = { draftId: created.draftId, version: 1, approval: validateBaseline(draft).revision, planHash };
+  await assert.rejects(runner.tools.approve_and_start.call({ ...args, planHash: '0'.repeat(64) }), /plan changed/);
   const { id: runId } = await runner.tools.approve_and_start.call(args);
   assert.equal((await runner.tools.approve_and_start.call(args)).id, runId);
   await runner.tools.pause_run.call({ runId });
@@ -257,14 +260,29 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
     await runner.tick();
     return runner.tools.run_status.call({ runId }).units.settings.failure?.code === 'QUOTA';
   }, 'Quota was not surfaced as an explicit hold');
+  assert.equal(runner.tools.list_runs.call().runs[0].reason, 'QUOTA');
+  assert.equal(runner.tools.run_status.call({ runId }).paused, true);
   runner = createRunner(runDb, config, artifacts(path.join(root, 'blobs')));
   await runner.tools.reassign.call({ runId, unitId: 'settings', agent: 'replacement' });
+  await runner.tools.resume_run.call({ runId });
+  let accepted;
   const finished = await eventually(async () => {
     await runner.tick();
     const state = runner.tools.run_status.call({ runId });
     if (state.paused) assert.fail(JSON.stringify(state.hold || state.events.at(-1)));
+    if (state.phase === 'awaiting_acceptance') {
+      assert.equal(posts, 0);
+      assert.equal(state.acceptance.cases[0].status, 'PASS');
+      accepted = { runId, candidateSha: state.candidateSha, acceptanceKey: state.acceptance.acceptanceKey, action: 'draft_pr' };
+      assert.throws(() => runner.tools.accept_candidate.call({ ...accepted, acceptanceKey: 'stale' }), /Stale/);
+      await runner.tick();
+      assert.equal(runner.tools.run_status.call({ runId }).phase, 'awaiting_acceptance');
+      assert.equal(runner.tools.accept_candidate.call(accepted).phase, 'publish');
+      assert.equal(runner.tools.accept_candidate.call(accepted).phase, 'publish');
+    }
     return state.phase === 'complete' && state;
-  }, 'No reviewed and published candidate', 60000);
+  }, 'No reviewed and published candidate', 140000);
+  assert.equal(runner.tools.accept_candidate.call(accepted).phase, 'complete');
   assert.equal(finished.units.settings.attempts.length, 3);
   assert.equal(finished.units.settings.repairs, 1);
   assert.equal(finished.componentChecks[0].checks.find(check => check.check === 'component-runtime').status, 'NOT_RUN');
@@ -278,7 +296,7 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
   assert.equal(pr.head.sha, finished.candidateSha);
   const publisher = new Client(config.stages.publish);
   const request = { version: VERSION, project: 'pilot', platform: 'web', revision: finished.revision,
-    target: 'main', candidateSha: finished.candidateSha, evidence: finished.evidence, runId, jobKey: 'repeat-publish' };
+    cases: draft.cases.filter(row => row.check === 'functional'), target: 'main', baseSha, round: finished.round, decision: finished.decision, candidateSha: finished.candidateSha, evidence: finished.evidence, runId, jobKey: 'repeat-publish' };
   request.grant = grantFor(process.env.DELIVERY_IT_SECRET, request);
   await publisher.call('start', { request });
   const repeated = await eventually(async () => {
@@ -293,13 +311,14 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
     stages: { ...config.stages, test: alternative }
   };
   const alternativeRunner = createRunner(runDb, candidateProfile, artifacts(path.join(root, 'blobs')));
-  const candidate = await alternativeRunner.tools.approve_and_start.call({ ...args, candidateSha: finished.candidateSha });
+  const alternatePlan = await alternativeRunner.tools.validate_draft.call({ draft, candidateSha: finished.candidateSha });
+  const candidate = await alternativeRunner.tools.approve_and_start.call({ ...args, planHash: alternatePlan.planHash, candidateSha: finished.candidateSha });
   const checked = await eventually(async () => {
     await alternativeRunner.tick();
     const state = alternativeRunner.tools.run_status.call({ runId: candidate.id });
     if (state.paused) assert.fail(JSON.stringify(state.hold));
     return state.phase === 'complete' && state;
-  }, 'Alternative test MCP did not verify the same candidate', 18000);
+  }, 'Alternative test MCP did not verify the same candidate', 75000);
   assert.equal(checked.candidateSha, finished.candidateSha);
   assert.equal(checked.revision, finished.revision);
   assert.equal(checked.evidence.find(check => check.check === 'functional').status, 'PASS');

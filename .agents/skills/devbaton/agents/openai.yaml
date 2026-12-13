@@ -1,0 +1,7 @@
+interface:
+  display_name: "DevBaton · 开发接力"
+  short_description: "输入 $devbaton- 查看命令 · Find commands"
+  icon_small: "./assets/icon.png"
+  icon_large: "./assets/icon.svg"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton to open a single task for this folder in the right panel."

@@ -1,0 +1,280 @@
+// Role preferences are scoped to the project and snapshotted by a new run.
+// Only the desktop service may discover CLIs or persist the configuration.
+const defaults={planner:'high',developer:'medium',qa:'high',review:'high'};
+const providers={codex:'Codex',claude:'Claude'};
+const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
+
+export function createCatalogState(){
+  let projectId, value={};
+  return {
+    open(id){if(id!==projectId){projectId=id;value={};return true;}return false;},
+    get(){return value;},
+    set(next){value=next;}
+  };
+}
+export function allowedEfforts(catalog,provider,model){
+  const efforts=catalog[provider]?.models.find(row=>row.id===model)?.efforts;
+  return efforts?.length?efforts:provider==='codex'?Object.keys(levels):['low','medium','high'];
+}
+
+export function modelCenter({$,element,request}){
+  const panel=$('modelCenter'),open=$('modelsOpen'),body=$('modelsBody');
+  const save=$('modelsSave'),reset=$('modelsReset'),reload=$('modelsReload');
+  const status=$('modelsStatus'),cancel=$('modelsCancel');
+  const controls=Object.keys(defaults).map(role=>({
+    role,provider:$(role+'Provider'),model:$(role+'Model'),effort:$(role+'Effort')
+  }));
+  for(const {provider,effort} of controls){
+    for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
+    for(const [id,name] of Object.entries(levels))effort.add(new Option(name,id));
+  }
+  // Put each stable selector on the interactive combobox, not its hidden select.
+  window.UIForgeSelect.refresh();
+  for(const field of body.querySelectorAll('select')){
+    field.nextElementSibling.dataset.testid=field.dataset.testid;
+    delete field.dataset.testid;
+  }
+
+  let project,snapshot,serial=0,saving=false;
+  function show(text,error=false){
+    status.textContent=text;
+    status.classList.toggle('danger',error);
+  }
+  const catalogState=createCatalogState();
+  function choices(field,selected){
+    const {provider,model,effort}=field;
+    const current=selected||effort.value;
+    const catalog=catalogState.get();
+    const info=catalog[provider.value]?.models.find(row=>row.id===model.value);
+    const allowed=allowedEfforts(catalog,provider.value,model.value);
+    const values=allowed.includes(current)?allowed:[...allowed,current];
+    if([...effort.options].map(o=>o.value).join()!==values.join()){
+      effort.replaceChildren(...values.map(key=>new Option(levels[key]||key,key)));
+    }
+    effort.value=current;
+    if(model.dataset.ufList!=='catalog-'+provider.value)model.setAttribute('list','catalog-'+provider.value);
+    field.invalid=!allowed.includes(current);
+    if(field.hint){
+      const example=!model.value && catalog[provider.value]?.models.find(row=>row.efforts?.length);
+      const strengths=values=>values.map(k=>levels[k]||k).join(' / ');
+      field.hint.textContent=info?.efforts?.length?'支持 '+strengths(allowed):
+        example?'例如 '+example.id+' 支持 '+strengths(example.efforts):'';
+    }
+  }
+  function rowData({model,provider,effort}){
+    return {provider:provider.value,model:model.value.trim(),effort:effort.value};
+  }
+  function updateOrder(field){
+    field.order.textContent=field.entries.map(e=>e.model.value||'…').join(' → ');
+    field.label.textContent=field.entries.length?'备用顺序 · ':'添加备用模型';
+  }
+  function setFallbacks(field,items){
+    const {role,list}=field;
+    list.replaceChildren();
+    field.entries=items.map((item,i)=>{
+      const line=element('div','','modelRow');
+      const provider=element('select',''),model=element('input',''),effort=element('select','');
+      const entry={provider,model,effort};
+      for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
+      provider.value=item.provider;model.value=item.model;model.placeholder='备用模型';
+      const prefix='models.'+role+'.backup.'+i;
+      model.dataset.testid=prefix+'.model';
+      model.setAttribute('aria-label','备用模型 '+(i+1));
+      provider.setAttribute('aria-label','备用执行器 '+(i+1));
+      effort.setAttribute('aria-label','备用推理强度 '+(i+1));
+      choices(entry,item.effort);
+      const actions=element('div','','arrows');
+      for(const [delta,text,title] of [[-1,'↑','上移'],[1,'↓','下移'],[0,'×','移除']]){
+        const button=element('button',text,'subtle');
+        button.type='button';
+        button.setAttribute('aria-label',title+'备用模型 '+(i+1));
+        button.dataset.testid=i===1&&delta===-1?'models.'+role+'.moveSecondUp':prefix+'.'+title;
+        if(i+delta<0||i+delta>=items.length)button.hidden=true;
+        button.onclick=()=>{
+          const rows=field.entries.map(rowData);
+          const [taken]=rows.splice(i,1);
+          if(delta)rows.splice(i+delta,0,taken);
+          setFallbacks(field,rows);change();
+          const next=delta?i+delta:Math.min(i,rows.length-1);
+          if(next>=0)field.entries[next].model.focus();
+          else field.detail.querySelector('[data-testid="models.'+role+'.add"]').focus();
+        };
+        actions.append(button);
+      }
+      line.append(provider,model,effort,actions);list.append(line);
+      return entry;
+    });
+    updateOrder(field);
+    window.UIForgeSelect.refresh();
+  }
+  for(const field of controls){
+    const {role,model}=field;
+    const label=element('label','','binding');
+    const binding=element('input','');
+    binding.type='checkbox';binding.dataset.testid='models.'+role+'.bind';
+    label.append(binding,'使用 CLI 替代项目接力');
+    const detail=element('details','','fallback'),summary=element('summary','');
+    const order=element('span',''),caption=element('span',''),hint=element('small','','modelNote');
+    hint.dataset.testid='models.'+role+'.options';
+    order.dataset.testid='models.'+role+'.fallbackOrder';
+    summary.append(caption,order);
+    const add=element('button','＋ 备用模型','subtle'),list=element('div','');
+    add.type='button';add.dataset.testid='models.'+role+'.add';
+    add.onclick=()=>{
+      setFallbacks(field,[...field.entries.map(rowData),{provider:field.provider.value,model:'',effort:defaults[role]}]);
+      field.entries.at(-1).model.focus();change();
+    };
+    detail.append(summary,list,add);
+    model.closest('.modelRow').after(label,hint,detail);
+    Object.assign(field,{binding,detail,list,order,label:caption,entries:[],hint});
+  }
+  function populate(roles){
+    for(const field of controls){
+      const {role,provider,model,effort,binding}=field;
+      const entry=roles?.[role]||{provider:'codex',model:'',effort:defaults[role]};
+      const mode=snapshot.modes?.[role];
+      provider.value=entry.provider;
+      model.value=entry.model;
+      binding.checked=entry.binding==='cli';
+      binding.parentNode.hidden=mode!=='custom';
+      field.detail.open=false;
+      choices(field,entry.effort);
+      setFallbacks(field,entry.fallbacks||[]);
+    }
+  }
+  function read(){
+    return Object.fromEntries(controls.map(field=>[field.role,{
+      ...rowData(field),...(field.binding.checked?{binding:'cli'}:{}),
+      ...(field.entries.length?{fallbacks:field.entries.map(rowData)}:{})
+    }]));
+  }
+  function dirty(){
+    return !!snapshot&&JSON.stringify(read())!==JSON.stringify(snapshot.roles);
+  }
+  function lock(busy){
+    const disabled=busy||!snapshot?.editable;
+    reload.disabled=busy;
+    cancel.disabled=saving;
+    reset.disabled=disabled;
+    $('modelsDiscover').disabled=disabled;
+    save.disabled=disabled||!dirty();
+    for(const field of controls){
+      const {provider,model,effort,binding,detail,role}=field;
+      const mode=snapshot?.modes?.[role];
+      const active=mode!=='unbound'&&(mode!=='custom'||binding.checked);
+      const discoveredCount=catalogState.get()[provider.value]?.models?.length||0;
+      binding.disabled=disabled;
+      provider.disabled=model.disabled=effort.disabled=disabled||!active;
+      model.placeholder=active?(discoveredCount?'选择模型（已获取 '+discoveredCount+' 个）':'CLI 默认'):mode==='unbound'?'当前会话':'项目接力';
+      detail.hidden=!active;
+      for(const node of detail.querySelectorAll('button,input,select'))node.disabled=disabled;
+      detail.lastElementChild.disabled=disabled||field.entries.length>=12;
+    }
+  }
+  function change(){
+    for(const field of controls){
+      choices(field);
+      for(const entry of field.entries)choices(entry);
+      updateOrder(field);
+    }
+    window.UIForgeSelect.refresh();
+    lock(false);
+    show(save.disabled?'适用于下次新运行。':'有未保存的更改。');
+  }
+  body.oninput=change;
+  reset.onclick=()=>{populate();change();};
+  panel.oncancel=e=>{if(saving)e.preventDefault();};
+  panel.onclose=()=>{
+    if(panel.open)return;
+    ++serial;
+    saving=false;
+    snapshot=null;
+    $('moreMenu').querySelector('summary').focus({preventScroll:true});
+  };
+  async function sync(write=false){
+    const ticket=++serial;
+    saving=write;
+    const payload={projectId:project.id};
+    if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
+    lock(true);
+    show(write?'正在保存…':'正在读取项目配置…');
+    try{
+      const result=await request('/model-center',payload);
+      if(ticket!==serial||!panel.open)return;
+      snapshot=result;
+      populate(result.roles);
+      const list=$('modelsProviders');
+      list.replaceChildren();
+      for(const item of result.providers){
+        if(!Object.hasOwn(providers,item.id))continue;
+        const chip=element('span','',item.installed?'installed':'');
+        chip.append(element('b',providers[item.id]),element('small',item.installed?'已安装 '+(item.version||''):'未安装'));
+        chip.lastElementChild.dataset.cli=item.id;
+        list.append(chip);
+      }
+      body.hidden=false;
+      if(!result.editable)show('当前项目仅供查看，接入执行服务后可修改。');
+      else show(write?'已保存，下次新运行生效。':'适用于下次新运行。');
+    }catch(e){
+      if(ticket===serial&&panel.open)show(e.message||'读取失败，请重新加载。',true);
+    }finally{
+      if(ticket===serial){saving=false;lock(false);}
+    }
+  }
+  $('modelsDiscover').onclick=async()=>{
+    const ticket=serial;
+    const output=$('modelsCatalog');
+    const button=$('modelsDiscover');
+    button.disabled=true;
+    output.textContent='检测中…';
+    try{
+      const data=await request('/model-center',{projectId:project.id,catalog:true});
+      if(ticket!==serial||!panel.open)return;
+      catalogState.set(data);
+      for(const id of Object.keys(providers)){
+        const provider=data[id];
+        const list=$('catalog-'+id);
+        list.replaceChildren(...provider.models.map(row=>new Option(row.id,row.id)));
+        const chip=$('modelsProviders').querySelector('[data-cli="'+id+'"]');
+        if(chip){
+          const diag=provider.diagnostic?.code;
+          chip.textContent=diag==='AUTH'?(provider.authSource==='none'?'未登录':'凭据失效')
+            :diag==='QUOTA'?'额度不足'
+            :diag==='RATE_LIMIT'?'限流中'
+            :diag==='NETWORK'?'连接失败'
+            :provider.loggedIn===true?('已登录'+(provider.endpointHost?' · '+provider.endpointHost:provider.authSource==='api'?' · API':provider.authSource==='chatgpt'?' · ChatGPT':''))
+            :provider.loggedIn===false?'未登录':'状态未知';
+        }
+      }
+      const summary=(name,row)=>name+' '+row.models.length+' 个模型'+(row.diagnostic?.message?'（'+row.diagnostic.message+'）':'');
+      output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude);
+      window.UIForgeSelect.refresh();
+      change();
+    }catch(e){if(ticket===serial)output.textContent='检测失败，可手动填写';}
+    finally{if(ticket===serial)button.disabled=false;}
+  };
+  reload.onclick=()=>sync();
+  save.onclick=()=>{
+    if(controls.some(field=>!field.detail.hidden&&[field,...field.entries].some(item=>item.invalid)))
+      return show('当前模型不支持所选推理强度，请重新选择。',true);
+    sync(true);
+  };
+  open.onclick=()=>{
+    if(!project)return;
+    snapshot=null;
+    if(catalogState.open(project.id))
+      for(const id of Object.keys(providers)){
+        $('catalog-'+id).replaceChildren();
+      }
+    $('modelsCatalog').textContent='点击「一键获取模型」读取当前环境可用模型';
+    body.hidden=true;
+    $('modelsProject').textContent=project.label||project.id;
+    panel.showModal();
+    sync();
+  };
+  return next=>{
+    if(next?.id!==project?.id&&panel.open)panel.close();
+    project=next;
+    open.hidden=!project;
+  };
+}

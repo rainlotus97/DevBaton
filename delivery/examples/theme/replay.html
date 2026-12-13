@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>主题选择器 · DevBaton 演示</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#142137;--muted:#617088;--blue:#155ceb;--line:#dfe5ee;--green:#0b7955;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+body{margin:0;background:#f5f7fb;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,a{cursor:pointer;display:inline-flex;gap:7px;justify-content:center;align-items:center;white-space:nowrap;color:inherit;background:none;text-decoration:none;font:inherit;font-weight:550;border:0;border-radius:8px;padding:8px 13px;transition:background .16s,transform .16s}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #679eff;outline-offset:2px}
+button:hover,a:hover{background:#e8edf6}button:active{transform:translateY(1px)}
+svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;flex-shrink:0}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,32px);letter-spacing:-.035em;font-weight:680;line-height:1.3}h2{font-size:16px;line-height:1.45}small{font-size:12px}
+[hidden]{display:none!important}
+.row{display:flex;align-items:center;gap:12px}.between{justify-content:space-between}.wrap{width:min(1160px,calc(100% - 72px));margin:auto}
+header{background:white;border-bottom:1px solid var(--line)}
+header .wrap{height:60px}
+.brand{font-weight:740;letter-spacing:-.7px;font-size:19px;gap:8px}.brand svg{width:24px;height:24px}
+.crumb{color:var(--muted);font-size:13px;border-left:1px solid var(--line);padding-left:18px;margin-left:6px}
+.outline{border:1px solid #d3dbe8;background:white;box-shadow:0 1px 2px #172c5010;font-size:13px}
+.blue{color:white;background:var(--blue);box-shadow:0 2px 4px #0e40a120}.blue:hover{background:#064acd}
+.headline{margin:31px 0 21px}.meta{color:var(--muted);font-size:13px;gap:9px;margin-top:8px}.meta b{font-family:var(--mono);font-size:12px;font-weight:500}.dot{width:3px;height:3px;background:#aab6c7;border-radius:50%}
+.badge{color:#1854b7;background:#e4edff;border-radius:6px;font-size:12px;padding:4px 9px;font-weight:550}
+.timeline{display:flex;align-items:center;gap:0;margin:0 0 17px}
+.timeline i{height:1px;background:#cbd6e5;flex:1;margin:0 12px}
+.timeline button{font-size:14px;gap:9px;padding:6px 0;color:var(--muted);border-radius:3px}
+.timeline button:hover{background:none;color:var(--blue)}
+.timeline b{width:24px;height:24px;display:grid;place-items:center;border:1px solid #cbd6e3;background:white;font:12px var(--mono);border-radius:50%}
+.timeline button.done b{border-color:#bfd4fb;background:#eaf1ff;color:var(--blue)}.timeline b svg{width:14px}
+.timeline button.bad b{background:#fff0e5;color:#ab4c11;border-color:#f4d1b6}
+.timeline button[aria-current=step]{color:var(--blue);font-weight:650}.timeline button[aria-current=step] b{background:var(--blue);box-shadow:0 0 0 4px #e0ebff;border-color:var(--blue);color:white}
+.stage{background:#151e2d;border:1px solid #172133;border-radius:16px;color:white;overflow:hidden;box-shadow:0 6px 20px #152d5412}
+.bar{padding:12px 18px;background:#1c2739;border-bottom:1px solid #344057;gap:8px}.stage button{color:#b9c7d9;font-size:13px;padding:6px 12px;border-radius:6px}.stage button:hover{background:#364862;color:white}
+.switch{background:#111a2a;padding:3px;gap:3px;border:1px solid #314056;border-radius:9px}
+.stage button[aria-pressed=true]{color:white;background:#384c6a;box-shadow:inset 0 0 0 1px #4b6080}
+.stage .devices button{padding:7px}.size{font:12px var(--mono);color:#adbed6;margin-right:6px}
+.surface{padding:36px clamp(16px,4vw,48px);background:radial-gradient(#3b465b 0.8px,transparent 1px) center / 16px 16px;position:relative}
+#framebox{margin:auto;position:relative;isolation:isolate}
+#inner{position:absolute;top:0;left:0;transform-origin:top left;width:1062px;height:235px;overflow:hidden;border-radius:10px;box-shadow:0 6px 20px #01071447;background:white}
+iframe,#ref{border:0;position:absolute;inset:0;height:100%;width:100%;display:block}
+#ref{pointer-events:none;user-select:none}
+#divider{position:absolute;inset-block:0;left:50%;height:100%;width:2px;background:#0771fe;pointer-events:none;box-shadow:0 0 0 1px #fff9;z-index:2}
+#divider b{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);color:white;background:var(--blue);border:2px solid white;border-radius:50%;width:34px;height:34px;display:grid;place-items:center;box-shadow:0 2px 7px #0004}
+#split{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;z-index:3;touch-action:pan-y}
+#framebox:focus-within #divider b{outline:3px solid #9ad8ff}
+.caption{font-size:12px;padding:11px 19px;border-top:1px solid #334057;color:#c2cddd;gap:6px}
+.led{height:7px;width:7px;border-radius:50%;background:#69e3b3;flex-shrink:0}.caption .row{gap:9px}.caption button{padding:4px 7px;font-size:12px}
+.detail{display:grid;grid-template-columns:1.42fr 1fr;background:white;border:1px solid var(--line);border-radius:14px;margin:18px 0 32px}
+.detail>div{min-width:0;padding:21px 25px}.decision{overflow-wrap:anywhere;border-left:1px solid var(--line)}
+#summary,.decision p{color:var(--muted);font-size:13px;margin:8px 0 14px}
+#link{padding:0 1px;color:var(--blue);font-size:13px}#link:hover{background:transparent;text-decoration:underline}
+#actions{gap:8px;flex-wrap:wrap}#actions button,.decision button{font-size:13px}
+#score{border-radius:6px;background:#e6f7ee;color:var(--green);font-size:12px;padding:3px 8px;font-weight:600}
+textarea{resize:vertical;min-height:67px;padding:9px;width:100%;border:1px solid #cad5e5;border-radius:7px;margin:10px 0 4px;font:inherit}
+dialog{width:min(630px,94%);border:0;border-radius:16px;padding:24px;color:var(--ink);box-shadow:0 25px 100px #091d4560;max-height:90vh}dialog::backdrop{background:#10223e88;backdrop-filter:blur(3px)}
+dialog .case{padding:13px 0;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;gap:12px}
+.case b{font-size:14px}.case p,dialog small{font-size:13px;color:var(--muted)}
+.case svg{color:var(--green);margin-top:3px}
+dialog img{display:block;width:100%;max-width:100%;border-radius:8px;margin:14px auto}
+#evidence{padding:0 0 12px;color:#5a6981}dialog .row button{font-size:13px}
+#replay{align-self:center}.enter{animation:appear .22s ease}
+@keyframes appear{from{opacity:.4;transform:translateY(3px)}}
+@media(max-width:800px){
+.wrap{width:calc(100% - 32px)}.surface{padding:26px 16px}.headline{margin:22px 0 15px}
+.timeline button{flex-direction:column;gap:6px;font-size:12px}.timeline i{margin:0 1px;transform:translateY(-11px)}
+.detail{grid-template-columns:1fr}.decision{border:0;border-top:1px solid var(--line)}.detail>div{padding:17px 18px}
+}
+@media(max-width:580px){
+.crumb,.badge,.size,.wide{display:none}.meta{gap:6px;font-size:12px}.meta b{font-size:11px}.outline,#replay{padding:7px 9px;font-size:12px}
+header .wrap{height:49px}.headline .row{gap:6px}.bar{padding:9px 10px;flex-wrap:wrap}.bar:has([data-mode=v1]:not([hidden])) .devices{display:none}.bar:has([data-mode=v1]:not([hidden])) .switch button{padding-inline:5px}.bar .row{gap:1px}.switch button{font-size:12px;padding:6px 8px}.stage .devices button{padding:7px 6px}.caption{padding:10px;font-size:11px}.caption button{padding:3px}
+.surface{padding:19px 12px}.stage{border-radius:12px}.timeline{margin-bottom:9px}.detail{margin-top:12px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header><div class="wrap row between"><div class="row"><a class="brand row" href="/" title="返回完整工作台" style="padding:0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="34" height="34">
+  <title>DevBaton</title>
+  <rect width="40" height="40" rx="11" fill="#18213a"/>
+  <g stroke-linecap="round" stroke-width="6.2" fill="none">
+    <path d="M8.5 21 16 28.5" stroke="#ffcb52"/>
+    <path d="M20 24.5 32 10.5" stroke="#fff"/>
+    <path d="M13 15 17.5 10" stroke="#ffcb52" stroke-width="5"/>
+  </g>
+</svg>DevBaton</a><span class="crumb">组件示例　/　历史回放</span></div><a id="download" download="theme.html" class="outline"><span data-icon="download"></span>导出 HTML</a></div></header>
+<main class="wrap">
+<div class="row between headline"><div><div class="row"><h1>主题选择器</h1><span class="badge">单组件回放</span></div><div class="row meta">设置页组件<span class="dot"></span><b>UI-01</b><span class="dot"></span><b>gpt-6-luna</b></div></div><button class="blue" id="replay"></button></div>
+<nav class="timeline" id="timeline" aria-label="任务记录"></nav>
+<section class="stage">
+<div class="bar row between">
+<div class="row switch"><button data-mode="live">HTML 实现</button><button data-mode="ref">原稿</button><button data-mode="compare">滑动对比</button><button data-mode="v1" hidden>首版截图</button></div>
+<div class="row devices"><span class="size" id="size"></span><button id="desktop" title="原始尺寸" aria-label="桌面尺寸"><span data-icon="monitor"></span></button><button id="mobile" title="手机预览" aria-label="手机预览"><span data-icon="phone"></span></button></div>
+</div>
+<div class="surface"><div id="framebox"><div id="inner"><iframe title="主题选择器交互预览" id="live"></iframe><img id="ref" alt="SVG 原稿"></div>
+<div id="divider" hidden><b data-icon="split"></b></div><input aria-label="左右对比位置" id="split" type="range" min="0" max="100" value="50" hidden></div></div>
+<div class="caption row between"><div class="row"><span class="led"></span><span id="hint" aria-live="polite"></span></div><button id="reset"><span data-icon="reset"></span>复位</button></div>
+</section>
+<section class="detail">
+<div id="info"><div class="row between"><h2 id="subtitle"></h2><span id="score"></span></div><p id="summary"></p><button id="link"></button></div>
+<div class="decision"><h2 id="question"></h2><p id="desc"></p><div id="actions" class="row"></div><form id="feedback" hidden><textarea required maxlength="500" aria-label="修改意见" placeholder="例如，手机上也想保留左右布局"></textarea><div class="row"><button class="blue">记录意见</button><button type="button" id="cancel">取消</button></div></form></div>
+</section>
+</main>
+<dialog id="modal"><div class="row between"><h2>浏览器实测记录 · 历史演示</h2><button id="close" aria-label="关闭">关闭</button></div><div id="cases"></div><div id="evidence"></div><div class="row"><button class="outline" id="showDark">深色选中截图</button><button class="outline" id="showMobile">窄屏截图</button></div><img id="proof" alt="实测截图"></dialog>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id),all=q=>Array.from(document.querySelectorAll(q));
+const paths={monitor:'M2 4h20v13H2zM8 21h8m-4-4v4',phone:'M6 2h12v20H6zM11 19h2',play:'M6 4l13 8-13 8z',pause:'M8 5v14m8-14v14',reset:'M4 5v6h6M4 11a8 8 0 1 1 2 7',check:'M5 12l4 4L19 6',download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',split:'M9 8l-4 4 4 4m6-8 4 4-4 4',next:'M4 12h16m-6-6 6 6-6 6',fail:'M12 5v9m0 4v1'};
+const icon=n=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[n]+'"/></svg>';
+all('[data-icon]').forEach(e=>e.innerHTML=icon(e.dataset.icon));
+const pct=r=>(100*r.diff.count/r.diff.total).toFixed(2)+'%',r=data.record,total=r.tests.length,pass=r.tests.filter(t=>t.pass).length;
+const steps=[
+ ['选稿','核对设计稿','整张画板展示一组主题单选项，默认选中浅色。','查看任务','ref'],
+ ['定范围','一张稿，一个 UI 任务','保留两种主题预览。演示约定整卡可点、方向键能切换，窄屏上下排列。不保存偏好，也不更改系统主题。','查看首版','ref'],
+ ['首版退回','交互通过，画面未通过','首版的 5 项交互检查都通过了，但预览塌陷、遮住文字。截图中有 '+pct(data.before)+' 的像素明显不同，已把截图交回原 Luna 会话。','看修复结果','v1'],
+ ['修复复测','原会话返工 · 两轮修复','Luna 修复预览尺寸和文字位置，再为小屏的单选圆点留出空间。桌面差异从 '+pct(data.before)+' 降至 '+pct(r)+'。','查看测试记录','compare'],
+ ['验收','浏览器验证','在本次历史演示中检查默认状态、点击互斥、重复点击、方向键和窄屏触控。原稿对照中，明显色差像素占 '+pct(r)+'。','查看测试记录','live']
+];
+const png=str=>'data:image/png;base64,'+str,source=png(data.source);
+const html=new TextDecoder().decode(Uint8Array.from(atob(data.html),c=>c.charCodeAt(0)));
+$('download').href=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'}));
+let current=4,mode='live',phone=innerWidth<630,playTimer,decision='',opinion='';
+const live=$('live'),ref=$('ref'),box=$('framebox'),canvas=$('inner'),split=$('split');
+const modeButtons=all('[data-mode]');
+const radios=()=>Array.from(live.contentDocument?.querySelectorAll('input[type=radio]')||[]);
+const buttons=steps.map(([label],i)=>{
+  if(i)$('timeline').append(document.createElement('i'));
+  const b=document.createElement('button');b.onclick=()=>{stop();step(i)};$('timeline').append(b);return b;
+});
+function hint(){
+ const radio=radios().find(t=>t.checked);
+ const text=radio?.value==='dark'?'深色':'浅色';
+ $('hint').textContent=mode==='live'?'当前选中'+text+' · 点击卡片切换':mode==='compare'?'左侧为原稿，右侧为实现 · 拖动分隔线':mode==='v1'?'首版实测截图 · 两块预览遮挡了文字':'原稿截图 · 1062 × 235';
+ $('reset').hidden=mode!=='live';
+}
+function reset(){const a=radios()[0];if(a)a.checked=true;hint()}
+function fit(){
+ const mob=mode==='live'&&phone,w=mob?375:1062;
+ let h=mob?390:235;
+ live.style.width=w+'px';
+ if(mob){const el=live.contentDocument?.querySelector('main');if(el)h=Math.ceil(el.getBoundingClientRect().height)||390}
+ live.style.height=h+'px';
+ const factor=Math.min(1,box.parentNode.clientWidth>0?(box.parentNode.clientWidth-2*parseFloat(getComputedStyle(box.parentNode).paddingLeft))/w:1);
+ Object.assign(canvas.style,{width:w+'px',height:h+'px',transform:'scale('+factor+')'});
+ box.style.width=w*factor+'px';box.style.height=h*factor+'px';
+ $('size').textContent=w+' × '+h;
+ for(const id of ['desktop','mobile'])$(id).setAttribute('aria-pressed',String(id==='mobile'?mob:!mob));
+}
+function slide(){ref.style.clipPath='inset(0 '+(100-split.value)+'% 0 0)';$('divider').style.left=split.value+'%'}
+function view(next){
+ mode=next;
+ for(const b of modeButtons){b.setAttribute('aria-pressed',b.dataset.mode===mode);b.hidden=b.dataset.mode==='v1'&&current!==2}
+ ref.src=mode==='v1'?png(data.rejected):source;
+ ref.hidden=mode==='live';live.inert=mode!=='live';live.style.visibility=mode==='ref'||mode==='v1'?'hidden':'visible';
+ split.hidden=$('divider').hidden=mode!=='compare';ref.style.clipPath='';
+ if(mode==='compare'){reset();split.value=50;slide()}
+ fit();hint()
+}
+split.oninput=()=>{stop();slide()};
+modeButtons.forEach(b=>b.onclick=()=>{stop();view(b.dataset.mode)});
+$('desktop').onclick=()=>{stop();phone=false;view('live')};
+$('mobile').onclick=()=>{stop();phone=true;view('live')};
+$('reset').onclick=()=>{stop();reset()};
+new ResizeObserver(fit).observe(box.parentNode);
+live.onload=()=>{live.contentDocument.addEventListener('change',()=>{stop();hint()});fit();hint()};
+live.srcdoc=html;
+function step(i){
+ current=i;const [_,title,desc,action,tab]=steps[i];
+ buttons.forEach((b,j)=>{
+   b.className=j===2&&i>=2?'bad':j<i?'done':'';
+   b.setAttribute('aria-current',i===j?'step':'false');
+   b.innerHTML='<b>'+(j===2&&i>2?icon('fail'):j<i?icon('check'):j+1)+'</b>'+steps[j][0];
+ });
+ $('subtitle').textContent=title;$('summary').textContent=desc;
+ $('score').textContent=pass+' / '+total+' 通过';$('score').hidden=i<3;
+ $('link').innerHTML=action+icon('next');
+ $('info').classList.remove('enter');void $('info').offsetWidth;$('info').classList.add('enter');
+ $('feedback').hidden=true;view(tab);decisionBox()
+}
+function act(text,fn,style='outline'){const b=document.createElement('button');b.className=style;b.textContent=text;b.onclick=()=>{stop();fn()};$('actions').append(b)}
+function decisionBox(){
+ $('actions').replaceChildren();$('actions').hidden=false;
+ const say=(a,b)=>{$('question').textContent=a;$('desc').textContent=b};
+ if(current<4){
+   const notes=[
+    ['来源已核对','这是已完成的样例。回放不会读取项目、调用模型或启动开发。'],
+    ['开发分配','一位 gpt-6-luna 负责组件实现，主会话独立运行浏览器检查。'],
+    ['为什么退回？','预览元素未形成可见的布局区域。对照原稿和首版，可直接看到标签被遮挡。'],
+    ['窄屏也要验','第二版圆点压在了缩略图上。第三版给圆点留出间距，加入窄屏回归。']
+   ][current];say(...notes);
+   if(current===2)act('对照原稿',()=>view(mode==='v1'?'ref':'v1'));
+   if(current===3)act('看窄屏修复',()=>{proof('mobileV2');$('modal').showModal();$('proof').scrollIntoView({block:'nearest'})});
+   act('下一步',()=>step(current+1),'blue');return;
+ }
+ if(decision){
+   say(decision==='ok'?'已模拟通过':'已记录修改意见',opinion||'仅此页面生效。未提交代码或创建 PR。');
+   act('重新验收',()=>{decision='';opinion='';decisionBox()});return
+ }
+ say('轮到你验收','试着点选两张卡片，或拖动对比原稿。操作仅在本页演示。');
+ act('模拟通过',()=>{decision='ok';decisionBox()},'blue');
+ act('提出修改',()=>{$('actions').hidden=true;$('feedback').hidden=false;document.querySelector('textarea').focus()});
+}
+$('cancel').onclick=()=>{$('feedback').hidden=true;decisionBox()};
+$('feedback').onsubmit=e=>{e.preventDefault();opinion=document.querySelector('textarea').value.trim();if(!opinion)return;decision='return';$('feedback').hidden=true;decisionBox()};
+function stop(){
+ clearTimeout(playTimer);playTimer=null;$('replay').innerHTML=icon('play')+'回放流程'
+}
+function play(i){
+ step(i);if(i===4){stop();return}
+ $('replay').innerHTML=icon('pause')+'暂停回放';
+ playTimer=setTimeout(()=>play(i+1),i===2?5200:3950)
+}
+$('replay').onclick=()=>{if(playTimer){stop();$("replay").innerHTML=icon("play")+"继续回放";return}if($("replay").textContent.includes("继续"))play(Math.min(current+1,4));else {reset();play(0)}};
+function proof(id){
+ $('proof').src=png(data[id]);$('proof').style.maxWidth=id==='dark'?'100%':'310px';
+ $('evidence').textContent=id==='mobileV2'?'第二版 · 圆点与缩略图重叠，点击「窄屏截图」查看修复版。':id==='mobile'?'最终版 · 375 px 触控':'最终版 · 1062 px 桌面';
+}
+for(const t of r.tests){
+ const item=document.createElement('div');item.className='case';
+ item.innerHTML=icon(t.pass?'check':'fail')+'<div><b>'+t.label+'</b><p>'+t.detail+'</p></div>';$('cases').append(item)
+}
+$('cases').insertAdjacentHTML('beforeend','<p style="margin:12px 0"><small>Playwright · Chromium '+r.browser+' · '+r.diff.count.toLocaleString()+' / '+r.diff.total.toLocaleString()+' 像素超过色差阈值</small></p>');
+$('close').onclick=()=>$('modal').close();$('showDark').onclick=()=>proof('dark');$('showMobile').onclick=()=>proof('mobile');
+$('link').onclick=()=>{stop();if(current<3)step(current+1);else {proof('dark');$('modal').showModal();$('modal').scrollTop=0}};
+stop();step(4);
+</script></body></html>

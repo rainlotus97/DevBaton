@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DevBaton · 收集 SVG</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="select.css">
+  <script src="select.js" defer></script>
+  <script src="sources.js" defer></script>
+  <script src="popup.js" defer></script>
+</head>
+<body>
+  <header>
+    <img src="icon32.png" width="23" height="23" alt="">
+    <b>DevBaton</b><h1>收集 SVG</h1>
+    <span id="connection" role="status">连接本机…</span>
+  </header>
+  <main>
+    <section id="switch" hidden>
+      <b id="switch-title"></b>
+      <p>已有未发送内容。切换会清空当前稿件。</p>
+      <div class="actions"><button id="stay">保留当前内容</button><button id="change">切换来源</button></div>
+    </section>
+    <section id="editor">
+      <p id="origin"></p>
+      <div class="row">
+        <label for="project">目标项目</label>
+        <button class="link" id="manage">管理项目与关联</button>
+        <button id="reload" class="link" type="button" title="刷新项目列表">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 7A5.6 5.6 0 1 0 12 12M13.5 2.8V7H9.3"/></svg>刷新
+        </button>
+      </div>
+      <select id="project" disabled><option>读取项目…</option></select>
+      <input id="new-label" aria-label="新设计项目名称" placeholder="新设计项目名称" maxlength="80" hidden>
+      <label id="remember-row" hidden><input type="checkbox" id="remember"> <span id="remember-text"></span></label>
+      <p id="target-note" class="note" hidden></p>
+      <label for="collection">需求收集组</label>
+      <input id="collection" type="text" maxlength="80" placeholder="例如，告警设置改版" autocomplete="off">
+      <div class="row">
+        <label for="svg">设计稿</label>
+        <button type="button" class="link" id="paste">粘贴剪贴板内容</button>
+        <button type="button" class="link" id="clear" hidden>移除设计稿</button>
+      </div>
+      <textarea id="svg" rows="3" autofocus spellcheck="false" placeholder="在 Figma 或 MasterGo 中复制为 SVG，再粘贴到这里"></textarea>
+      <figure id="preview" hidden>
+        <img id="image" alt="SVG 预览">
+        <figcaption id="metadata"></figcaption>
+      </figure>
+      <label for="name">稿件名称</label>
+      <input id="name" type="text" maxlength="100" placeholder="例如，告警设置 · 默认状态" autocomplete="off">
+      <p id="issue" role="alert" hidden></p>
+      <button type="button" id="send" class="primary" disabled>
+        <span>发送到收集组</span><kbd id="submit-keys">Ctrl ↵</kbd>
+      </button>
+    </section>
+    <section id="manager" hidden>
+      <div class="row"><b>项目与关联</b><button class="link" id="back">返回收集</button></div>
+      <label for="edit-project">项目</label>
+      <select id="edit-project"></select>
+      <input id="edit-label" aria-label="项目名称" placeholder="项目名称" maxlength="80">
+      <p class="hint" id="workflow-note" hidden>工作流项目由本机清单管理。可在下方修改关联。</p>
+      <div class="actions" id="project-actions">
+        <button id="delete-project" class="danger">删除项目</button>
+        <button id="save-project" class="primary">保存名称</button>
+      </div>
+      <button id="undo-remove" class="link" hidden>撤销上次删除</button>
+      <hr>
+      <label for="mapping">本机网页关联</label>
+      <select id="mapping"></select>
+      <label for="prefix">地址前缀</label>
+      <input id="prefix" type="url" maxlength="1024" placeholder="https://example.com/team/project" autocomplete="off">
+      <p class="hint">精确匹配文件，或按最长目录前缀匹配。不会保存查询参数。</p>
+      <label for="map-target">关联到</label>
+      <select id="map-target"></select>
+      <div class="actions">
+        <button id="delete-rule" class="danger">解除关联</button>
+        <button id="save-rule" class="primary">保存关联</button>
+      </div>
+      <p role="status" id="feedback"></p>
+    </section>
+    <section id="receipt" hidden>
+      <div class="check"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="m6 14 5 5L22 8"/></svg></div>
+      <h2 id="result" tabindex="-1"></h2>
+      <p id="saved-name"></p>
+      <strong id="code"></strong>
+      <dl><dt>项目</dt><dd id="saved-project"></dd><dt>收集组</dt><dd id="saved-group"></dd></dl>
+      <button type="button" id="copy-group" class="primary">复制整组给 Agent</button>
+      <div class="actions"><button type="button" id="copy">仅复制这张</button>
+      <button type="button" id="again">继续收集</button></div>
+      <textarea id="phrase" readonly aria-label="复制给 Agent 的指令" rows="2" hidden></textarea>
+    </section>
+    <footer><button id="shortcut" class="link">快捷键设置</button><button id="organize" class="link">本机整理 ↗</button></footer>
+  </main>
+  <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-body">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-body"></p>
+    <div class="actions">
+      <button id="cancel-confirm" autofocus>取消</button>
+      <button id="accept-confirm" class="primary"></button>
+    </div>
+  </dialog>
+</body>
+</html>

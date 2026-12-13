@@ -1,0 +1,301 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const { DatabaseSync } = require('node:sqlite');
+const { launchBrowser } = require('../packages/verifier/playwright-collector');
+const { serve, tool, record } = require('../delivery/mcp.cjs');
+const { panel } = require('../delivery/panel.cjs');
+const { bridge, session, uri, mimeType } = require('../delivery/desktop.cjs');
+const { createRunner } = require('../delivery/runner.cjs');
+const { drafts } = require('../delivery/examples/demo/draft.cjs');
+const { revisionFor, evidence } = require('../delivery/protocol.cjs');
+const { traceFixture, passingCase } = require('./delivery-trace-fixture.cjs');
+const { receipt } = require('./delivery-agent-fixture.cjs');
+
+test('unified workbench embeds panel cleanly, hides duplicate nav/brand and active execution buttons, opens modals and fits 320px width', { timeout: 60000 }, async t => {
+  const workspaceKey = 'a'.repeat(64);
+  const { original: sampleDraft } = drafts('b'.repeat(40));
+  const poolDraft = { ...sampleDraft, origin: { briefId: 'brief-active' } };
+  const activeRunId = 'run-' + 'c'.repeat(24);
+  let runPhase = 'develop';
+  const config = {
+    project: 'devbaton', platform: 'web', profile: 'local',
+    agents: { dev: {}, qa: {}, review: {} },
+    defaultAgent: 'dev', qaAgent: 'qa', reviewAgent: 'review',
+    requiredChecks: ['build', 'functional', 'qa', 'review']
+  };
+  const info = {
+    ...config, workspaceKey, hasPlanning: true, baseSha: 'b'.repeat(40), hasTestIds: false,
+    agents: ['dev', 'qa', 'review'], testChecks: ['build', 'functional'], caseChecks: ['functional'],
+    checkModes: { build: 'command', functional: 'web' }, developmentAgents: ['dev'], qaAgents: ['qa'], reviewAgents: ['review'],
+    policy: { concurrency: 2, maxAttempts: 32, maxRepairs: 3, maxMinutes: 90, fallbackAgents: [] }
+  };
+  const handlers = {
+    project_info: () => info,
+    list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
+    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: ['build', 'functional', 'qa', 'review'], qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [] }),
+    list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: 1, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
+    get_draft: () => ({ draftId: 'draft-active', draftVersion: 1, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
+    validate_draft: () => ({ revision: revisionFor(poolDraft), planHash: 'p'.repeat(64), order: poolDraft.tasks.map(t => t.id), policy: info.policy, requiredChecks: info.requiredChecks, qualityChecks: [], defaultAgent: 'dev', reviewAgent: 'review', dispatch: [] }),
+    list_briefs: () => ({ briefs: [{ id: 'brief-active', title: poolDraft.title, version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], planners: [] }),
+    list_components: () => ({ bundles: [] })
+  };
+  const tools = Object.fromEntries(Object.entries(handlers).map(([n, fn]) => [n, tool(n, record, fn)]));
+  const wfServer = serve('unified-wf', tools, { port: 0, workspaceKey, panel: panel(config) });
+  await once(wfServer, 'listening');
+  const wfBase = 'http://127.0.0.1:' + wfServer.address().port;
+
+  const projectList = [{ id: 'devbaton', label: 'DevBaton', profile: 'local', online: true }];
+  const desk = bridge({
+    list: async () => projectList,
+    resolve: async id => {
+      assert.equal(id, 'devbaton');
+      return { ...projectList[0], base: wfBase, info, call: (name, args) => handlers[name](args || {}) };
+    },
+    tasks: { call: () => ({ items: [{ taskId: 'T-1234567890', title: '统一工作台验证', kind: 'task', status: 'open', version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], total: 1 }) }
+  }, 0);
+  await once(desk, 'listening');
+  t.after(() => {
+    desk.closeAllConnections(); desk.close();
+    wfServer.closeAllConnections(); wfServer.close();
+  });
+
+  const browser = await launchBrowser(require('playwright-core').chromium);
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+
+  // Bare origin URL directly opens the single connected project in unified workbench (no suffix or redundant top-right chrome)
+  const origin = 'http://127.0.0.1:' + desk.address().port;
+  await page.goto(origin + '/');
+  await page.getByTestId('workspace.unified').waitFor();
+  assert.equal(page.url(), origin + '/');
+  assert.equal(await page.locator('#homeTitle').isHidden(), true);
+  assert.equal(await page.locator('#unifiedBar').count(), 0);
+  assert.equal(await page.locator('#planNav').isHidden(), true);
+  assert.equal(await page.locator('#testsNav').isHidden(), true);
+
+  // Inside embedded iframe: body has .embedded-workbench, .brand and #test-center are hidden
+  const frame = page.frameLocator('[data-testid="workspace.unifiedFrame"]');
+  await frame.locator('body.embedded-workbench').waitFor();
+  assert.equal(await frame.locator('.brand').isHidden(), true);
+  assert.equal(await frame.locator('#test-center').isHidden(), true);
+
+  // Active-run guard in 需求计划 / 任务池 hides "执行全部" and exposes "查看运行进度 →"
+  await frame.locator('#tabs button[data-view="draft"]').click();
+  await frame.getByTestId('pool.viewRun').waitFor();
+  assert.equal(await frame.getByTestId('pool.state').innerText(), '开发');
+  assert.equal(await frame.getByTestId('pool.all').count(), 0);
+  assert.equal(await frame.getByTestId('pool.selected').count(), 0);
+  assert.equal(await frame.locator('#draft-count').innerText(), '1');
+
+  // Clicking 任务记录 inside embedded iframe triggers parent #tasks dialog via postMessage
+  await frame.locator('#project-tickets').click();
+  await page.getByTestId('tasks.dialog').waitFor({ state: 'visible' });
+  await page.click('#closeTasks');
+  await page.getByTestId('tasks.dialog').waitFor({ state: 'hidden' });
+
+  // Clicking 导出 UI 测试 inside embedded iframe triggers parent #uiKit dialog via postMessage
+  await frame.locator('#tabs button[data-view="tests"]').click();
+  await frame.locator('#export-ui').click();
+  await page.getByTestId('uikit.dialog').waitFor({ state: 'visible' });
+  await page.click('#uiKit [data-close]');
+  await page.getByTestId('uikit.dialog').waitFor({ state: 'hidden' });
+
+  // Completed drafts automatically fold into 已归档 · 1 and lock pool execution controls
+  runPhase = 'complete';
+  await frame.getByTestId('draft.archive').waitFor();
+  assert.equal(await frame.getByTestId('draft.archive').innerText(), '已归档 · 1');
+  assert.equal(await frame.locator('#draft-count').innerText(), '0');
+  // Returning to home keeps 已归档 collapsed unless it was opened
+  await frame.locator('#tabs button[data-view="home"]').click();
+  assert.equal(await frame.locator('.draft-archive').evaluate(el => el.open), false);
+  await frame.locator('#tabs button[data-view="draft"]').click();
+  await frame.getByTestId('pool.viewRun').waitFor();
+  assert.equal(await frame.getByTestId('pool.state').innerText(), '已交付归档');
+  assert.equal(await frame.getByTestId('pool.viewRun').innerText(), '查看验收记录 →');
+  assert.equal(await frame.getByTestId('pool.all').count(), 0);
+  assert.equal(await frame.getByTestId('pool.selected').count(), 0);
+
+  // Opening a completed draft directly via ?draft=... renders 已交付归档 on initial load (no 待排 flash)
+  const directPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  directPage.setDefaultTimeout(8000);
+  await directPage.goto(origin + '/workflows/devbaton/?draft=draft-active');
+  await directPage.getByTestId('pool.state').waitFor({ state: 'visible' });
+  assert.equal(await directPage.getByTestId('pool.state').innerText(), '已交付归档');
+  assert.equal(await directPage.getByTestId('pool.all').count(), 0);
+  await directPage.close();
+
+  // Narrow viewport 320px has no horizontal overflow
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});
+
+test('embedded MCP App side pane defaults to unified workbench, locks archived drafts, and switches modes cleanly', { timeout: 60000 }, async t => {
+  const { original: sampleDraft } = drafts('b'.repeat(40));
+  const poolDraft = { ...sampleDraft, title: '统一 MCP 面板验证', origin: { briefId: 'brief-active' } };
+  const activeRunId = 'run-' + 'd'.repeat(24);
+  const info = {
+    project: 'devbaton', label: 'DevBaton', platform: 'web', profile: 'local',
+    hasPlanning: true, baseSha: 'b'.repeat(40), requiredChecks: ['build', 'functional', 'qa', 'review']
+  };
+  const completedRun = {
+    id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1,
+    phase: 'complete', paused: false, profile: 'local', platform: 'web',
+    candidateSha: 'c'.repeat(40), createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:05:00.000Z',
+    tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(task => [task.id, { state: 'PASS' }]))
+  };
+  const mcpHandlers = {
+    open_workspace: async () => ({
+      focused: true, projectId: 'devbaton', workflowUrl: 'http://127.0.0.1:47653/',
+      projects: [{ id: 'devbaton', label: 'DevBaton', profile: 'local', online: true }]
+    }),
+    workflow: async ({ action, input = {} }) => {
+      if (action === 'project_info') return info;
+      if (action === 'list_drafts') return { drafts: [{ id: 'draft-active', title: poolDraft.title, version: 1, briefId: 'brief-active', project: 'devbaton', platform: 'web', baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] };
+      if (action === 'get_draft') return { draftId: input.draftId, draftVersion: 1, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' };
+      if (action === 'list_runs') return { runs: [completedRun] };
+      if (action === 'run_status') return completedRun;
+      return {};
+    },
+    task: async ({ action }) => action === 'list'
+      ? { items: [{ taskId: 'T-1', title: '任务记录', kind: 'task', status: 'done', version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], total: 1 }
+      : { items: [], total: 0 },
+    design_catalog: async () => ({ projectId: 'devbaton', items: [], total: 0, collections: [], briefs: [] }),
+    find_reference: async () => ({ items: [], total: 0 })
+  };
+
+  const registry = {
+    list: async () => [{ id: 'devbaton', label: 'DevBaton', profile: 'local', online: true }],
+    resolve: async () => ({ id: 'devbaton', info, call: () => ({}) }),
+    tasks: { call: mcpHandlers.task }
+  };
+  const mcpSession = session(registry);
+  await mcpSession({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [mimeType] } } } } });
+  const resource = await mcpSession({ jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri } });
+  const cardHtml = resource.result.contents[0].text;
+  assert.match(cardHtml, /mcp\.workbench/);
+
+  const hostServer = require('node:http').createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><html><body style="margin:0"><iframe id="mcpHost" style="width:100%;height:100vh;border:0"></iframe></body></html>');
+      return;
+    }
+    res.writeHead(404).end();
+  }).listen(0, '127.0.0.1');
+  await once(hostServer, 'listening');
+  t.after(() => { hostServer.closeAllConnections(); hostServer.close(); });
+
+  const browser = await launchBrowser(require('playwright-core').chromium);
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 480, height: 820 } });
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.exposeFunction('__mcpCall', async (name, args) => mcpHandlers[name](args || {}));
+  await page.goto('http://127.0.0.1:' + hostServer.address().port + '/');
+
+  await page.evaluate(html => {
+    const frame = document.getElementById('mcpHost');
+    window.addEventListener('message', async event => {
+      const msg = event.data;
+      if (!msg || msg.jsonrpc !== '2.0') return;
+      if (msg.method === 'ui/initialize') {
+        frame.contentWindow.postMessage({
+          jsonrpc: '2.0', id: msg.id,
+          result: { protocolVersion: '2026-01-26', hostInfo: { name: 'test-host', version: '1.0' }, hostCapabilities: { openLinks: {}, serverTools: {}, message: {} }, hostContext: { theme: 'dark' } }
+        }, '*');
+      } else if (msg.method === 'ui/notifications/initialized') {
+        const sc = await window.__mcpCall('open_workspace', {});
+        frame.contentWindow.postMessage({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [{ type: 'text', text: 'ok' }], structuredContent: sc } }, '*');
+      } else if (msg.method === 'tools/call') {
+        const sc = await window.__mcpCall(msg.params.name, msg.params.arguments);
+        frame.contentWindow.postMessage({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'ok' }], structuredContent: sc } }, '*');
+      }
+    });
+    frame.srcdoc = html;
+  }, cardHtml);
+
+  const frame = page.frameLocator('#mcpHost');
+  await frame.getByTestId('mcp.workbench').waitFor({ state: 'visible' });
+  assert.equal(await frame.locator('#board').isHidden(), true);
+  assert.equal(await frame.locator('#modeWorkbench').getAttribute('aria-pressed'), 'true');
+  await frame.getByTestId('mcp.draftArchive').waitFor({ state: 'visible' });
+  assert.equal(await frame.getByTestId('mcp.draftArchive').innerText(), '已归档 · 1');
+
+  // Opening an archived draft locks execution and shows 查看验收记录 →
+  await frame.getByTestId('mcp.draftArchive').click();
+  await frame.locator('[data-testid="mcp.workbench"] button[data-id="draft-active"]').click();
+  await frame.getByTestId('mcp.poolState').waitFor();
+  assert.equal(await frame.getByTestId('mcp.poolState').innerText(), '已交付归档');
+  assert.equal(await frame.getByTestId('mcp.execute').count(), 0);
+  await frame.getByTestId('mcp.viewRun').click();
+  await frame.getByTestId('mcp.runState').waitFor();
+  assert.equal(await frame.getByTestId('mcp.runState').innerText(), '已交付');
+
+  // Switching to 新建任务 / 从需求开始 shows #board; switching back restores unified workbench
+  await frame.locator('#startMode button[data-mode="task"]').click();
+  assert.equal(await frame.locator('#board').isVisible(), true);
+  assert.equal(await frame.getByTestId('mcp.workbench').isHidden(), true);
+  await frame.locator('#modeWorkbench').click();
+  assert.equal(await frame.getByTestId('mcp.workbench').isVisible(), true);
+  assert.equal(await frame.locator('#board').isHidden(), true);
+
+  // Check 360px viewport fit
+  await page.setViewportSize({ width: 360, height: 740 });
+  assert.ok(await frame.locator('body').evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.deepEqual(errors, []);
+});
+
+test('list_drafts backfills createdAt/updatedAt for legacy drafts from runs/events without overriding existing timestamps', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const { original: draft } = drafts('a'.repeat(40));
+  const store = traceFixture(t);
+  const legacyTimestamp = '2026-12-01T08:00:00.000Z';
+  const legacyRows = [
+    { id: 'draft-legacy-with-run', version: 1, title: '旧草案已运行', project: draft.project, platform: draft.platform, baseSha: draft.baseSha },
+    { id: 'draft-legacy-no-run', version: 1, title: '旧草案未运行', project: draft.project, platform: draft.platform, baseSha: draft.baseSha },
+    { id: 'draft-modern', version: 1, title: '新草案自带时间', project: draft.project, platform: draft.platform, baseSha: draft.baseSha, createdAt: legacyTimestamp, updatedAt: legacyTimestamp }
+  ];
+  const config = {
+    profile: 'local', project: draft.project, platform: draft.platform,
+    agents: { first: { provider: 'codex' }, reviewer: { provider: 'codex' } },
+    defaultAgent: 'first', reviewAgent: 'reviewer', requiredChecks: ['functional', 'review'],
+    checks: { functional: { mode: 'web', start: ['node', 's.cjs', '{port}'], origin: 'http://127.0.0.1:49000' } },
+    stages: { requirements: 'req', implement: 'impl', review: 'review', test: 'test' }
+  };
+  const clients = new Map([
+    ['req', { call: async name => name === 'list_drafts' ? { drafts: legacyRows } : { baseline: draft, revision: revisionFor(draft) } }],
+    ['impl', { call: async (tool, { request } = {}) => tool === 'describe_stage'
+      ? { version: draft.version, stage: 'implement', platform: 'web', project: draft.project, checks: ['functional'], contract: 'implement' }
+      : { state: 'FINISHED', result: { status: 'PASS', candidateSha: 'b'.repeat(40), inputSha: draft.baseSha, ...receipt(request.agent, 'developer') } } }],
+    ['test', { call: async (tool, { request } = {}) => tool === 'describe_stage'
+      ? { version: draft.version, stage: 'test', platform: 'web', project: draft.project, checks: ['functional'], contract: 'test' }
+      : { state: 'FINISHED', result: { status: 'PASS', checks: [evidence(request, 'functional', 'PASS', { cases: draft.cases.map(c => passingCase(c, store)) })] } } }],
+    ['review', { call: async (tool, { request } = {}) => tool === 'describe_stage'
+      ? { version: draft.version, stage: 'review', platform: 'web', project: draft.project, checks: ['functional'], contract: 'review' }
+      : { state: 'FINISHED', result: { status: 'PASS', check: evidence(request, 'review', 'PASS', receipt(request.agent, 'review')) } } }]
+  ]);
+  const runner = createRunner(db, config, store, clients);
+  const plan = await runner.tools.validate_draft.call({ draft });
+  const started = await runner.tools.approve_and_start.call({
+    draftId: 'draft-legacy-with-run', version: 1, planHash: plan.planHash, approval: plan.revision
+  });
+
+  const { drafts: listed } = await runner.tools.list_drafts.call();
+  const withRun = listed.find(d => d.id === 'draft-legacy-with-run');
+  const noRun = listed.find(d => d.id === 'draft-legacy-no-run');
+  const modern = listed.find(d => d.id === 'draft-modern');
+
+  assert.equal(withRun.createdAt, started.createdAt);
+  assert.equal(withRun.updatedAt, started.updatedAt);
+  assert.equal(noRun.createdAt, undefined);
+  assert.equal(noRun.updatedAt, undefined);
+  assert.equal(modern.createdAt, legacyTimestamp);
+  assert.equal(modern.updatedAt, legacyTimestamp);
+});

@@ -41,7 +41,7 @@ const state = {
   statusMsg: ''
 };
 
-const app = new App({ name: 'UI Forge', version: '1.0.0' }, {});
+const app = new App({ name: 'DevBaton', version: '1.0.0' }, {});
 
 function esc(s: unknown): string {
   return String(s ?? '')
@@ -228,7 +228,16 @@ function render() {
   root.innerHTML = `
     <header class="topbar">
       <div class="topbar-left">
-        <strong>UI Forge</strong>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="24" height="24">
+  <title>DevBaton</title>
+  <rect width="40" height="40" rx="11" fill="#18213a"/>
+  <g stroke-linecap="round" stroke-width="6.2" fill="none">
+    <path d="M8.5 21 16 28.5" stroke="#ffcb52"/>
+    <path d="M20 24.5 32 10.5" stroke="#fff"/>
+    <path d="M13 15 17.5 10" stroke="#ffcb52" stroke-width="5"/>
+  </g>
+</svg>
+<strong>DevBaton</strong>
         <span class="muted">需求集合 (${state.bundles.length})</span>
       </div>
       <div class="topbar-right">
@@ -330,8 +339,8 @@ function bindEvents(selected: BundleSummary | null) {
       await app.updateModelContext({
         content: [{
           type: 'text',
-          text: `UI Forge 需求 ${selected.shortId}（${selected.title}），包含 ${selected.items?.length || 0} 个 UI 组件，目标端 ${selected.targetLang}。请调用 get_requirement_bundle(query="${selected.shortId}") 获取完整详情。`,
-          _meta: { 'com.google.antigravity/ui': { label: `UI Forge: ${selected.shortId} ${selected.title}` } }
+          text: `DevBaton 需求 ${selected.shortId}（${selected.title}），包含 ${selected.items?.length || 0} 个 UI 组件，目标端 ${selected.targetLang}。请调用 get_requirement_bundle(query="${selected.shortId}") 获取完整详情。`,
+          _meta: { 'com.google.antigravity/ui': { label: `DevBaton: ${selected.shortId} ${selected.title}` } }
         }]
       });
       setFeedback(`已将需求 ${selected.shortId} 附加到下条消息上下文`);
@@ -341,7 +350,7 @@ function bindEvents(selected: BundleSummary | null) {
 
 // Register handlers BEFORE connecting so no notification is missed
 app.ontoolinput = () => {
-  setFeedback('正在加载 UI Forge 需求集合...');
+  setFeedback('正在加载 DevBaton 需求集合...');
 };
 
 app.ontoolresult = (result) => {

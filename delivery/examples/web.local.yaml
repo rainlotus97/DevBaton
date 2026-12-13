@@ -1,0 +1,31 @@
+# 将 repo、构建和启动命令替换为业务仓库实际配置。路径相对本清单。
+project: my-web-project
+platform: web
+profile: local
+repo: /absolute/path/to/business-repo
+state: .delivery-state/my-web-project
+port: 4180
+defaultAgent: codex
+reviewAgent: reviewer
+planningAgent: planner
+modelCenter: true
+agents:
+  codex: { provider: codex, role: developer }
+  reviewer: { provider: codex, role: review }
+  planner: { provider: codex, role: planner }
+fallbackAgents: []
+concurrency: 2
+maxRepairs: 2
+maxAttempts: 60
+maxMinutes: 120
+requiredChecks: [build, functional, review]
+testIds: { files: [server.cjs] }
+checks:
+  build:
+    command: [node, --check, server.cjs]
+  functional:
+    mode: web
+    origin: http://127.0.0.1:4290
+    start: [node, server.cjs, '{port}']
+    stepTimeoutMs: 5000
+    navigationTimeoutMs: 15000

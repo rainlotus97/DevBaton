@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 完整工作台 / Project workspace"
+  short_description: "$devbaton-full · 回到当前项目的任务看板"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-full to open the workspace in this chat’s right panel."

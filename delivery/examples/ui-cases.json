@@ -1,0 +1,14 @@
+{
+  "version": "devbaton/ui-cases/v1",
+  "cases": [
+    {
+      "id": "save-mode",
+      "expected": "The confirmation reads Saved after tapping Save.",
+      "steps": [
+        {"action": "visible", "testId": "save"},
+        {"action": "click", "testId": "save"},
+        {"action": "text", "testId": "save_state", "value": "Saved"}
+      ]
+    }
+  ]
+}

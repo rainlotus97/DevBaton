@@ -14,23 +14,25 @@ requiredChecks: [build, functional, qa, review]
 reviewNeeds: [build, functional, qa]
 defaultAgent: codex
 qaAgent: claude
-reviewAgent: codex
+reviewAgent: reviewer
 agents:
-  codex: { provider: codex }
-  claude: { provider: claude }
+  codex: { provider: codex, role: developer }
+  reviewer: { provider: codex, role: review }
+  claude: { provider: claude, role: qa }
 arkui:
-  device: replace-with-configured-hdc-target
+  # 无设备可先编译。接入设备时改为 hdc list targets 中明确选择的目标。
+  device: unconfigured
   bundle: com.example.alarmsettings
   ability: EntryAbility
   build: [node, test/build-hap.cjs]
   hap: entry/build/default/outputs/default/entry-default-signed.hap
 checks:
-  build: { mode: arkui, installOnly: true }
-  functional:
-    mode: arkui
-    command: [node, test/arkui-cases.cjs, '{device}', '{output}']
-    report: cases.json
+  build: { mode: arkui-build }
+  functional: { mode: arkui, uiTest: true }
+testIds: { files: [entry/src/main/ets/pages/Settings.ets] }
+caseLibrary: { path: test/page-cases.json }
 github:
   repository: example/alarm-settings
   target: integration
   remote: origin
+  autoDraftPR: false

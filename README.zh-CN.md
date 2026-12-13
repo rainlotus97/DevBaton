@@ -1,0 +1,85 @@
+# <img src="assets/devbaton.svg" width="36" alt=""> DevBaton
+
+[English](README.md) · **简体中文** · [使用指南](docs/guide.zh-CN.md) · [User guide](docs/guide.md)
+
+DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、一项技术改动或一份需求文档开始，在当前 Agent 对话里确定范围、任务和验收标准。工作流负责执行与检查，最后由你查看证据、体验候选版本、决定是否交付。
+
+[快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/devbaton-dark.png">
+  <img src="docs/images/devbaton.png" alt="DevBaton · 项目和任务总览">
+</picture>
+
+## 快速开始
+
+准备 Node.js 24、npm 和 Git。要跑浏览器验证，还需要 Chrome、Edge 或 Playwright Chromium。在本地执行以下命令。
+
+```sh
+git clone https://github.com/rainlotus97/DevBaton.git
+cd DevBaton
+npm ci
+npm run desktop
+npm run open -- -full
+```
+
+日常使用可运行 `npm run open -- -full` 打开[完整工作台](http://127.0.0.1:47653/)。
+
+### 一个工作台，任意项目
+
+第一次打开时选择项目，或点 **＋ 新建项目**。工作台在当前浏览器内按项目清单记住选择。下次直接回到该项目的任务看板，点 **全部记录** 搜索历史。切换项目、添加或删除项目时才需要点左上角的项目名。**更多** 收纳命令指南、目录绑定和回收站。浏览器的选择不会改动 Agent 的目录绑定。
+
+1. **＋ 新建** → **新建任务** 或 **从需求开始**。保存后回到交付工作台。
+2. **[任务编排](http://127.0.0.1:47653/?view=plan)** → 勾选任务 → **复制编排指令**。粘贴到已绑定该项目的 Agent 对话，确认依赖、分工和用例。复制指令只准备讨论。
+3. 已有执行计划时，选 **编排与派发**。在 **编辑任务** 里指定开发执行器、前置任务和允许修改的路径。选择自动、等我放行、预约或本次跳过。保存草案 → 校验并预览 → 确认并执行。
+4. 到 **[测试中心](http://127.0.0.1:47653/?view=tests)** 查看用例和证据。到 **任务编排 → 进度与接管** 打开运行记录，暂停后续派发、调整排期或更换执行器。
+
+在[设计资源](http://127.0.0.1:47653/?view=assets)粘贴 SVG 或点 **导入 SVG**。勾选后点 **用于任务** 或 **用于需求**。项目菜单里的 **删除** 会要求确认。可通过 **回收站 → 恢复** 找回。删除会暂停目录绑定，保留源码、任务和设计稿，已启动的运行仍会继续。
+
+- 在 Codex 输入 `$devbaton-`（中间没有空格）查看独立技能，选 `$devbaton-full` 打开首页，输入 `$devbaton-help` 查看[双语命令](http://127.0.0.1:47653/?view=help)。也可用 `npm run open -- -full` 和 `npm run open -- -help`。
+- [UI 测试导出](http://127.0.0.1:47653/?view=testui)把同一套基于控件 ID 的用例转换成 Swift、Kotlin 或现有执行器可用的 JSON。[格式和验证边界](delivery/export-ui.md)。
+- 从 UIForge 升级时保留现有目录、清单和隐藏状态。重新执行 `npm run mcp:install` 并刷新客户端。旧版技能已移除。
+
+## 选择工作方式
+
+| 目标 | 从这里开始 | 接下来做什么 |
+| --- | --- | --- |
+| 单项改动、修复 Bug 或技术工作 | `npm run open -- -task` | 写一句目标或选择设计稿，按需补充复现步骤和预期结果。 |
+| 从需求文档做完整功能 | `npm run open -- -brief` | 上传文档，保存需求版本，讨论 Story、任务依赖和验收用例。 |
+| 查看业务项目进度 | `npm run open -- workflow` | 进入当前目录关联的交付后台，测试、排期、接管或验收。 |
+| 管理项目 | `npm run open -- -full` | 整理收集组、进入交付工作台，或调整[目录绑定](http://127.0.0.1:47653/?settings=bindings)。 |
+
+**一次小改动，只建一条任务。** 在首页选「＋ 新建 → 新建任务 → 保存任务」，在配对面板选「保存任务并交接」，获得任务编号，后续进展、返修和验收结果留在同一条记录里。「只讨论，不保存」仅临时交接。两种操作都不会自动开工。[查看三个使用示例](docs/guide.zh-CN.md#单任务)。
+
+> [!IMPORTANT]
+> 专注面板以执行 npm 命令的目录为准。首次打开尚未注册的目录可能新建同名设计项目。设计项目支持收图、讨论和任务跟踪。需要自动开发时，请先[接入业务仓库](docs/guide.zh-CN.md#接入业务仓库)。
+
+## 在 Agent 对话中使用
+
+```sh
+npm run mcp:install
+npm run mcp:doctor
+```
+
+安装命令会重启桌面服务，在检测到的 Codex CLI 中注册 **devbaton**。完成后重新连接客户端。其他支持 Streamable HTTP 的客户端可填写 `http://127.0.0.1:47653/mcp`。
+
+能发现[仓库技能](.agents/skills/devbaton/SKILL.md)的客户端可以输入 `$devbaton-task`。选稿后点「保存任务并交接」，再发送 `$devbaton-read`。也可以直接说：
+
+> 在右侧打开当前目录的 DevBaton。这次只做一个组件，先整理状态和可观察的测试用例，等我确认再开工。
+
+[浏览器扩展](extensions/svg-inbox)收集 SVG，[完整工作台](http://127.0.0.1:47653/)管理设计与项目，MCP 供 Agent 调用。三者共用本机 **47653** 服务。各后台的作用见[入口说明](docs/guide.zh-CN.md#入口说明)。
+
+## 开发与验证
+
+```sh
+npm test
+npm run verify:desktop
+npm run verify:workspace
+```
+
+- [完整使用指南](docs/guide.zh-CN.md)覆盖安装、单任务、需求规划、分工、测试、接管和 Draft PR。
+- [Web 配置](delivery/examples/web.local.yaml)和 [OpenHarmony 配置](delivery/examples/project.example.yaml)需要替换为业务仓库的路径和命令。
+- [工程参考](delivery/README.md)包含工作流实现、配置限制及进阶命令。
+- [CI 工作流](.github/workflows/acceptance.yml)在隔离环境中运行验收检查。
+
+用 `npm stop` 停止 Web 演练，用 `npm run desktop:stop` 停止桌面服务。项目资料保留。只接入可信的本机仓库和命令。

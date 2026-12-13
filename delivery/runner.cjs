@@ -1,14 +1,23 @@
+const manual = require('./manual-acceptance.cjs');
 const { randomUUID } = require('node:crypto');
-const { VERSION, artifactRef, id, requireThat, verifyGate, missingFunctionalCases, json, hash } = require('./protocol.cjs');
+const { VERSION, artifactRef, id, requireThat, verifyGate, acceptanceKey, json, hash } = require('./protocol.cjs');
 const { Client, tool, object, string, record, integer } = require('./mcp.cjs');
 const { grantFor } = require('./publish.cjs');
-const { validateBaseline } = require('./requirements.cjs');
+const { plan, projectInfo, settingsFor, validateAgent } = require('./plan.cjs');
+const { assertAgentRole, supportsResume, independentGaps, validAgentReceipt } = require('./agents.cjs');
+const { scopedAPI, feedback, promptHistory, summarizeTokens, runBrief } = require('./context.cjs');
+const { classifyRunStatus } = require('./status.cjs');
+const { isBlackbox, checkedTrace, routeKey } = require('./blackbox.cjs');
+const { bindPool, rescheduleGroup, selectTasks, executionFor, eligible, runnable, holdForSchedule, syncBudget } = require('./scheduling.cjs');
+const { validQualityEvidence } = require('./quality.cjs');
+const { previews } = require('./preview.cjs');
+const { git } = require('./git.cjs');
 
-function createRunner(db, config, artifacts) {
+function createRunner(db, config, artifacts, clients = new Map()) {
   db.exec(`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL,
       at TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);`);
-  const clients = new Map();
+  const preview = previews(config);
   function endpoint(alias) {
     const target = config.stages?.[alias];
     const url = (Object.hasOwn(config.services || {}, target) && config.services[target]) || target;
@@ -34,12 +43,33 @@ function createRunner(db, config, artifacts) {
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
   }
+  function runTimestamps(runId) {
+    return db.prepare('SELECT min(at) AS createdAt, max(at) AS updatedAt FROM events WHERE run=?').get(runId) || {};
+  }
   function display(run) {
-    const { baseline, ...state } = run;
+    const ts = runTimestamps(run.id);
+    const { baseline, manualPrevious, ...state } = run;
+    if (manual.eligible(config,run)) state.canTakeover=true;
+    if (run.manual) state.manual={...run.manual,previewAvailable:preview.available};
     state.jobs = Object.fromEntries(Object.entries(state.jobs).map(([key, job]) => [key, {
-      jobId: job.request.jobKey, stage: job.stage, unit: job.unit, state: job.state
+      jobId: job.request.jobKey, stage: job.stage, unit: job.unit, state: job.state,
+      tools: job.tools, error: job.error, retries: job.errors, nextPoll: job.nextPoll, blocked: job.blocked
     }]));
-    return { ...state, title: baseline.title, tasks: baseline.tasks, events: db.prepare(
+    const history = promptHistory(run);
+    const gitHandoff = run.candidateSha && config.repo ? {
+      candidateSha: run.candidateSha,
+      candidateRef: run.candidateRef,
+      baseSha: run.baseline?.baseSha,
+      repository: config.github?.repository || config.release?.repository,
+      target: config.github?.target || config.release?.target || config.target
+    } : undefined;
+    return { ...state, deliveryStatus: classifyRunStatus(run),
+      ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
+      ...(run.pr && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
+      { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
+      title: baseline.title, tasks: baseline.tasks, promptHistory: history, tokenSummary: summarizeTokens(history),
+      caseExpectations: baseline.cases.map(({ id, expected, check, owner, steps }) => ({ id, expected, check, owner, ...(run.manual && steps?.[0]?.action==='go' && {path:steps[0].path}) })),
+      events: db.prepare(
       'SELECT seq,at,kind,data FROM events WHERE run=? ORDER BY seq DESC LIMIT 100').all(run.id).reverse()
       .map(event => ({ ...event, data: JSON.parse(event.data) })) };
   }
@@ -47,10 +77,47 @@ function createRunner(db, config, artifacts) {
     return { version: VERSION, runId: run.id, project: run.project, platform: run.platform, revision: run.revision,
       baseSha: run.baseline.baseSha, ...(run.candidateSha ? { candidateSha: run.candidateSha } : {}) };
   }
+  function bindRole(run, name, role) {
+    validateAgent(config, name, role !== 'developer');
+    assertAgentRole(config, name, role, run.agentRoles);
+    (run.agentRoles ||= {})[name] = role;
+  }
+  function bindJob(run, stage, unit, request) {
+    if (stage === 'implement' && unit) bindRole(run, request.agent || config.defaultAgent, 'developer');
+    else if (stage === 'test' && request.includeQA) bindRole(run, request.qaAgent || config.qaAgent, 'qa');
+    else if (stage === 'review') bindRole(run, request.agent || config.reviewAgent, 'review');
+  }
+  // A cursor belongs to one development task or one read-only role. Never
+  // rewrite the approved model snapshot or another job already in flight.
+  function modelDispatch(run, stage, unit, args) {
+    const role = unit ? 'developer' : stage === 'test' && args.includeQA ? 'qa' : stage === 'review' ? 'review' : null;
+    const primary = run.modelRoles?.[role];
+    const alias = role === 'developer' ? config.defaultAgent : role === 'qa' ? config.qaAgent : config.reviewAgent;
+    const name = role === 'qa' ? args.qaAgent : args.agent;
+    const spec = config.agents?.[name];
+    if (!primary || name !== alias ||
+      (!['codex','claude'].includes(spec?.provider) && primary.binding !== 'cli')) return;
+    const cursor = unit ? run.units[unit] : ((run.roleCursors ||= {})[role] ??= {});
+    const index = cursor.modelIndex || 0;
+    const active = index ? primary.fallbacks[index-1] : primary;
+    const choice = {provider:active.provider, model:active.model, effort:active.effort};
+    const policy = index ? {...run.modelRoles,[role]:{...choice,binding:'cli'}} : run.modelRoles;
+    return {role, choice, index, cursor, policy, next:primary.fallbacks?.[index]};
+  }
   function queue(run, stage, unit, args) {
+    // Resolve defaults before persisting the job. A separate stage must use
+    // the same named profile after reconnect or manual reassignment.
+    if (stage === 'implement' && unit) args.agent ??= config.defaultAgent;
+    if (stage === 'test' && args.includeQA) args.qaAgent ??= config.qaAgent;
+    if (stage === 'review') {
+      args.agent ??= config.reviewAgent;
+      if (run.requiredChecks.includes('qa')) args.qaAgent = run.qaAgent ?? config.qaAgent;
+    }
+    bindJob(run, stage, unit, args);
+    const selection = modelDispatch(run, stage, unit, args);
     const key = randomUUID();
     run.jobs[key] = { stage, unit, state: 'QUEUED', request: {
-      ...common(run), ...args, jobKey: key, serviceContract: run.contracts?.[stage]
+      ...common(run), ...args, ...(run.modelRoles && {modelRoles:selection?.policy || run.modelRoles}), jobKey: key, serviceContract: run.contracts?.[stage]
     } };
     return key;
   }
@@ -68,7 +135,12 @@ function createRunner(db, config, artifacts) {
     return run.order.filter(key => deps.has(key)).map(key => run.units[key])
       .filter(unit => unit.commit && unit.inputSha !== unit.commit).map(unit => unit.commit);
   }
+  const {inbox,INBOX,workspaceKey}=require('./inbox.cjs');
+  const local=inbox(db,config,artifacts);
   async function importComponent(bundleId, itemId) {
+    // Browsing the inbox uses metadata only. Importing a specific design
+    // (including an IR lookup) is the first point that needs a snapshot.
+    if (bundleId === INBOX) return local.get(itemId);
     const tool = service('ui');
     const result = await tool.call('export_component_snapshot', { bundleId, itemId });
     const refs = [result.ref, result.manifest.files.svg, result.manifest.files.ir, result.manifest.files.blueprint,
@@ -88,7 +160,9 @@ function createRunner(db, config, artifacts) {
       requireThat(hash(bytes) === ref.sha256, 'Exported component failed checksum');
       artifacts.put(ref.type, bytes);
     }
-    return result;
+    const rootId = JSON.parse(artifacts.get(result.manifest.files.ir)).root?.id;
+    requireThat(typeof rootId === 'string' && rootId.trim(), 'Component root has no IR node ID');
+    return { ...result, rootId };
   }
   function verifyComponents(baseline) {
     const componentChecks = [];
@@ -118,12 +192,20 @@ function createRunner(db, config, artifacts) {
   async function runArtifact(runId, ref, offset) {
     artifactRef(ref);
     const run = load(runId);
-    const permitted = json([run.evidence, run.units, run.hold, run.componentChecks, run.stageAttempts]).includes(`"sha256":"${ref.sha256}"`);
+    const permitted = json([run.evidence, run.preflightEvidence, run.units, run.hold, run.componentChecks, run.stageAttempts]).includes(`"sha256":"${ref.sha256}"`);
     requireThat(permitted, 'Artifact is not referenced by this run');
+    const data = await evidenceBytes(ref, new Set(Object.values(run.endpoints)));
+    requireThat(data && offset >= 0 && offset <= data.length, 'Evidence artifact or offset is unavailable');
+    const end = Math.min(data.length, offset + 49152);
+    return { ref, offset, size: data.length, nextOffset: end < data.length ? end : null,
+      base64: data.subarray(offset, end).toString('base64') };
+  }
+
+  async function evidenceBytes(ref, endpoints) {
     let data;
     try { data = artifacts.get(ref); } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      for (const url of new Set(Object.values(run.endpoints))) {
+      for (const url of endpoints) {
         const peer = connect(url);
         const first = await peer.call('read_artifact', { ref }).catch(() => null);
         if (!first) continue;
@@ -131,9 +213,12 @@ function createRunner(db, config, artifacts) {
         let packet = first;
         let cursor = 0;
         do {
-          requireThat(packet.offset === cursor && packet.size <= 64 * 1024 * 1024 &&
-            (packet.nextOffset === null || (Number.isInteger(packet.nextOffset) && packet.nextOffset > cursor)), 'Invalid evidence chunk');
-          buffers.push(Buffer.from(packet.base64, 'base64'));
+          const chunk = Buffer.from(packet.base64, 'base64');
+          const end = cursor + chunk.length;
+          requireThat(packet.offset === cursor && packet.size === first.size && packet.size <= 64 * 1024 * 1024 &&
+            (packet.nextOffset === null ? end === packet.size : end < packet.size && end > cursor && packet.nextOffset === end),
+            'Invalid evidence chunk');
+          buffers.push(chunk);
           cursor = packet.nextOffset;
           if (cursor !== null) packet = await peer.call('read_artifact', { ref, offset: cursor });
         } while (cursor !== null);
@@ -143,80 +228,114 @@ function createRunner(db, config, artifacts) {
         break;
       }
     }
-    requireThat(data && offset >= 0 && offset <= data.length, 'Evidence artifact or offset is unavailable');
-    const end = Math.min(data.length, offset + 49152);
-    return { ref, offset, size: data.length, nextOffset: end < data.length ? end : null,
-      base64: data.subarray(offset, end).toString('base64') };
+    return data;
   }
 
-  async function start({ draftId, version, approval, candidateSha }) {
-    const frozen = await service('requirements').call('freeze_draft', { draftId, version, approval });
-    const { baseline } = frozen;
-    const { order, revision } = validateBaseline(baseline);
-    requireThat(revision === approval && frozen.revision === revision, 'Requirements service returned a different baseline');
-    requireThat(baseline.project === config.project && baseline.platform === config.platform, 'Project/platform mismatch');
+  async function validate({ draft, candidateSha, autoDraftPR, pool }) {
+    const compiled = await plan(config, draft, candidateSha, endpoint, connect, autoDraftPR);
+    verifyComponents(selectTasks(draft).draft);
+    return bindPool(compiled, draft, pool);
+  }
+
+  async function start({ draftId, version, approval, candidateSha, planHash, autoDraftPR, pool }) {
+    requireThat(autoDraftPR === undefined || (autoDraftPR && autoDraftPR === planHash),
+      '自动 Draft PR 必须单独确认本次计划和发布目标');
+    const { baseline, revision: saved } = await service('requirements').call('freeze_draft', { draftId, version, approval });
+    const compiled = bindPool(await plan(config, baseline, candidateSha, endpoint, connect, autoDraftPR !== undefined), baseline, pool);
+    requireThat(compiled.revision === approval && saved === compiled.revision, 'Requirements service returned a different baseline');
+    requireThat(planHash && planHash === compiled.planHash, 'Execution plan changed, validate and approve it again');
+    requireThat(!compiled.dispatch.some(row => row.offline), '桌面接管离线，未派发。请在「Agent 与模型」绑定 CLI 后重新校验，或连接桌面执行器。');
+    return createRun({ draftId, version, baseline, compiled, candidateSha });
+  }
+
+  async function testDraft({ draftId, version, baseSha, taskId }) {
+    requireThat(config.repo, 'Testing HEAD requires a configured project repository');
+    let { draft, draftVersion } = await service('requirements').call('get_draft', { draftId });
+    requireThat(draftVersion === version, 'Draft changed, reload the saved version');
+    if (taskId) draft = require('./planning.cjs').taskTest(draft, taskId);
+    // This command never invokes AI, implementation or publication. Keep the draft's
+    // own baseline for visual comparisons, even if HEAD has advanced since editing.
+    const testConfig = { ...config, profile: 'candidate', requiredChecks: expectedChecks(projectInfo(config)) };
+    if (taskId) testConfig.requiredChecks = testConfig.requiredChecks.filter(name =>
+      name === 'functional' || !['visual','web','arkui'].includes(config.checks[name]?.mode));
+    const compiled = await plan(testConfig, draft, baseSha, endpoint, connect);
+    const head = await git(config.repo, ['rev-parse', '--verify', 'HEAD']);
+    requireThat(head === baseSha, 'Project HEAD changed, reload before testing');
+    const latest = await service('requirements').call('get_draft', { draftId });
+    requireThat(latest.draftVersion === version, 'Draft changed, reload the saved version');
+    return createRun({ draftId, version, baseline: draft, compiled, candidateSha: head, testOnly: true });
+  }
+
+  function createRun({ draftId, version, baseline, compiled, candidateSha, testOnly = false }) {
+    const { order, revision, profile, endpoints, contracts, requiredChecks, target, policy, repository, planHash } = compiled;
+    baseline = selectTasks(baseline).draft;
     const componentChecks = verifyComponents(baseline);
-    const profile = config.profile || 'delivery';
-    requireThat(['delivery', 'candidate'].includes(profile), 'Unknown workflow profile');
-    const requiredChecks = config.requiredChecks || [];
-    requireThat(Array.isArray(requiredChecks) && requiredChecks.length &&
-      new Set(requiredChecks).size === requiredChecks.length, 'Configure unique required checks');
-    requiredChecks.forEach(check => id(check, 'check'));
-    const phases = profile === 'delivery' ? ['implement', 'test', 'review', 'publish'] :
-      ['test', ...(requiredChecks.includes('review') ? ['review'] : [])];
-    const endpoints = Object.fromEntries(phases.map(stage => [stage, endpoint(stage)]));
-    const contracts = {};
-    for (const phase of phases) {
-      const describe = await connect(endpoints[phase]).call('describe_stage');
-      requireThat(describe.stage === phase && describe.version === VERSION &&
-        describe.project === config.project && describe.platform === config.platform, `Incompatible ${phase} service`);
-      contracts[phase] = describe.contract;
-      if (phase === 'test') {
-        requireThat(requiredChecks.filter(check => check !== 'review').every(check => describe.checks.includes(check)),
-          'Selected test service does not advertise all required checks');
-      }
-    }
-    if (profile === 'delivery') {
-      requireThat(!candidateSha && config.target && requiredChecks.includes('review') &&
-        requiredChecks.some(check => !['review', 'qa'].includes(check)), 'Delivery requires development, a target, test gates and review');
-    } else requireThat(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(candidateSha || ''), 'Candidate profile needs a full SHA');
-    if (requiredChecks.includes('functional')) requireThat(baseline.cases.some(test => test.check === 'functional'), 'No functional case approved');
-    const runId = `run-${hash(json([draftId, revision, candidateSha || null, endpoints, contracts, requiredChecks, config.target || null])).slice(0, 24)}`;
+    const qualityChecks = compiled.qualityChecks || [];
+    const preflight = qualityChecks.length > 0 && (!candidateSha || requiredChecks.includes('review'));
+    const settings = testOnly ? settingsFor(config) : compiled.settings;
+    const identity = [draftId, version, planHash];
+    if (testOnly) identity.push('test_draft', settings);
+    const runId = 'run-' + hash(json(identity)).slice(0, 24);
     const old = db.prepare('SELECT data FROM runs WHERE id=?').get(runId);
-    if (old) return display(JSON.parse(old.data));
+    if (old) {
+      const saved = JSON.parse(old.data);
+      if (testOnly && canRetest(saved)) return retest({ runId, candidateSha });
+      return display(saved);
+    }
     const run = {
-      id: runId, draftId, revision, project: baseline.project, platform: baseline.platform,
-      baseline, order, profile, endpoints, contracts, requiredChecks, target: config.target,
-      componentChecks, phase: candidateSha ? 'test' : 'develop', paused: false, candidateSha,
-      units: Object.fromEntries(order.map(key => [key, { state: 'READY', repairs: 0, attempts: [] }])), jobs: {}, evidence: []
+      id: runId, draftId, draftVersion: version, testOnly, revision, project: baseline.project, platform: baseline.platform,
+      baseline, order, profile, endpoints, contracts, requiredChecks, target, repository,
+      ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
+      ...(compiled.pool && { pool:compiled.pool }),
+      ...(compiled.modelRoles && { modelRoles:compiled.modelRoles }),
+      planHash, settings, policy, coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
+      componentChecks, phase: preflight ? 'preflight' : candidateSha ? 'test' : 'develop', paused: false, candidateSha,
+      qualityChecks, preflightEvidence: [], excluded: compiled.excluded, autoDraftPR: compiled.autoDraftPR,
+      units: Object.fromEntries(order.map(key => [key, { state: 'READY', repairs: 0, attempts: [],
+        agent: candidateSha ? undefined : baseline.tasks.find(task => task.id === key).agent,
+        execution: compiled.pool ? (compiled.pool.released.includes(key) ? compiled.pool.execution : { mode:'manual' })
+          : baseline.tasks.find(task => task.id === key).execution || { mode: 'auto' } }])), jobs: {}, evidence: []
     };
-    save(run, 'APPROVED', { draftId, version, revision });
+    if (run.autoDraftPR) run.prAuthorization = { at: new Date().toISOString(), planHash, repository, target };
+    holdForSchedule(run);
+    save(run, testOnly ? 'HEAD_TEST_REQUESTED' : 'APPROVED', { draftId, version, revision, planHash, candidateSha,
+      excluded: compiled.excluded, prAuthorization: run.prAuthorization });
     return display(run);
   }
 
   function failStage(run, job, result) {
-    const failedCases = (result.checks || []).flatMap(check => check.cases || []).filter(test => test.status === 'FAIL');
-    const owners = new Set(failedCases.map(test => run.baseline.cases.find(item => item.id === test.id)?.owner).filter(Boolean));
-    if (job.stage === 'review') {
-      for (const finding of result.findings || []) {
-        if (finding.severity !== 'blocking' || !finding.path) continue;
-        const owner = run.baseline.tasks.find(task => task.paths.some(scope => finding.path === scope || finding.path.startsWith(`${scope}/`)));
-        if (owner) owners.add(owner.id);
-      }
-    }
-    run.hold = { stage: job.stage, status: result.status, code: result.code, result };
-    if (run.profile !== 'delivery' || result.status !== 'FAIL' || owners.size !== 1) {
+    const failedCases = (result.checks || []).flatMap(check => (check.cases || [])
+      .filter(test => test.status === 'FAIL').map(test => ({ ...test, summary: test.summary || check.summary })));
+    run.hold = { stage: job.stage, status: result.status, code: result.code || result.status,
+      message: result.message || result.summary || failedCases[0]?.summary, result };
+    const plan = require('./repair-policy.cjs').routeFailures(run,job.stage,result);
+    if (!plan?.groups) {
       run.paused = true;
+      if (plan) Object.assign(run.hold,plan);
       return;
     }
-    const owner = [...owners][0];
+    const {groups,reused,needed,signatures} = plan;
+    const batch = {round:run.round, candidateSha:run.candidateSha, stage:job.stage,
+      units:[...groups.keys()],reused,needed,signatures};
+    (run.repairBatches ||= []).push(batch);
+    for (const [owner, failure] of groups) {
+      run.units[owner].repairs++;
+      repair(run, owner, failure);
+    }
+    run.round = batch.round + 1;
+    for (const id of reused) {
+      // Keep rebase set: a later defect on this task must start on the updated inputs.
+      run.units[id].state = 'PASS';
+    }
+  }
+
+  function repair(run, owner, failure) {
     const unit = run.units[owner];
-    if (unit.repairs >= (config.maxRepairs ?? 2)) {
-      run.paused = true;
-      return;
-    }
-    unit.repairs++;
-    unit.failure = { status: result.status, cases: failedCases, findings: result.findings };
+    unit.failure = failure;
+    unit.repairContext = failure;
+    unit.infrastructureRetries = 0;
+    run.round++;
+    run.testInfrastructureRetries = 0;
     unit.state = 'READY';
     for (const key of run.order) {
       const task = run.baseline.tasks.find(item => item.id === key);
@@ -226,81 +345,381 @@ function createRunner(db, config, artifacts) {
       }
     }
     run.candidateSha = undefined;
+    run.candidateRef = undefined;
     run.evidence = [];
     run.hold = null;
     run.phase = 'develop';
   }
 
-  function finish(run, key, snapshot) {
+  function baselineGaps(run) {
+    const rows = run.preflightEvidence || [];
+    const checks = run.qualityChecks || [];
+    const gaps = verifyGate({ ...common(run), candidateSha: run.baseline.baseSha }, rows, checks);
+    for (const key of checks) {
+      const matches = rows.filter(row => row.check === key);
+      if (!gaps.includes(key) && (matches.length !== 1 || !validQualityEvidence(config.checks[key], matches[0]))) gaps.push(key);
+    }
+    return gaps;
+  }
+  function evidenceGaps(run, checks) {
+    const gaps = verifyGate(common(run), run.evidence, checks);
+    for (const role of independentGaps(config, checks, run.evidence, run, run.agentRoles)) {
+      if (!gaps.includes(role)) gaps.push(role);
+    }
+    if (run.requiredChecks.includes('review')) gaps.push(...baselineGaps(run));
+    for (const check of checks) {
+      const matches = run.evidence.filter(item => item.check === check);
+      if (!gaps.includes(check) && (matches.length !== 1 || (run.qualityChecks?.includes(check) &&
+        !validQualityEvidence(config.checks[check], matches[0])))) gaps.push(check);
+      if (check === 'functional' && !gaps.includes(check)) {
+        const approved = run.baseline.cases.filter(test => test.check === check);
+        if (!isBlackbox(config.checks?.functional, run.platform) || !approved.length ||
+          matches[0].cases?.length !== approved.length) gaps.push(check);
+      }
+    }
+    const visited = new Map();
+    for (const test of run.baseline.cases) {
+      const rows = run.evidence.filter(check => check.check === test.check)
+        .flatMap(check => check.cases || []).filter(row => row.id === test.id);
+      if (rows.length !== 1 || rows[0].status !== 'PASS') gaps.push(test.id);
+      else if (test.check === 'functional') {
+        try {
+          const trace = checkedTrace(test, rows[0], run.platform, artifacts);
+          visited.set(test.id, new Set(trace.map(step => step.routeKey).filter(Boolean)));
+        } catch { gaps.push(test.id); }
+      }
+    }
+    if (run.platform === 'web' && checks.includes('functional')) {
+      for (const behavior of run.baseline.behaviors) {
+        const route = behavior.ui?.route;
+        if (behavior.ui.kind === 'none' || !route?.startsWith('/') || /[:*{}]/.test(route)) continue;
+        const covered = behavior.cases.filter(id => visited.has(id));
+        if (covered.length && !covered.some(id => visited.get(id).has(routeKey(route)))) {
+          gaps.push(behavior.id + ' 未在指定页面完成断言');
+        }
+      }
+    }
+    return gaps;
+  }
+
+  function packet(run) {
+    const rows = run.evidence.flatMap(check => check.cases || []);
+    const gitHandoff = run.candidateSha && config.repo ? {
+      candidateSha: run.candidateSha,
+      candidateRef: run.candidateRef,
+      baseSha: run.baseline?.baseSha,
+      repository: config.github?.repository,
+      target: config.github?.target || config.target
+    } : undefined;
+    return {
+      runId: run.id, revision: run.revision, planHash: run.planHash, candidateSha: run.candidateSha,
+      baseSha: run.baseline.baseSha, candidateRef: run.candidateRef,
+      ...(gitHandoff && { gitHandoff }),
+      changedFiles: [...new Set(Object.values(run.units).flatMap(unit => unit.attempts.at(-1)?.result.files || []))],
+      requirementVersion: run.draftVersion, notApplicable:run.notApplicable,
+      releasePreview: run.profile === 'delivery' ? require('./release-policy.cjs').previewRelease(config,run) : undefined,
+      acceptanceKey: acceptanceKey(run), round: run.round, target: run.target, repository: run.repository,
+      actions: run.profile === 'delivery' ? ['local', 'draft_pr'] : ['local'],
+      behaviors: run.baseline.behaviors.map(({ id, requirement, flow, cases }) => ({ id, requirement, flow, cases })),
+      cases: run.baseline.cases.map(({ id, expected, owner, check }) => ({
+        id, expected, owner, check, status: rows.find(item => item.id === id)?.status || 'NOT_RUN'
+      })),
+      checks: run.evidence.map(({ check, status, summary, images, hap, findings }) => ({ check, status, summary, images, hap, findings })),
+      previewAvailable: preview.available, previousFailures: (run.stageAttempts || []).filter(item => item.status !== 'PASS').length
+    };
+  }
+
+  function verifyDecision(run, args) {
+    requireThat(run.phase === 'awaiting_acceptance' && !Object.keys(run.jobs).length, 'Candidate is not awaiting acceptance');
+    requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
+    requireThat(run.candidateSha === args.candidateSha && args.acceptanceKey === acceptanceKey(run), 'Stale candidate or evidence');
+    requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence');
+  }
+
+  function canRetest(run) {
+    if (!run.candidateSha || run.decision || run.pr || run.hold?.code === 'QUOTA' || Object.keys(run.jobs).length ||
+      !run.policy || run.settings !== settingsFor(config)) return false;
+    if (run.phase === 'awaiting_acceptance') return true;
+    if (run.phase === 'complete') return run.profile === 'candidate';
+    return run.paused && ['test', 'review'].includes(run.phase) && run.hold?.stage === run.phase;
+  }
+
+  function retest(args) {
+    const run = load(args.runId);
+    requireThat(canRetest(run), 'No idle reviewed or failed candidate to retest');
+    requireThat(run.candidateSha === args.candidateSha, 'Stale candidate');
+    if (run.phase === 'awaiting_acceptance') verifyDecision(run, args);
+    else requireThat(args.acceptanceKey === undefined, 'Stale acceptance key');
+    // Persist the transition before starting any asynchronous work so concurrent
+    // clicks cannot issue a second retest or accept the superseded evidence.
+    if (run.remainingMs !== undefined) run.deadline = Date.now() + run.remainingMs;
+    delete run.remainingMs;
+    run.round++;
+    run.retesting = true;
+    run.phase = 'test';
+    run.testInfrastructureRetries = 0;
+    run.evidence = [];
+    run.hold = null;
+    run.paused = false;
+    save(run, 'RETEST_REQUESTED', { round: run.round, candidateSha: run.candidateSha });
+    void preview.stop(run.id);
+    return display(run);
+  }
+
+  function decide(args, changes) {
+    const run = load(args.runId);
+    const { action, caseId, feedback, acceptanceKey: key, candidateSha } = args;
+    if (!changes && run.decision && run.decision.acceptanceKey === key && run.decision.action === action && run.candidateSha === candidateSha) {
+      return display(run);
+    }
+    verifyDecision(run, args);
+    const decision = { at: new Date().toISOString(), planHash: run.planHash, candidateSha, acceptanceKey: key,
+      repository: run.repository, target: run.target, round: run.round,
+      ...(run.prHistory?.length && {repairRound:run.round}),
+      action: changes ? 'changes' : action, caseId, feedback };
+    run.decisions.push(decision);
+    if (changes) {
+      const test = run.baseline.cases.find(item => item.id === caseId);
+      requireThat(test && feedback?.trim(), 'Specify an approved case and describe the observed problem');
+      repair(run, test.owner, { status: 'FAIL', source: 'human', cases: [{ id: caseId, summary: feedback }] });
+    } else {
+      requireThat(packet(run).actions.includes(action), 'Action not available for this profile');
+      run.decision = decision;
+      run.phase = action === 'local' ? 'complete' : 'publish';
+    }
+    run.deadline = Date.now() + run.remainingMs;
+    save(run, changes ? 'CHANGES_REQUESTED' : 'ACCEPTED', decision);
+    void preview.stop(run.id);
+    return display(run);
+  }
+
+  function quotaHold(run, agent, stage, units) {
+    run.paused = true;
+    run.hold = { code: 'QUOTA', status: 'UNAVAILABLE', agent, stage, units,
+      message: agent + ' 额度不足，已停止新派发。请等待额度恢复或更换执行器，再手动继续。' };
+    syncBudget(run);
+  }
+
+  function handleQuota(run, job, result) {
+    const agent = job.unit ? job.request.agent || config.defaultAgent
+      : job.stage === 'review' ? job.request.agent || config.reviewAgent : job.request.qaAgent || config.qaAgent;
+    run.quotaAgents = [...new Set([...(run.quotaAgents || []), agent])];
+    if (!job.unit) {
+      if (job.stage === 'test') run.evidence = result.checks || [];
+      return quotaHold(run, agent, job.stage, [job.stage === 'review' ? 'review' : 'qa']);
+    }
+    // A parallel job may still be QUEUED when the first request reports a
+    // limit. Withdraw unsent work only. Already dispatched jobs retain their
+    // original key and are polled until they settle.
+    for (const [key, pending] of Object.entries(run.jobs)) {
+      if (pending.state !== 'QUEUED' || !pending.unit || (pending.request.agent || config.defaultAgent) !== agent) continue;
+      delete run.jobs[key];
+      run.units[pending.unit].state = 'READY';
+    }
+    const next = run.policy.fallbackAgents.find(name => !run.quotaAgents.includes(name));
+    const unit = run.units[job.unit];
+    if (next) {
+      unit.agent = next;
+      unit.state = 'READY';
+      return;
+    }
+    for (const task of run.baseline.tasks) {
+      const peer = run.units[task.id];
+      if (!eligible(run, task) || !runnable(peer) || (peer.agent || config.defaultAgent) !== agent) continue;
+      peer.state = 'HELD';
+      peer.failure = { status: 'UNAVAILABLE', code: 'QUOTA', agent };
+    }
+    const held = run.order.filter(key => run.units[key].state === 'HELD' && run.units[key].failure?.code === 'QUOTA');
+    quotaHold(run, agent, job.stage, held);
+  }
+
+  function finish(run, key, snapshot, pickPreview) {
     const job = run.jobs[key];
     const result = snapshot.result || { status: 'UNAVAILABLE', code: snapshot.state };
     const wasStopped = job.state === 'STOPPING' || snapshot.state === 'CANCELED';
     delete run.jobs[key];
+    const selection = modelDispatch(run,job.stage,job.unit,job.request);
+    const reason = result.failure?.code || result.code;
+    const unavailable = !wasStopped && result.status === 'UNAVAILABLE' &&
+      require('./model-policy.cjs').modelUnavailable(reason);
+    const advanceModel = shouldAdvanceModel(selection, unavailable);
+    if (selection && !wasStopped) {
+      const {choice,role,index,cursor}=selection;
+      const invoked = job.unit || (job.stage==='review' && (result.context || result.check?.context)) || result.checks?.some(row=>row.check==='qa') || result.failure;
+      if(invoked) (run.modelAttempts ||= []).push({role, unit:job.unit, round:run.round,
+        index, ...choice, reason, status:result.status, next:advanceModel ? selection.next : undefined});
+      delete cursor.modelRetry;
+      if (advanceModel) cursor.modelIndex = index + 1;
+    }
     if (!job.unit) {
       (run.stageAttempts ||= []).push({
-        jobId: key, stage: job.request.operation || job.stage, candidateSha: job.request.candidateSha,
+        jobId: key, round: run.round, stage: job.request.operation || job.stage, candidateSha: job.request.candidateSha,
         status: result.status, result
       });
     }
     if (job.unit) {
       const unit = run.units[job.unit];
+      const requestedAgent = job.request.agent ?? config.defaultAgent;
+      const canResume = job.request.previous?.agent === requestedAgent && !job.request.rebase;
+      if (result.status === 'PASS' && (!validAgentReceipt({...config, modelRoles:job.request.modelRoles}, 'developer', requestedAgent, result, run.agentRoles) ||
+          (!canResume && result.context.resumeRequested))) {
+        Object.assign(result, { status: 'NOT_RUN', code: 'INVALID_AGENT_RECEIPT',
+          message: '开发回执与派发的执行器、角色或会话要求不符' });
+      }
       unit.attempts.push({ jobId: key, result });
-      if (result.sessionId || result.agent) unit.previous = { agent: result.agent, sessionId: result.sessionId };
+      // The worker's private checkpoint owns the session, never a handoff or
+      // a tool response. An agent switch only needs the previous profile name.
+      delete result.sessionId;
+      if (job.state !== 'QUEUED') unit.previous = { agent: requestedAgent };
       unit.state = !wasStopped && result.status === 'PASS' ? 'PASS' : 'HELD';
       unit.failure = unit.state === 'HELD' ? result : undefined;
-      if (!wasStopped && unit.state === 'HELD' && result.status === 'UNAVAILABLE' && result.code !== 'QUOTA' &&
+      if (advanceModel) {
+        unit.state = 'READY';
+        unit.infrastructureRetries = 0;
+      } else if (!wasStopped && result.code === 'QUOTA' && !selection) handleQuota(run, job, result);
+      if (!wasStopped && !(selection && unavailable) && unit.state === 'HELD' && result.status === 'UNAVAILABLE' && result.failure?.retryable !== false && result.code !== 'QUOTA' &&
         (unit.infrastructureRetries || 0) < 1) {
         unit.infrastructureRetries = (unit.infrastructureRetries || 0) + 1;
         unit.state = 'READY';
       }
       if (unit.state === 'PASS') {
+        delete unit.repairContext;
         unit.commit = result.candidateSha;
         unit.inputSha = result.inputSha;
         unit.rebase = false;
       }
+    } else if (advanceModel) {
+      if (job.stage==='test') run.evidence=result.checks || [];
+    } else if (selection && unavailable && result.code!=='QUOTA') {
+      failStage(run,job,result);
+    } else if (!wasStopped && result.code === 'QUOTA' && ['test', 'review'].includes(job.stage)) {
+      handleQuota(run, job, result);
     } else if (wasStopped) {
       run.paused = true;
       run.hold = { stage: job.stage, status: 'CANCELED' };
     } else if (job.stage === 'implement') {
       if (result.status === 'PASS') {
         run.candidateSha = result.candidateSha;
+        run.candidateRef = result.candidateRef;
         run.phase = 'test';
       } else failStage(run, job, result);
+    } else if (job.stage === 'test' && run.phase === 'preflight') {
+      run.preflightEvidence = result.checks || [];
+      const missing = baselineGaps(run);
+      if (result.status === 'PASS' && !missing.length) {
+        run.phase = run.profile === 'candidate' || run.retesting && run.candidateSha ? 'test' : 'develop';
+        run.hold = null;
+        holdForSchedule(run);
+      } else {
+        run.paused = true;
+        run.hold = { stage: 'preflight', code: 'BASELINE_FAILED', status: result.status === 'PASS' ? 'NOT_RUN' : result.status,
+          message: '基线质量未通过，尚未派发开发任务。请核对检查环境或修复基线后重新规划。', missing, result };
+      }
     } else if (job.stage === 'test') {
       run.evidence = result.checks || [];
-      const missing = verifyGate(common(run), run.evidence, run.requiredChecks.filter(check => check !== 'review'));
-      if (run.requiredChecks.includes('functional') && result.status === 'PASS') {
-        missing.push(...missingFunctionalCases(run.baseline.cases, run.evidence.filter(check =>
-          check.status === 'PASS' && !verifyGate(common(run), [check], [check.check]).length)));
-      }
-      if (result.status === 'PASS' && !missing.length) run.phase = run.requiredChecks.includes('review') ? 'review' : 'complete';
-      else if (result.status === 'UNAVAILABLE' && (run.testInfrastructureRetries || 0) < 1) {
+      const missing = evidenceGaps(run, run.requiredChecks.filter(check => check !== 'review'));
+      if (result.status === 'PASS' && !missing.length) {
+        run.phase = run.requiredChecks.includes('review') ? 'review' : 'complete';
+        if (run.phase === 'complete') {
+          run.remainingMs = Math.max(0, run.deadline - Date.now());
+          run.retesting = false;
+          run.paused = false;
+        }
+      } else if ((result.status === 'UNAVAILABLE' || run.evidence.some(check => check.cases?.some(row => row.timeout))) &&
+        result.failure?.retryable !== false && result.code !== 'DEVICE_UNAVAILABLE' && (run.testInfrastructureRetries || 0) < 1) {
         run.testInfrastructureRetries = (run.testInfrastructureRetries || 0) + 1;
       }
-      else failStage(run, job, { ...result, status: result.status === 'PASS' ? 'NOT_RUN' : result.status, missing });
+      else failStage(run, job, result.status === 'PASS' ? { ...result, status: 'NOT_RUN', missing,
+        message: '测试证据校验未通过，请核对 ' + missing.join('、') } : { ...result, missing });
     } else if (job.stage === 'review') {
+      run.evidence = run.evidence.filter(check => check.check !== 'review');
       if (result.check) run.evidence.push(result.check);
-      if (result.status === 'PASS' && !verifyGate(common(run), run.evidence, run.requiredChecks).length) {
-        run.phase = run.profile === 'delivery' ? 'publish' : 'complete';
-      } else failStage(run, job, result);
+      const missing = evidenceGaps(run, run.requiredChecks);
+      if (result.status === 'PASS' && !missing.length) {
+        if (pickPreview) {
+          const gate = require('./release-policy.cjs').pickGate(run, pickPreview, config.defaultAgent);
+          run.stageAttempts.at(-1).picks = pickPreview.picks;
+          if (gate) {
+            if (gate.owner) {
+              (run.pickRepairs ||= []).push({candidateSha:run.candidateSha, ...gate});
+              run.units[gate.owner].repairs++;
+              if (run.prAuthorization) (run.prAuthorizationHistory ||= []).push(run.prAuthorization);
+              delete run.prAuthorization;
+              run.autoDraftPR = false;
+              repair(run, gate.owner, gate);
+            } else {
+              run.paused = true;
+              run.hold = {stage:'review',status:'BLOCKED', ...gate};
+              syncBudget(run);
+            }
+            return save(run, gate.code, {key, owner:gate.owner, message:gate.message});
+          }
+        }
+        run.retesting = false;
+        run.hold = null;
+        if (run.autoDraftPR) {
+          const consent = run.prAuthorization;
+          requireThat(run.profile === 'delivery' && config.github?.autoDraftPR === true && consent?.planHash === run.planHash &&
+            consent.repository === run.repository && consent.target === run.target, '自动 Draft PR 缺少开工授权');
+          run.decision = { at: new Date().toISOString(), planHash: run.planHash, candidateSha: run.candidateSha,
+            acceptanceKey: acceptanceKey(run), repository: run.repository, target: run.target, round: run.round,
+            action: 'draft_pr', automatic: true, authorization: consent };
+          run.decisions.push(run.decision);
+          run.phase = 'publish';
+          // Keep an operator pause in force even if the review finished while paused.
+        } else {
+          run.phase = run.profile === 'candidate' ? 'complete' : 'awaiting_acceptance';
+          run.remainingMs = Math.max(0, run.deadline - Date.now());
+          run.paused = false;
+        }
+      } else failStage(run, job, result.status === 'PASS' ? { ...result, status: 'NOT_RUN', missing,
+        message: '评审回执不完整或与本轮派发不符，需复核 ' + missing.join(', ') } : result);
     } else if (job.stage === 'publish') {
       if (result.status === 'PASS' && result.candidateSha === run.candidateSha) {
         run.pr = result;
         run.phase = 'complete';
       } else failStage(run, job, result);
     }
-    save(run, 'ATTEMPT_FINISHED', { key, stage: job.stage, unit: job.unit, status: result.status, code: result.code });
+    if (run.paused) syncBudget(run);
+    const batch = run.repairBatches?.at(-1);
+    const routed = !job.unit && batch && batch.stage === job.stage && batch?.round === run.stageAttempts.at(-1)?.round;
+    save(run, 'ATTEMPT_FINISHED', { key, stage: job.stage, unit: job.unit, status: result.status, code: result.code,
+      ...(routed && {repair:{units:batch.units,reused:batch.reused,needed:batch.needed}}) });
   }
 
   async function progress(id) {
-    for (const key of Object.keys(load(id).jobs)) {
+    const initial = load(id);
+    if (['complete', 'manual', 'awaiting_acceptance'].includes(initial.phase)) return;
+    if (!initial.policy || initial.settings !== settingsFor(config) ||
+      (initial.phase === 'publish' && (initial.decision?.action !== 'draft_pr' || initial.decision.acceptanceKey !== acceptanceKey(initial)))) {
+      if (initial.hold?.code !== 'PLAN_CHANGED') {
+        initial.paused = true;
+        initial.hold = { code: 'PLAN_CHANGED', message: '项目配置或审批已变化，请恢复原配置或重新校验并开工' };
+        save(initial, 'PLAN_CHANGED');
+      }
+      return;
+    }
+    if (initial.waiting && (!initial.waiting.nextAt || Date.parse(initial.waiting.nextAt) > Date.now())) return;
+    if (initial.waiting && initial.phase === 'preflight' && initial.pool) {
+      if (holdForSchedule(initial)) return;
+      save(initial, 'POOL_READY');
+    }
+    for (const key of Object.keys(initial.jobs)) {
       const run = load(id);
       const job = run.jobs[key];
       if (!job) continue;
       const remote = connect(run.endpoints[job.stage]);
-      if (job.state === 'QUEUED' && run.paused) continue;
+      if (job.blocked || job.nextPoll > Date.now() || (run.paused && ['QUEUED', 'STARTING'].includes(job.state))) continue;
+      if (['QUEUED', 'STARTING'].includes(job.state)) bindJob(run, job.stage, job.unit, job.request);
       try {
         if (job.state === 'QUEUED') {
+          if (run.attempts >= run.policy.maxAttempts || Date.now() >= run.deadline) {
+            run.paused = true;
+            run.hold = { code: 'BUDGET', message: '运行预算已用完，请明确追加预算或重新规划' };
+            save(run, 'BUDGET_EXHAUSTED');
+            continue;
+          }
+          run.attempts++;
           job.state = 'STARTING';
           save(run, 'DISPATCH', { key, stage: job.stage, unit: job.unit });
         }
@@ -311,12 +730,32 @@ function createRunner(db, config, artifacts) {
           outcome = await remote.call(job.state === 'RUNNING' ? 'status' : 'start',
             job.state === 'RUNNING' ? { jobId: key } : { request: job.request });
         }
+        // Pin the small step traces before accepting a remote result. Re-read
+        // them locally at review, acceptance and publication to detect loss.
+        if (job.stage === 'test' && outcome.state === 'FINISHED' && outcome.result?.status === 'PASS') {
+          for (const row of outcome.result.checks?.find(item => item.check === 'functional')?.cases || []) {
+            if (!row.trace) continue;
+            try { await evidenceBytes(artifactRef(row.trace), [run.endpoints.test]); }
+            catch { /* evidenceGaps reports the affected case without trusting the remote summary. */ }
+          }
+        }
+        let pickPreview;
+        if (job.stage === 'review' && outcome.state === 'FINISHED' && outcome.result?.status === 'PASS' &&
+            run.profile === 'delivery' && (config.github?.cherryPick?.targets?.length || config.release?.cherryPick?.targets?.length || config.release?.autoMerge === true || config.github?.autoMerge === true)) {
+          pickPreview = await require('./release-policy.cjs').inspectRelease(config, run)
+            .catch(() => ({error:'目标分支预检失败，请核对本地引用'}));
+        }
         const latest = load(id);
         const current = latest.jobs[key];
         if (!current) continue;
-        if (['FINISHED', 'INTERRUPTED', 'CANCELED'].includes(outcome.state)) finish(latest, key, outcome);
-        else if (current.state !== 'STOPPING' && current.state !== 'RUNNING') {
-          current.state = 'RUNNING';
+        if (['FINISHED', 'INTERRUPTED', 'CANCELED'].includes(outcome.state)) finish(latest, key, outcome, pickPreview);
+        else if (current.errors || (current.state !== 'STOPPING' && current.state !== 'RUNNING') ||
+            (Array.isArray(outcome.tools) && json(current.tools || [])!==json(outcome.tools))) {
+          if(Array.isArray(outcome.tools)) current.tools=outcome.tools.slice(0,24);
+          delete current.errors;
+          delete current.error;
+          delete current.nextPoll;
+          if (current.state !== 'STOPPING') current.state = 'RUNNING';
           save(latest);
         }
       } catch (error) {
@@ -325,61 +764,112 @@ function createRunner(db, config, artifacts) {
         if (!current) continue;
         if (current.state === 'STOPPING' && /Unknown job/.test(error.message)) {
           finish(latest, key, { state: 'CANCELED', result: { status: 'CANCELED' } });
-        } else if (current.error !== error.message) {
+        } else {
+          current.errors = (current.errors || 0) + 1;
+          current.nextPoll = Date.now() + Math.min(30000, 500 * 2 ** current.errors);
+          if (current.errors >= latest.policy.serviceRetries) {
+            current.blocked = true;
+            latest.paused = true;
+            latest.hold = { code: 'SERVICE_UNAVAILABLE', stage: current.stage, jobId: key, message: error.message };
+          }
           current.error = error.message;
           save(latest, 'SERVICE_UNAVAILABLE', { key, error: error.message });
         }
       }
     }
     const run = load(id);
-    if (run.paused || run.phase === 'complete') return;
+    if (run.paused || ['complete', 'awaiting_acceptance'].includes(run.phase)) return;
     if (run.phase === 'develop') {
+      if (holdForSchedule(run)) return save(run, 'WAITING_FOR_TASKS', run.waiting);
       for (const key of run.order) {
         const unit = run.units[key];
         const task = run.baseline.tasks.find(item => item.id === key);
-        if (unit.state !== 'READY' || !(task.dependsOn || []).every(dep => run.units[dep].state === 'PASS')) continue;
-        if (Object.keys(run.jobs).length >= (config.concurrency ?? 2)) break;
+        if (!eligible(run, task) || !runnable(unit)) continue;
+        if (Object.keys(run.jobs).length >= run.policy.concurrency) break;
+        const agent = unit.agent || config.defaultAgent;
+        if (run.quotaAgents?.includes(agent)) {
+          const next = run.policy.fallbackAgents.find(name => !run.quotaAgents.includes(name));
+          if (!next) {
+            unit.state = 'HELD';
+            unit.failure = { status: 'UNAVAILABLE', code: 'QUOTA', agent };
+            quotaHold(run, agent, 'implement', [key]);
+            return save(run, 'QUOTA', run.hold);
+          }
+          unit.agent = next;
+        }
         unit.state = 'RUNNING';
         const behaviors = run.baseline.behaviors.filter(item => task.behaviors.includes(item.id));
         const instances = new Set(behaviors.flatMap(item => (item.ui.bindings || []).map(binding => binding.instance)));
         queue(run, 'implement', key, {
-          task, dependencies: dependencyCommits(run, task), agent: unit.agent,
-          previous: unit.previous, failure: unit.failure, rebase: unit.rebase,
+          task: unit.execution ? { ...task, execution: unit.execution } : task,
+          dependencies: dependencyCommits(run, task), agent: unit.agent,
+          previous: unit.previous && { agent: unit.previous.agent }, failure: feedback(unit.repairContext || unit.failure), rebase: unit.rebase,
+          ...(unit.rebase && unit.commit && unit.inputSha && {contribution:{commit:unit.commit,inputSha:unit.inputSha}}),
           behaviors,
-          cases: run.baseline.cases.filter(item => item.owner === key), openapi: run.baseline.openapi,
+          cases: run.baseline.cases.filter(item => item.owner === key), openapi: scopedAPI(run.baseline.openapi, behaviors),
           components: (run.baseline.components || []).filter(component => instances.has(component.id)).map(component => ({
             ...component, manifest: JSON.parse(artifacts.get(component.ref)),
-            source: endpoint('ui')
+            source: config.stages?.ui ? endpoint('ui') : undefined
           }))
         });
         save(run, 'UNIT_QUEUED', { unit: key });
       }
-      if (Object.keys(run.jobs).length === 0 && Object.values(run.units).every(unit => unit.state === 'PASS')) {
-        run.phase = 'integrate';
-        queue(run, 'implement', null, { operation: 'integrate',
-          commits: run.order.map(key => run.units[key]).filter(unit => unit.commit !== unit.inputSha).map(unit => unit.commit) });
-        save(run, 'INTEGRATION_QUEUED');
+      if (Object.keys(run.jobs).length) return;
+      const held = run.order.filter(key => run.units[key].state === 'HELD');
+      if (held.length) {
+        run.paused = true;
+        const failure = run.units[held[0]].failure?.failure;
+        run.hold = { code: 'UNIT_HELD', units: held, reason:failure?.code,
+          message: failure?.message || '请为暂停的任务选择接力执行器或重试' };
+        syncBudget(run);
+        return save(run, 'UNIT_HELD', run.hold);
       }
-      return;
+      requireThat(Object.values(run.units).every(unit => unit.state === 'PASS'), 'No runnable tasks');
+      run.phase = 'integrate';
     }
     if (Object.keys(run.jobs).length) return;
-    if (run.phase === 'integrate') {
+    const readOnlyAgent = run.phase === 'review' ? run.reviewAgent || config.reviewAgent
+      : run.phase === 'test' && run.requiredChecks.includes('qa') ? run.qaAgent || config.qaAgent : undefined;
+    if (readOnlyAgent && run.quotaAgents?.includes(readOnlyAgent)) {
+      quotaHold(run, readOnlyAgent, run.phase, [run.phase === 'review' ? 'review' : 'qa']);
+      return save(run, 'QUOTA', run.hold);
+    }
+    if (run.phase === 'preflight') {
+      queue(run, 'test', null, { operation: 'preflight', candidateSha: run.baseline.baseSha,
+        checks: run.qualityChecks, includeQA: false, cases: [] });
+    } else if (run.phase === 'integrate') {
       queue(run, 'implement', null, { operation: 'integrate',
         commits: run.order.map(key => run.units[key]).filter(unit => unit.commit !== unit.inputSha).map(unit => unit.commit) });
     } else if (run.phase === 'test') {
-      queue(run, 'test', null, { checks: expectedChecks(run), cases: run.baseline.cases });
+      queue(run, 'test', null, { checks: expectedChecks(run), includeQA: run.requiredChecks.includes('qa'),
+        qaAgent: run.qaAgent, cases: run.baseline.cases });
     } else if (run.phase === 'review') {
+      const lastFailedReview = run.stageAttempts?.findLast(s=>s.stage==='review' && s.status==='FAIL');
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
-        evidence: run.evidence, behaviors: run.baseline.behaviors, agent: run.reviewAgent });
+        evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
+        deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
+          previousCandidateSha: lastFailedReview?.candidateSha,
+          previousBlockers:feedback(lastFailedReview?.result)?.findings?.slice(0,20),
+          observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
+            .reverse().map(({seq,at,data})=>({seq,at,...JSON.parse(data)})),
+          stages:run.stageAttempts.map(s=>({stage:s.stage,round:s.round,status:s.status,candidate:s.candidateSha})),
+          units:run.order.map(id=>({id,attempts:run.units[id].attempts.map(a=>({commit:a.result?.candidateSha,
+            resumed:a.result?.context?.resumed,role:a.result?.context?.role,status:a.result?.status}))}))},
+        agent: run.reviewAgent });
     } else if (run.phase === 'publish') {
-      const missing = verifyGate(common(run), run.evidence, run.requiredChecks);
+      const missing = evidenceGaps(run, run.requiredChecks);
       const secret = process.env[config.publishGrantEnv || 'DELIVERY_PUBLISH_SECRET'];
       if (missing.length || !secret) {
         run.paused = true;
         run.hold = { stage: 'publish', status: 'NOT_RUN', missing, message: !secret ? 'Release signing secret is unavailable' : undefined };
         return save(run, 'PUBLISH_BLOCKED', run.hold);
       }
-      const request = { ...common(run), target: run.target, evidence: run.evidence, title: run.baseline.title };
+      const request = { ...common(run), target: run.target, cases: run.baseline.cases.filter(test => test.check === 'functional'),
+        ...(run.notApplicable?.length && {scope:{behaviors:run.baseline.behaviors,cases:run.baseline.cases,components:run.baseline.components}}),
+        reviewAgent: run.reviewAgent ?? config.reviewAgent,
+        ...(run.requiredChecks.includes('qa') ? { qaAgent: run.qaAgent ?? config.qaAgent } : {}),
+        evidence: run.evidence, baselineEvidence: run.preflightEvidence, decision: run.decision, round: run.round,
+        serviceContract: run.contracts.publish, title: run.baseline.title };
       queue(run, 'publish', null, { ...request, grant: grantFor(secret, request) });
     }
     save(run, 'STAGE_QUEUED', { phase: run.phase });
@@ -403,57 +893,486 @@ function createRunner(db, config, artifacts) {
   };
   const toolRunId = object({ runId: string }, ['runId']);
   const draftProps = { draftId: string, version: integer };
+  const decisionProps = { runId: string, candidateSha: string, acceptanceKey: string };
+  const decisionFields = Object.keys(decisionProps);
+  function agentChoices(role) {
+    return Object.keys(config.agents || {}).filter(name => {
+      try {
+        validateAgent(config, name, role !== 'developer');
+        assertAgentRole(config, name, role);
+      }
+      catch { return false; }
+      return true;
+    });
+  }
+  async function handleMergePR(args) {
+    const run = load(args.runId);
+    requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
+    const policy = require('./release-policy.cjs').policyFor(config);
+    const publishMod = require('./publish.cjs');
+    const receipt = policy.provider === 'github'
+      ? await publishMod.mergeGitHub(config, run, args)
+      : await publishMod.mergePullRequest(config, run, args);
+    const latest = load(args.runId);
+    requireThat(latest.phase === 'complete' && latest.candidateSha === args.sha &&
+      latest.decision?.acceptanceKey === args.acceptanceKey, 'Candidate changed');
+    const beforeReceipt = json(latest);
+    if (['return-to-developer', 'base-changed'].includes(receipt.status)) {
+      let owner;
+      let reason;
+      let confirmed = receipt.status === 'base-changed';
+      try {
+        requireThat(receipt.status !== 'base-changed', '目标分支已变化');
+        const settings = { ...(config.github || {}), ...(config.release || {}) };
+        if (policy.provider === 'github') {
+          const token = process.env[settings.tokenEnv || 'DELIVERY_GITHUB_TOKEN'];
+          requireThat(token, '缺少 GitHub 凭据');
+          const response = await fetch((settings.api || 'https://api.github.com') + '/repos/' + args.repository + '/pulls/' + args.number, {
+            redirect: 'error', signal: AbortSignal.timeout(20000),
+            headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' }
+          });
+          requireThat(response.ok, '无法重新核对 PR');
+          const pr = await response.json();
+          confirmed = true;
+          requireThat(pr.number === args.number && pr.state === 'open' && pr.merged !== true && pr.mergeable === false &&
+            pr.head?.sha === args.sha && pr.head?.ref === latest.pr.branch && pr.head?.repo?.full_name === args.repository &&
+            pr.base?.ref === args.target && pr.base?.repo?.full_name === args.repository && pr.base?.sha === args.baseSha,
+            'PR 或目标分支已变化');
+        } else {
+          const forge = require('./forges.cjs').createForgeClient(policy.provider, settings, latest.pr.branch, latest, AbortSignal.timeout(20000));
+          const st = await forge.getState(args.number);
+          confirmed = true;
+          requireThat(st.open && !st.merged && st.conflict && st.headSha === args.sha && st.baseRef === args.target, 'PR 或目标分支已变化');
+        }
+        const files = (await git(config.repo, ['diff', '--name-only', '-z', args.baseSha, args.sha, '--'], undefined, true)).split('\0').filter(Boolean);
+        requireThat(files.length, '候选没有可归属的变更');
+        const owners = new Set();
+        for (const file of files) {
+          const matches = latest.baseline.tasks.filter(task => task.paths.some(scope => file === scope || file.startsWith(scope + '/')));
+          requireThat(matches.length === 1, '变更归属不明确');
+          owners.add(matches[0].id);
+        }
+        requireThat(owners.size === 1, '冲突涉及多个任务');
+        owner = [...owners][0];
+        const unit = latest.units[owner];
+        requireThat(unit?.state === 'PASS' && unit.previous?.agent && (unit.agent || config.defaultAgent) === unit.previous.agent &&
+          unit.commit && unit.inputSha && unit.commit !== unit.inputSha, '无法确认原开发者');
+      } catch (error) {
+        if (!confirmed) throw new Error('PR 状态暂时无法核对，原授权与分支已保留，请重试');
+        reason = error.message;
+      }
+      const current = load(args.runId);
+      requireThat(current.phase === 'complete' && current.candidateSha === args.sha &&
+        current.decision?.acceptanceKey === args.acceptanceKey && json(current) === beforeReceipt, 'Candidate changed');
+      (latest.prHistory ||= []).push(latest.pr);
+      if (latest.prAuthorization) (latest.prAuthorizationHistory ||= []).push(latest.prAuthorization);
+      delete latest.pr;
+      delete latest.decision;
+      delete latest.prAuthorization;
+      latest.autoDraftPR = false;
+      if (owner && !reason) {
+        latest.deadline = Date.now() + Math.max(0, latest.remainingMs || 0);
+        latest.paused = false;
+        latest.retesting = false;
+        repair(latest, owner, { status: 'FAIL', source: 'merge', code: 'MERGE_CONFLICT',
+          message: '已发布的 PR 存在合并冲突，请在原任务工作区修复并重新验证。' });
+      } else {
+        latest.paused = true;
+        latest.hold = { stage: 'merge', status: 'BLOCKED', code: 'MERGE_CONFLICT_TAKEOVER',
+          message: reason || '无法安全确定冲突归属，请人工接管' };
+      }
+    }
+    latest.mergeResult = receipt;
+    save(latest, 'GITHUB_MERGE', { number: args.number, ...receipt });
+    return receipt;
+  }
+
+  const planning = require('./planning.cjs').planningTools(db, config, artifacts, { importComponent, service, verifyComponents, inbox:local });
   const tools = {
+    ...planning.tools, ...local.tools,
+    project_info: tool('Inspect project, HEAD, check modes, agent profiles, budget and destination.', object(), async () => {
+      const info = projectInfo(config);
+      const testChecks = expectedChecks(info);
+      const checkModes = Object.fromEntries(testChecks.map(name => [name, config.checks?.[name]?.mode || 'command']));
+      const nativeCaseChecks = testChecks.filter(name => checkModes[name] === 'arkui' && config.checks[name].uiTest === true);
+      const caseChecks = testChecks.filter(name => {
+        const spec = config.checks?.[name];
+        return spec && !['quality','arkui-build'].includes(spec.mode) && (nativeCaseChecks.includes(name) || spec.mode === 'web' || spec.mode === 'visual' || (!spec.installOnly && spec.report && spec.command));
+      });
+      return { ...info, testChecks, checkModes, caseChecks, nativeCaseChecks,
+        hasExampleTasks: !!tools.example_tasks, isOpenHarmonyPilot: config.openHarmonyPilot === true,
+        arkuiDevice: config.arkui?.device === 'unconfigured' ? '' : config.arkui?.device,
+        hasTestIds: !!config.testIds, hasPlanning: true, workspaceKey:workspaceKey(config),
+        resumeAgents: agentChoices('developer').filter(name => supportsResume(config.agents[name])),
+        developmentAgents: agentChoices('developer'), qaAgents: agentChoices('qa'), reviewAgents: agentChoices('review'),
+        git: config.repo ? await require('./git-config.cjs').inspectGit(config) : undefined,
+        baseSha: config.repo ? await git(config.repo, ['rev-parse', '--verify', 'HEAD']) : undefined };
+    }),
+    configure_git_pr: tool('Inspect or update local Git / PR/MR link configuration across GitHub, GitLab, Gitea, or Gerrit. Omit apply or set apply:false to preview first.',
+      object({
+        provider: { ...string, enum: ['github', 'gitlab', 'gitea', 'gerrit'] },
+        prUrl: string, repository: string, target: string, remote: string,
+        api: string, tokenEnv: string,
+        profile: { ...string, enum: ['local', 'delivery'] },
+        autoDraftPR: { type: 'boolean' },
+        autoMerge: { type: 'boolean' },
+        protectedBranches: { type: 'array', items: string },
+        cherryPickTargets: { type: 'array', items: string },
+        commitTemplate: string,
+        commitTypes: { type: 'array', items: string },
+        defaultType: string,
+        defaultScope: string,
+        singleCommitStrategy: { ...string, enum: ['amend', 'squash'] },
+        apply: { type: 'boolean' }
+      }),
+      args => require('./git-config.cjs').configureGitPR(config, args)),
+    list_drafts: tool('List saved draft IDs and current versions.', object(), async () => {
+      const result = await service('requirements').call('list_drafts');
+      const needsBackfill = (result.drafts || []).some(d => !d.createdAt);
+      if (!needsBackfill) return result;
+      const runTs = new Map(db.prepare(
+        "SELECT json_extract(r.data,'$.draftId') AS draftId, min(e.at) AS createdAt, max(e.at) AS updatedAt FROM runs r JOIN events e ON e.run=r.id WHERE json_extract(r.data,'$.draftId') IS NOT NULL GROUP BY draftId"
+      ).all().map(row => [row.draftId, row]));
+      return {
+        ...result,
+        drafts: result.drafts.map(d => {
+          if (d.createdAt) return d;
+          const ts = runTs.get(d.id);
+          return ts ? { ...d, createdAt: ts.createdAt, updatedAt: d.updatedAt || ts.updatedAt } : d;
+        })
+      };
+    }),
+    test_draft: tool('Test the saved draft against the displayed project HEAD. Machine checks only, no agents or publishing.',
+      object({ ...draftProps, baseSha: string, taskId: string }, ['draftId', 'version', 'baseSha']), testDraft),
+    retest_candidate: tool('Re-run candidate checks and configured review, invalidate previous acceptance. Supply acceptanceKey if awaiting acceptance.',
+      object(decisionProps, ['runId', 'candidateSha']), retest),
+    get_page_cases: tool('Read Web or OpenHarmony UI cases from the configured Git baseline or fixed GitHub commit.',
+      object({ baseSha: string }, ['baseSha']), ({ baseSha }) => require('./page-cases.cjs').readLibrary(config, baseSha)),
+    get_test_ids: tool('Read component test IDs at a fixed Git baseline.',
+      object({ baseSha: string }, ['baseSha']), ({ baseSha }) => require('./test-ids.cjs').getTestIds(config, baseSha)),
+    list_components: tool('List DevBaton bundles and component IDs without rendering designs.', object(), async () => ({
+      bundles: [...local.bundles(), ...(config.stages?.ui ? (await service('ui').call('app_list_bundles')).bundles : [])]
+    })),
+    github_merge: tool('Check and merge a published GitHub PR only with separate explicit human approval.',
+      object({ runId:string, repository:string, target:string, number:integer, sha:string, baseSha:string,
+        acceptanceKey:string, confirm:{type:'boolean'} }, ['runId','repository','target','number','sha','baseSha','acceptanceKey','confirm']),
+      args => handleMergePR(args)),
+    merge_pr: tool('Check and merge a published PR/MR (GitHub, GitLab, Gitea, or Gerrit) on an allowed non-protected branch with explicit approval.',
+      object({ runId:string, repository:string, target:string, number:integer, sha:string, baseSha:string,
+        acceptanceKey:string, confirm:{type:'boolean'} }, ['runId','repository','target','number','sha','baseSha','acceptanceKey','confirm']),
+      args => handleMergePR(args)),
+    release_preview: tool('Preview GitHub/Forge publication without writing.',
+      object({runId:string,candidateSha:string,subject:string},['runId','candidateSha']), async ({runId,candidateSha,subject})=>{
+        const run=load(runId);
+        requireThat(run.phase==='awaiting_acceptance' && run.profile==='delivery' && run.candidateSha===candidateSha,'Stale candidate');
+        const release=require('./release-policy.cjs');
+        const preview=await release.inspectRelease(config,run);
+        if(typeof subject==='string')preview.subjectValid=release.validSubject(subject, config.release?.commit || config.github?.commit);
+        return preview;
+      }),
+    acceptance_packet: tool('Get acceptance cases, evidence and decision key for the reviewed candidate.', toolRunId, ({ runId }) => {
+      const run = load(runId);
+      requireThat(run.phase === 'awaiting_acceptance', 'Not awaiting acceptance');
+      return packet(run);
+    }),
+    ...manual.tools({config,load,save,preview,display}),
+    start_preview: tool('Run the exact reviewed Web candidate locally.', object(decisionProps, decisionFields), async args => {
+      const run = load(args.runId);
+      const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args);
+      verify(run);
+      const result = await preview.start(run);
+      verify(load(args.runId));
+      return result;
+    }),
+    stop_preview: tool('Stop the local Web preview.', toolRunId, async ({ runId }) => {
+      await preview.stop(runId);
+      return { stopped: true };
+    }),
+    accept_candidate: tool('Only after explicit human acceptance. local retains the commit. draft_pr pushes and creates a Draft PR.',
+      object({ ...decisionProps, action: string }, [...decisionFields, 'action']), args => decide(args, false)),
+    request_changes: tool('Return a reviewed case to its task with human feedback and rerun dependent tasks and checks.',
+      object({ ...decisionProps, caseId: string, feedback: string }, [...decisionFields, 'caseId', 'feedback']), args => decide(args, true)),
     create_draft: tool('Create a requirements draft via the configured independent service.', object({ draft: record }, ['draft']),
       args => service('requirements').call('create_draft', args)),
     get_draft: tool('Read a requirements draft.', object(draftProps, ['draftId']), args => service('requirements').call('get_draft', args)),
     update_draft: tool('Edit the selected draft version.', object({ ...draftProps, draft: record }, ['draftId', 'version', 'draft']),
       args => service('requirements').call('update_draft', args)),
-    validate_draft: tool('Preview the revision and task graph before human confirmation.', object({ draft: record }, ['draft']), ({ draft }) => {
-      const compiled = validateBaseline(draft);
-      verifyComponents(draft);
-      return compiled;
-    }),
-    import_component: tool('Export and pin a UI Forge component and its content hashes.', object({ bundleId: string, itemId: string }, ['bundleId', 'itemId']),
+    validate_draft: tool('Preflight and fingerprint the complete execution plan before approval.',
+      object({ draft: record, pool: record, candidateSha: string, autoDraftPR: { type: 'boolean' } }, ['draft']), validate),
+    import_component: tool('Export and pin a DevBaton component and its content hashes.', object({ bundleId: string, itemId: string }, ['bundleId', 'itemId']),
       ({ bundleId, itemId }) => importComponent(bundleId, itemId)),
-    approve_and_start: tool('Start exactly the human-approved draft revision.', object({ ...draftProps, approval: string, candidateSha: string },
-      ['draftId', 'version', 'approval']), start),
-    list_runs: tool('List resumable delivery runs.', object(), () => ({ runs: db.prepare('SELECT data FROM runs').all().map(row => {
-      const run = JSON.parse(row.data);
-      return { id: run.id, title: run.baseline.title, platform: run.platform, phase: run.phase, paused: run.paused };
-    }) })),
-    run_status: tool('Read the task graph, attempts, evidence and recent events.', toolRunId, ({ runId }) => display(load(runId))),
+    approve_and_start: tool('Start exactly the human-approved draft revision.', object({ ...draftProps, approval: string, pool: record, planHash: string, candidateSha: string, autoDraftPR: string },
+      ['draftId', 'version', 'approval', 'planHash']), start),
+    list_runs: tool('List resumable delivery runs.', object(), () => {
+      const timestamps = new Map(db.prepare('SELECT run, min(at) AS createdAt, max(at) AS updatedAt FROM events GROUP BY run')
+        .all().map(row => [row.run, row]));
+      return { runs: db.prepare('SELECT data FROM runs ORDER BY rowid DESC').all().map(row => {
+        const run = JSON.parse(row.data);
+        const ts = timestamps.get(run.id);
+        const tokenTotal = summarizeTokens(promptHistory(run)).total;
+        return { id: run.id, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
+          ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
+          ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
+          candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,
+          profile: run.profile, testOnly: run.testOnly, draftVersion: run.draftVersion, canRetest: canRetest(run), waiting: run.waiting,
+          active: Object.values(run.jobs).map(job => job.unit || job.stage), reason: run.hold?.code, message: run.hold?.message, attempts: run.attempts };
+      }) };
+    }),
+    pending_work: tool('List due, scheduled, paused, awaiting-acceptance runs and unstarted pending drafts for relay or scheduled agent execution.', object(), async () => {
+      const nowMs = Date.now();
+      const rows = db.prepare('SELECT data FROM runs ORDER BY rowid DESC').all().map(row => JSON.parse(row.data));
+      const draftsData = config.stages?.requirements
+        ? await service('requirements').call('list_drafts').catch(() => ({ drafts: [] }))
+        : { drafts: [] };
+      const allDrafts = draftsData?.drafts || [];
+      const due = [], scheduled = [], active = [], awaitingAcceptance = [], paused = [];
+      for (const run of rows) {
+        if (run.phase === 'complete') continue;
+        const deliveryStatus = classifyRunStatus(run);
+        const entry = {
+          id: run.id, title: run.baseline?.title || run.id, draftId: run.draftId, draftVersion: run.draftVersion,
+          phase: run.phase, deliveryStatus, paused: run.paused, reason: run.hold?.code, waiting: run.waiting
+        };
+        if (deliveryStatus === 'AWAITING_ACCEPTANCE') awaitingAcceptance.push(entry);
+        else if (deliveryStatus === 'SCHEDULED') {
+          const nextAtMs = run.waiting?.nextAt ? Date.parse(run.waiting.nextAt) : NaN;
+          if (Number.isFinite(nextAtMs) && nextAtMs <= nowMs) due.push(entry);
+          else scheduled.push(entry);
+        } else if (deliveryStatus === 'PAUSED') paused.push(entry);
+        else {
+          active.push(entry);
+          if (run.phase === 'develop' && Object.values(run.units || {}).some(u => u.state === 'READY')) due.push(entry);
+        }
+      }
+      const pendingDrafts = allDrafts.filter(d =>
+        !rows.some(r => r.draftId === d.id && !r.testOnly && (r.phase !== 'complete' || r.draftVersion === d.version)));
+      return { project: config.project, now: new Date(nowMs).toISOString(), due, scheduled, active, awaitingAcceptance, paused, pendingDrafts };
+    }),
+    observe_run: tool('Record an explicit local observer checkpoint for independent delivery verification.', toolRunId, ({runId})=>{
+      const run=load(runId);
+      const point={id:randomUUID(),round:run.round,phase:run.phase,attempts:run.attempts,candidate:run.candidateSha};
+      save(run,'OBSERVED',point);
+      return point;
+    }),
+    run_brief: tool('Check progress, next action, first failed case per check and prompt bytes. Up to 20 tasks and 16 checks. No logs.', toolRunId,
+      ({ runId }) => runBrief(load(runId))),
+    run_status: tool('Read the full task graph, attempts, evidence and recent events. Prefer run_brief for progress.', toolRunId, ({ runId }) => display(load(runId))),
     read_run_artifact: tool('Read a verified artifact referenced by this run, including artifacts stored by independent stages.',
       object({ runId: string, ref: record, offset: integer }, ['runId', 'ref']), ({ runId, ref, offset = 0 }) => runArtifact(runId, ref, offset)),
+    schedule_task: tool('Release or defer an unstarted task. Scheduled times must include a timezone. A paused run stays paused.',
+      object({ runId: string, unitId: string, mode: { ...string, enum: ['auto', 'manual', 'scheduled'] }, notBefore: string },
+        ['runId', 'unitId', 'mode']),
+      ({ runId, unitId, mode, notBefore }) => {
+        const run = load(runId);
+        requireThat(run.phase === 'develop' && run.settings === settingsFor(config), 'No active development schedule');
+        const execution = executionFor({ mode, notBefore }, unitId);
+        const units = rescheduleGroup(run, id(unitId, 'unit ID'), execution);
+        holdForSchedule(run);
+        save(run, 'TASK_SCHEDULED', { unitId, units, ...execution });
+        return display(run);
+      }),
     pause_run: tool('Pause new dispatches; running jobs may finish.', toolRunId, ({ runId }) => {
-      const run = load(runId); run.paused = true; save(run, 'PAUSED'); return display(run);
+      const run = load(runId);
+      requireThat(!['complete', 'manual', 'awaiting_acceptance'].includes(run.phase), 'No active dispatch');
+      run.paused = true; syncBudget(run); save(run, 'PAUSED'); return display(run);
     }),
+    verify_local_repair: tool('Preview a direct local follow-up commit. Supply the verified plan hash to repeat all gates.',
+      object({runId:string,previous:string,candidate:string,approval:string},['runId','previous','candidate']),
+      async ({runId,previous,candidate,approval})=>{
+        const run=load(runId);
+        const fix=await require('./local-repair.cjs').localRepair(config,run,previous,candidate);
+        if(!approval)return fix;
+        requireThat(approval===fix.planHash,'Correction changed since validation');
+        const ref='refs/delivery/'+runId+'/'+candidate;
+        await git(config.repo,['update-ref',ref,candidate]);
+        requireThat(json(load(runId))===json(run) && json(fix.modelRoles||null)===json(require('./model-store.cjs').snapshot(config)||null),'Stale repair');
+        (run.corrections ||= []).push({previous, candidate, files:fix.files,previousPlanHash:run.planHash,
+          previousRoles:run.modelRoles, previousChecks:run.preflightEvidence,planHash:approval,at:new Date().toISOString()});
+        run.planHash=approval;
+        run.modelRoles=fix.modelRoles;
+        run.roleCursors={};
+        run.candidateSha=candidate;
+        run.candidateRef=ref;
+        const needsPreflight = run.qualityChecks.length && baselineGaps(run).length !== 0;
+        run.retesting=true;
+        run.round++;
+        if (needsPreflight) run.preflightEvidence=[];
+        run.evidence=[];
+        run.hold=null;
+        run.phase=needsPreflight?'preflight':'test';
+        run.paused=false;
+        run.testInfrastructureRetries=0;
+        syncBudget(run);
+        save(run,'LOCAL_REPAIR',{previous,candidate,planHash:approval});
+        return display(run);
+      }),
+    repair_review: tool('Repair blocking findings of this failed local review within the approved budget.',
+      object({runId:string,candidateSha:string,notes:record,outstanding:{type:"array",items:record}},['runId','candidateSha']), ({runId,candidateSha,notes={},outstanding=[]})=>{
+        const run=load(runId);
+        requireThat(run.settings===settingsFor(config),'Project settings changed');
+        const groups=require('./review-repairs.cjs').repairGroups(run,candidateSha,outstanding);
+        for(const [owner,note] of Object.entries(notes)){
+          requireThat(groups.has(owner) && typeof note==='string' && note.length<=600,'Invalid review repair note');
+          groups.get(owner).push({severity:'blocking',summary:note});
+        }
+        run.retesting=false;
+        const round=run.round;
+        for(const [owner,findings] of groups){
+          run.units[owner].repairs++;
+          repair(run,owner,{status:'FAIL',source:'review',findings});
+        }
+        for(const id of groups.reused||[]){
+          run.units[id].state='PASS';
+        }
+        run.round=round+1;
+        run.paused=false;
+        save(run,'REVIEW_REPAIR',{candidateSha,units:[...groups.keys()],reused:groups.reused||[],outstanding});
+        return display(run);
+      }),
     resume_run: tool('Resume the run with its current stage and approved revision.', toolRunId, ({ runId }) => {
-      const run = load(runId); run.paused = false; run.hold = null; save(run, 'RESUMED'); return display(run);
+      const run = load(runId);
+      requireThat(run.phase!=='manual' && run.paused && !['BUDGET','REPAIR_BUDGET'].includes(run.hold?.code), 'Not paused or additional budget needed');
+      requireThat(!['REPEATED_DEFECT','QA_DISAGREEMENT','REPAIR_UNASSIGNED','REPAIR_LIMIT','TEST_TIMEOUT','PICK_TAKEOVER'].includes(run.hold?.code),
+        '请核对阻塞原因，明确选择复测或修复，不能直接重复派发');
+      // A manual pause suppresses the scheduler's UNIT_HELD summary. Resume the
+      // actual stopped units too, without touching running or reassigned tasks.
+      if (run.hold?.code === 'QUOTA') {
+        // Only retry an exhausted profile when it remains the user's explicit
+        // choice. Reassigning one unit must not unmute that profile globally.
+        if (run.phase === 'develop') {
+          const remaining = run.hold.units.filter(key => run.units[key].state === 'HELD');
+          requireThat(!remaining.length || remaining.length === run.hold.units.length,
+            '请为其余额度受限任务确认执行器后再继续：' + remaining.join(', '));
+        }
+        const retry = run.phase === 'develop' ? run.hold.units.map(key => run.units[key].agent || config.defaultAgent)
+          : [run.phase === 'test' ? run.qaAgent || config.qaAgent : run.reviewAgent || config.reviewAgent];
+        run.quotaAgents = run.quotaAgents.filter(agent => !retry.includes(agent));
+      }
+      if (run.phase === 'develop' && (!run.hold || ['QUOTA', 'UNIT_HELD'].includes(run.hold.code))) {
+        for (const unit of Object.values(run.units)) if (unit.state === 'HELD') unit.state = 'READY';
+      }
+      for (const job of Object.values(run.jobs)) if (job.blocked) {
+        job.blocked = false; job.errors = 0; job.nextPoll = 0;
+      }
+      run.paused = false; run.hold = null;
+      holdForSchedule(run);
+      save(run, 'RESUMED'); return display(run);
     }),
+    extend_budget: tool('Add approved minutes and dispatches after a budget hold.',
+      object({ runId: string, minutes: integer, attempts: integer }, ['runId', 'minutes', 'attempts']), ({ runId, minutes, attempts }) => {
+        const run = load(runId);
+        const failedGate = run.profile === 'local' && run.paused && !Object.keys(run.jobs).length &&
+          run.attempts >= run.policy.maxAttempts && ['review','test'].includes(run.phase) && run.hold?.stage === run.phase;
+        const reserved = run.paused && run.hold?.code === 'REPAIR_BUDGET' && !Object.keys(run.jobs).length;
+        requireThat((run.hold?.code === 'BUDGET' || failedGate || reserved) && minutes > 0 && attempts > 0, 'Budget hold and positive limits required');
+        if (reserved) requireThat(run.settings===settingsFor(config) && attempts + run.policy.maxAttempts - run.attempts >= run.hold.needed,
+          '请核对项目配置及完整复验所需预算');
+        delete run.budgetPausedAt;
+        run.deadline = Math.max(Date.now(), run.deadline) + minutes * 60000;
+        run.policy.maxAttempts += attempts;
+        if (reserved) {
+          run.paused = false;
+          failStage(run,{stage:run.hold.stage},run.hold.result);
+          if (run.paused) syncBudget(run);
+        } else if (!failedGate) {
+          run.paused = false;
+          run.hold = null;
+        } else syncBudget(run);
+        save(run, 'BUDGET_EXTENDED', { minutes, attempts });
+        return display(run);
+      }),
     stop_attempt: tool('Stop a selected job and preserve its checkpoint.', object({ runId: string, jobId: string }, ['runId', 'jobId']), ({ runId, jobId }) => {
       const run = load(runId);
       const job = run.jobs[id(jobId, 'job ID')];
       requireThat(job, 'Unknown active job');
       if (job.state === 'QUEUED') finish(run, jobId, { state: 'CANCELED', result: { status: 'CANCELED' } });
-      else { job.state = 'STOPPING'; save(run, 'STOP_REQUESTED', { jobId }); }
+      else { job.state = 'STOPPING'; job.blocked = false; job.nextPoll = 0; save(run, 'STOP_REQUESTED', { jobId }); }
       return display(run);
     }),
-    reassign: tool('Resume a held task with a configured Agent profile or change the held review profile.',
+    close_run: tool('Close and archive a paused/superseded run with provenance and zero further dispatches.',
+      object({
+        runId: string,
+        reason: { ...string, enum: ['superseded', 'abandoned', 'config_changed', 'cancelled'] },
+        note: string,
+        supersededBy: string,
+        confirmed: { type: 'boolean' }
+      }, ['runId', 'reason', 'note', 'confirmed']),
+      args => {
+        const run = load(args.runId);
+        requireThat(args.confirmed === true, '请明确确认终止并归档该运行');
+        requireThat(typeof args.note === 'string' && args.note.trim().length > 0 && args.note.length <= 1000, '请填写终止原因说明');
+        requireThat(!['complete', 'manual', 'awaiting_acceptance'].includes(run.phase), '该运行已进入验收或已结束');
+        requireThat(run.paused && Object.values(run.jobs).every(j => j.state === 'QUEUED'), '请先暂停并等待在途任务停止后再终止归档');
+        let supersededBy;
+        if (args.supersededBy !== undefined) {
+          supersededBy = id(args.supersededBy, 'supersededBy');
+          requireThat(supersededBy !== run.id, '替代运行不能指向自身');
+          load(supersededBy);
+        }
+        const decision = {
+          action: 'closed',
+          reason: args.reason,
+          note: args.note.trim(),
+          ...(supersededBy ? { supersededBy } : {}),
+          at: new Date().toISOString(),
+          previousPhase: run.phase,
+          ...(run.hold ? { previousHold: { code: run.hold.code, stage: run.hold.stage, message: run.hold.message } } : {}),
+          ...(run.candidateSha ? { candidateSha: run.candidateSha } : {}),
+          round: run.round,
+          planHash: run.planHash
+        };
+        run.decision = decision;
+        run.decisions.push(decision);
+        run.jobs = {};
+        run.hold = null;
+        run.waiting = null;
+        run.phase = 'complete';
+        run.paused = false;
+        delete run.budgetPausedAt;
+        void preview.stop(run.id);
+        save(run, 'RUN_CLOSED', { reason: decision.reason, ...(supersededBy ? { supersededBy } : {}), previousPhase: decision.previousPhase });
+        return display(run);
+      }),
+    reassign: tool('Change a held development, QA or review agent. Call resume_run separately when ready.',
       object({ runId: string, unitId: string, agent: string }, ['runId', 'unitId', 'agent']), ({ runId, unitId, agent }) => {
         const run = load(runId);
         id(agent, 'agent profile');
-        if (unitId === 'review' && run.phase === 'review' && run.paused && !Object.keys(run.jobs).length) {
-          run.reviewAgent = agent; run.paused = false; run.hold = null;
+        requireThat(Object.hasOwn(config.agents || {}, agent), 'Unknown agent profile');
+        requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
+        if ((unitId === 'review' && run.phase === 'review') ||
+          (unitId === 'qa' && run.phase === 'test' && run.requiredChecks.includes('qa'))) {
+          requireThat(run.paused && !Object.keys(run.jobs).length, 'Wait for the current check to stop before reassigning');
+          bindRole(run, agent, unitId);
+          if(run.roleCursors) delete run.roleCursors[unitId];
+          if (unitId === 'qa') run.qaAgent = agent;
+          else run.reviewAgent = agent;
         } else {
           const unit = run.units[id(unitId, 'unit ID')];
-          requireThat(unit?.state === 'HELD', 'Wait for the current attempt to stop before reassigning');
+          requireThat(run.phase === 'develop' && unit?.state === 'HELD', 'Wait for the current attempt to stop before reassigning');
+          requireThat(agentChoices('developer').includes(agent), 'Choose a development agent');
+          bindRole(run, agent, 'developer');
+          delete unit.modelIndex;
+          delete unit.modelRetry;
           unit.agent = agent; unit.state = 'READY';
         }
+        run.paused = true;
+        syncBudget(run);
         save(run, 'REASSIGNED', { unitId, agent }); return display(run);
       })
   };
-  return { tools, tick };
+  if (config.openHarmonyPilot === true && config.platform === 'arkui' && config.profile === 'candidate') {
+    tools.example_tasks = tool('Create a plan for testing the OpenHarmony settings example.', object(), async () =>
+      require('./examples/openharmony.cjs').draft(config, await git(config.repo, ['rev-parse', 'HEAD'])));
+  }
+  if (config.caseLibrary?.demo === true && config.project === 'alert-settings-demo' && config.github?.testRemote) {
+    tools.example_tasks = tool('Build an editable local scheduling example. Does not dispatch work.', object(), async () =>
+      require('./examples/demo/draft.cjs').exampleTasks(await git(config.repo, ['rev-parse', 'HEAD'])));
+  }
+  return { tools, tick, listenBrief:planning.listen, close() { planning.close(); return preview.close(); } };
 }
 
-module.exports = { createRunner };
+function shouldAdvanceModel(selection, unavailable) {
+  return !!(selection?.next && unavailable);
+}
+
+module.exports = { createRunner, shouldAdvanceModel };

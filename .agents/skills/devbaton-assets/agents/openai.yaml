@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 设计资源 / Design assets"
+  short_description: "$devbaton-assets · 查找设计稿与收集组"
+  brand_color: "#3248C8"
+  default_prompt: "Use $devbaton-assets to open design assets in this chat’s right panel."

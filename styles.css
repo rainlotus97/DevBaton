@@ -3,11 +3,11 @@
 }
 
 body {
-  font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Avenir Next", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   margin: 0;
   padding: 10px 14px;
-  background: #f3f5f8;
-  color: #1f2328;
+  background: #f5f6f8;
+  color: #18213a;
   height: 100vh;
   display: flex;
   flex-direction: column;
@@ -55,13 +55,13 @@ button:hover {
 }
 
 button.primary {
-  background: #0969da;
+  background: #18213a;
   color: #fff;
-  border-color: #0969da;
+  border-color: #18213a;
 }
 
 button.primary:hover {
-  background: #0860ca;
+  background: #293962;
 }
 
 button.mini {
@@ -98,13 +98,13 @@ button.mini {
   padding: 2px 9px;
   font-size: 11.5px;
   border-radius: 12px;
-  border: 1px solid #0969da;
+  border: 1px solid #3248c8;
   background: #fff;
-  color: #0969da;
+  color: #3248c8;
 }
 
 .state-btn.active {
-  background: #0969da;
+  background: #3248c8;
   color: #fff;
 }
 
@@ -264,8 +264,8 @@ textarea {
 }
 
 .badge.pass {
-  background: #dafbe1;
-  color: #116329;
+  background: #e4f5f2;
+  color: #147c6c;
 }
 
 .badge.warn {
@@ -291,9 +291,9 @@ textarea {
 }
 
 .tab.active {
-  background: #0969da;
+  background: #3248c8;
   color: #fff;
-  border-color: #0969da;
+  border-color: #3248c8;
 }
 
 .legend,
@@ -449,7 +449,8 @@ textarea {
 }
 
 .header-top h2 {
-  margin: 0;
+  display:flex; align-items:center; gap:9px; letter-spacing:-.9px;
+  font-size:21px; font-weight:750; margin:0;
 }
 
 .brand-nav {
@@ -478,15 +479,15 @@ textarea {
 
 .page-tab.active {
   background: #fff;
-  color: #0969da;
+  color: #3248c8;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .mcp-badge {
   font-size: 11.5px;
-  color: #116329;
-  background: #dafbe1;
-  border: 1px solid #aceebb;
+  color: #147c6c;
+  background: #e4f5f2;
+  border: 1px solid #cdebe7;
   padding: 3px 9px;
   border-radius: 12px;
   cursor: pointer;
@@ -527,7 +528,7 @@ textarea {
 }
 
 .req-tree-node.selected {
-  border-color: #0969da;
+  border-color: #3248c8;
   box-shadow: 0 0 0 2px rgba(9, 105, 218, 0.12);
 }
 
@@ -559,7 +560,7 @@ textarea {
   padding: 1px 6px;
   border-radius: 4px;
   background: #eef6ff;
-  color: #0969da;
+  color: #3248c8;
   border: 1px solid #b6e3ff;
   cursor: pointer;
 }
@@ -641,7 +642,7 @@ textarea {
 .bundle-bar {
   flex: 0 0 auto;
   background: #fff;
-  border: 1px solid #0969da;
+  border: 1px solid #3248c8;
   border-radius: 6px;
   padding: 8px 10px;
   margin-bottom: 8px;
@@ -706,7 +707,7 @@ textarea {
 
 .edit-hint {
   font-size: 11px;
-  color: #0969da;
+  color: #3248c8;
   background: #eef6ff;
   padding: 2px 6px;
   border-radius: 4px;
@@ -718,7 +719,7 @@ textarea {
 }
 
 .editable-stage [data-ir-type="Text"]:hover {
-  outline: 1.5px dashed #0969da !important;
+  outline: 1.5px dashed #3248c8 !important;
   outline-offset: 2px;
 }
 
@@ -734,7 +735,7 @@ textarea {
   width: 340px;
   z-index: 30;
   background: #fff;
-  border: 1px solid #0969da;
+  border: 1px solid #3248c8;
   border-radius: 8px;
   box-shadow: 0 10px 28px rgba(15, 23, 42, 0.22);
   padding: 10px;
@@ -789,4 +790,56 @@ textarea {
   left: -99999px;
   top: 0;
   pointer-events: none;
+}
+
+/* The embedded studio shares the host navigation and keeps the canvas mounted. */
+.embedded .header-top { display: none; }
+.embedded body { background: #f5f6f8; color: #18213a; padding: 14px 18px; }
+.embedded .panel, .embedded .item-meta-bar { border-color: #e1e5e9; border-radius: 10px; padding: 12px; }
+.embedded .toolbar { padding-bottom: 10px; }
+.embedded .status { font-size: 13px; color: #626f81; margin: 8px 0 4px; }
+.embedded .tab.active { background: #3248c8; border-color: #3248c8; }
+.embedded .tab.active:hover { background: #293962; }
+.embedded .req-tree-node.selected { border-color: #3248c8; box-shadow: 0 0 0 2px #3248c81a; }
+.embedded .agent-tip-box, .embedded .short-id-pill, .embedded .edit-hint { background: #eef1ff; border-color: #dce3ff; color: #293962; }
+.embedded .panel-head strong { font-size: 13px; }
+.embedded button, .embedded select, .embedded .meta-input { padding: 6px 10px; }
+.embedded button.mini { padding: 4px 8px; font-size: 12px; }
+.embedded .report-box { height: clamp(118px, 24vh, 230px); }
+.embedded .req-detail-panel { overflow-y: auto; }
+.embedded .req-tree-child { padding: 9px 6px; }
+.embedded .req-tree-list, .embedded .req-detail-form { font-size: 13px; }
+#workflowEntry, .archive-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#workflowEntry { font-size: 12px; color: #626f81; }
+#workflowEntry a { color: #3248c8; font-weight: 600; text-underline-offset: 3px; }
+.archive-actions { flex-shrink: 0; gap: 5px; }
+.req-tree-parent, .req-tree-child, .tabs, .mode-switch, .curtain-controls { flex-wrap: wrap; }
+.req-tree-child, .req-tree-parent { overflow-wrap: anywhere; }
+.req-tree-panel .panel-head > div { flex-wrap: wrap; }
+#fileInput { max-width: 200px; font-size: 12px; }
+#svgInput { min-height: 110px; }
+#btnSaveAndDeliver:disabled, #btnSaveToRequirement:disabled { opacity: .6; cursor: progress; }
+:focus-visible { outline: 2px solid #187a8a; outline-offset: 2px; }
+@media (max-width: 960px), (max-height: 600px) {
+  body { height: auto; min-height: 100vh; overflow: auto; }
+  .workspace, .req-page { min-height: 560px; }
+  .req-tree-list { max-height: 70vh; }
+}
+@media (max-width: 960px) {
+  .workspace, .workspace.left-collapsed, .workspace.right-collapsed, .workspace.left-collapsed.right-collapsed, .req-page {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+  .embedded body, body { padding: 10px; }
+  .panel-collapse-strip { flex-direction: row; }
+  .strip-label { writing-mode: horizontal-tb; }
+  .col-mid { height: 68vh; min-height: 390px; }
+  .col-right:not(.collapsed) { min-height: 360px; }
+  .brand-nav, .ctrl-label, .hydrate-head { flex-wrap: wrap; }
+  .ctrl-label, .toolbar input, .archive-actions, .inline-editor { max-width: 100%; }
+  .req-tree-children { padding-left: 8px; }
+  .item-meta-bar .meta-input { max-width: 100%; }
+  .inline-editor { right: 0; }
+  #svgInput { min-height: 180px; }
+  .report-box { height: 128px; }
 }

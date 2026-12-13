@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.ico"><title>DevBaton · 交付工作台</title>
+<script>
+// Apply the saved scheme before the first paint. Sandboxed MCP cards use host context.
+if(window.parent===window){
+  try{
+    const theme=localStorage.getItem('devbaton.theme');
+    if(theme==='light'||theme==='dark')document.documentElement.dataset.theme=theme;
+  }catch{}
+}
+</script>
+<style>
+*{box-sizing:border-box;min-width:0}
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#f7f7f7,#181818);
+  --paper:light-dark(#fff,#212121);
+  --ink:light-dark(#191919,#f3f3f3);
+  --muted:light-dark(#636363,#b4b4b4);
+  --line:light-dark(#e2e2e2,#3b3b3b);
+  --tint:light-dark(#ebebeb,#353535);
+  --accent:light-dark(#191919,#f2f2f2);
+  --on-accent:light-dark(#fff,#161616);
+  --accent-hover:light-dark(#373737,#dcdcdc);
+  --shadow:light-dark(#00000014,#00000052);
+  --red:light-dark(#ae3026,#ff9990);
+  --green:var(--ink); /* Shared selector highlight */
+}
+:root[data-theme=dark]{color-scheme:dark}
+:root[data-theme=light]{color-scheme:light}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,"PingFang SC",sans-serif}
+main{max-width:960px;margin:auto;padding:clamp(10px,2.6vw,24px)}
+header,.row,nav,footer{display:flex;align-items:center;gap:8px}
+header{margin:0 0 16px}
+mark{display:grid;place-items:center;border-radius:9px;width:32px;height:32px;flex:none;color:var(--on-accent);background:var(--accent)}
+strong{font-size:16px;letter-spacing:-.45px}
+button,input,select,textarea{font:inherit;color:inherit;max-width:100%;padding:7px 10px;background:var(--paper);border:1px solid var(--line);border-radius:9px}
+button,select{cursor:pointer}
+button{transition:background .15s,transform .15s;display:block}
+button:hover:not(:disabled),button[aria-pressed=true]{background:var(--tint);color:var(--green)}
+button:active:not(:disabled){transform:scale(.97)}
+:focus-visible{outline:2px solid var(--green);outline-offset:1px}
+button:disabled{opacity:.52;cursor:default}
+button.uf-select[data-select="project"]{margin-left:auto;max-width:58%}
+#refresh{flex:none;padding:4px 9px;font-size:18px}
+#top{flex-wrap:wrap}
+#source,#workspaceNav,#workflowEntry,#startMode{display:flex;align-items:center;gap:8px}
+#source,#workspaceNav{flex:1}
+#workspaceNav{justify-content:flex-end;font-size:13px;gap:16px}
+#workspaceNav a{text-decoration:none;color:var(--green);font-weight:550}
+#workspaceNav a:hover{text-decoration:underline}
+#workflowEntry{max-width:55%;gap:5px}
+#openBindings{flex:none}
+.full #source,.focused #source{flex-wrap:wrap}
+.full #source{flex-basis:100%;padding-top:14px;border-top:1px solid var(--line);margin-top:6px}
+.full #source [data-select=project]{margin:0;max-width:46%}
+#projectType{flex:none;background:var(--tint);color:var(--green);padding:3px 8px;border-radius:6px}
+#startMode{margin-left:auto;background:var(--line);gap:1px;padding:3px;border-radius:10px}
+#startMode button{padding:5px 10px;font-size:13px;background:transparent;color:var(--muted);border:none;border-radius:7px}
+#startMode button[aria-pressed=true]{background:var(--paper);color:var(--green);box-shadow:0 1px 3px var(--shadow);font-weight:600}
+#startMode button:hover{color:var(--green)}
+#startMode button:disabled{opacity:.6}
+#currentProject{margin-left:auto;color:var(--green);overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-weight:600}
+#bindDirectory{color:var(--green);display:block;font-weight:600;font-size:14px;margin:8px auto;overflow-wrap:anywhere}
+#reviewItems{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,232px),1fr));gap:4px;margin-bottom:8px}
+#reviewItems button{display:flex;align-items:center;padding:4px 8px;font-size:12px;gap:8px}
+#reviewItems span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-right:auto}
+#reviewItems b,#reviewItems small{flex:none}
+#reviewItems b{color:var(--green)}
+#reviewStatus:not(:empty){color:var(--green);font-size:13px;margin-bottom:8px}
+section,aside{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px}
+nav{gap:14px;border-bottom:1px solid var(--line);margin-bottom:12px}
+nav button,.subtle{background:none;border:none;border-radius:0;color:var(--muted);padding:4px 0 9px}
+nav button[aria-pressed=true]{color:var(--green);box-shadow:inset 0 -2px var(--green);background:none;font-weight:650}
+.subtle{color:var(--green);padding:4px;font-size:13px}
+#total{margin-left:auto;font-variant-numeric:tabular-nums}
+small,.empty{color:var(--muted);font-size:12px}
+.empty{text-align:center;padding:32px 4px;grid-column:1/-1;white-space:pre-line}
+#welcome.directory{padding:20px 22px 5px}
+#welcome h2{margin:0 0 4px;font-size:18px}
+#welcome.directory #welcomeText{font-size:13px;color:var(--muted)}
+#query{flex:1}button.uf-select[data-select="collection"]{max-width:45%}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(126px,43%),1fr));gap:10px;margin-top:12px;overflow:auto;max-height:360px;padding:2px}
+#grid.list{display:flex;flex-direction:column}
+.tile,.ref{position:relative;text-align:left;padding:6px;overflow:hidden;animation:fade .2s both}
+.art{position:relative}
+.art .tile{width:100%}
+.enlarge{position:absolute;bottom:5px;right:5px;background:var(--tint);color:var(--green);border:0;border-radius:6px;padding:4px 7px;font-size:12px}
+.tile small{padding-right:38px}
+.enlarge:hover:not(:disabled){background:var(--accent);color:var(--on-accent)}
+.tile[aria-pressed=true],.ref[aria-pressed=true]{border-color:var(--green);box-shadow:0 0 0 1px var(--green)}
+.tile[aria-pressed=true]:after{content:"✓";position:absolute;right:10px;top:10px;background:var(--accent);color:var(--on-accent);border-radius:50%;width:20px;text-align:center}
+.tile img{display:block;width:100%;height:96px;background:#ededed;object-fit:contain;border-radius:5px}
+.tile b,.ref b,.tile small,.ref small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin:3px 2px 0}
+.ref{flex-shrink:0}
+.page{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-top:6px}
+#capture{margin-right:auto;font-size:12px;color:var(--muted)}
+#hint{margin-top:6px;display:block}
+#taskDesigns{margin:4px 0}
+#board.textTask{display:block;max-width:640px;margin-inline:auto}
+#board.textTask #note{min-height:130px}
+#targetArea{display:grid;gap:4px;margin-top:8px}
+[data-select="target"]{width:100%}
+#manage{display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding-top:9px}
+#manage button,#zoom button{padding:4px 8px;font-size:13px}
+#manage small{margin-right:auto}
+.danger{color:var(--red)}
+dialog{width:min(400px,95%);border:1px solid var(--line);border-radius:15px;background:var(--paper);color:var(--ink);padding:16px}
+dialog::backdrop{background:#0008}
+dialog h3{margin:0;font-size:16px;overflow-wrap:anywhere}
+dialog p{margin:10px 0;overflow-wrap:anywhere}
+dialog footer{justify-content:flex-end;margin-top:14px}
+#editValue,#renameValue{width:100%;margin-top:4px}
+#editError{color:var(--red);overflow-wrap:anywhere}
+#changeList{max-height:115px;overflow:auto;font-size:13px;padding:8px 10px;margin:10px 0;background:var(--bg);border-radius:7px;overflow-wrap:anywhere}
+#confirmChange{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+#confirmChange.danger{background:#a83122;border-color:#a83122;color:white}
+#bindings{width:min(530px,95%);padding:clamp(14px,4vw,24px)}
+#bindings header{justify-content:space-between;margin-bottom:0}
+#bindings p{color:var(--muted);font-size:13px}
+#bindingForm{display:grid;gap:6px;margin:15px 0 6px}
+#directory{margin-bottom:5px}
+#bindingForm footer{margin-top:4px;flex-wrap:nowrap}
+#saveBinding{background:var(--accent);color:var(--on-accent);flex:none}
+#bindingStatus{margin-right:auto;color:var(--green);overflow-wrap:anywhere;font-size:13px}
+#bindingStatus.danger{color:var(--red)}
+#bindingList{max-height:30vh;overflow:auto;overscroll-behavior:contain}
+#bindingList .row{padding:10px 0;border-top:1px solid var(--line);font-size:13px;gap:4px}
+#bindingList .row div{margin-right:auto;overflow-wrap:anywhere}
+#bindingList small{display:block}
+#bindingList .automatic{margin-left:6px;font-size:12px;color:var(--green);background:var(--tint);padding:1px 5px;border-radius:5px}
+#bindingList button{flex:none}
+#zoom{width:min(94%,960px);padding:12px}
+#zoom header{margin:0 0 10px;justify-content:space-between}
+#zoom header button{flex-shrink:0}
+#zoom footer{margin-top:10px;justify-content:space-between;gap:5px}
+#canvas{max-height:62vh;overflow:auto;border-radius:7px;background:#ededed}
+#canvas img{display:block;margin:auto;width:100%;height:60vh;object-fit:contain}
+#canvas.large img{width:200%;height:auto}
+#zoomInfo{display:block;overflow-wrap:anywhere}
+aside{margin-top:12px}
+aside .row{justify-content:space-between}
+button.uf-select[data-select="brief"]{max-width:40%;font-size:13px}
+#taskRecords{flex:none}
+#count{font-size:13px;overflow-wrap:anywhere}
+#expected,#tasks textarea{min-height:0}
+#taskWarning{display:block;color:var(--red);margin:6px 0}
+#editor.single #handoff{background:none;color:var(--green);padding:7px 3px;font-weight:500;font-size:13px}
+#saveTask,#updateTask{background:var(--accent);color:var(--on-accent);font-weight:600;border:0;padding:9px 11px}
+#viewTask{display:block;margin-top:4px}
+#tasks{width:min(520px,95%);max-height:92vh;padding:16px;overflow-wrap:anywhere}
+#tasks header{margin-bottom:10px}
+#closeTasks{margin-left:auto}
+#taskSearch{flex:1}
+#tasks .row{flex-wrap:wrap}
+#taskList{margin-top:10px;max-height:54vh;overflow:auto}
+#taskList button{width:100%;border:none;border-top:1px solid var(--line);border-radius:0;padding:10px 4px;text-align:left}
+#taskList button b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#taskList button small{display:flex;align-items:center;gap:6px;margin-top:3px;flex-wrap:wrap}
+#taskList button span{color:var(--green);margin-left:auto}
+#tasks footer{justify-content:space-between;margin-top:8px}
+#taskDescription,#taskHistory{white-space:pre-wrap;font-size:13px;max-height:19vh;overflow:auto}
+#taskDescription{padding:9px 10px;background:var(--bg);border-radius:8px;margin:10px 0 5px}
+#taskHistory{padding:0;list-style:none;margin:6px 0}
+#taskHistory li{padding:5px 0;border-top:1px solid var(--line)}
+#taskHistory small{display:block}
+#taskDetail h4{margin:12px 0 4px}
+#taskResult{color:var(--green);font-size:13px;margin:6px 0}
+#taskResult.danger{color:var(--red)}
+#tasks [data-select=taskFilter]{max-width:43%}
+#tasks [data-select=taskStatus]{flex:1}
+#picks{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;max-height:134px;overflow:auto}
+.chip{display:flex;align-items:center;max-width:100%;gap:3px;padding-left:8px;background:var(--tint);color:var(--green);border-radius:7px;font-size:12px}
+.chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button{background:none;font-size:16px;border:0;padding:2px 7px;flex:none}
+.chip .uf-select{width:auto;min-height:26px;font-size:12px;padding:3px 4px;gap:3px}
+textarea{width:100%;resize:vertical;display:block;margin:10px 0;background:var(--bg)}
+footer{justify-content:space-between;flex-wrap:wrap}
+#handoff,#copy{background:var(--accent);color:var(--on-accent);font-weight:600;border:0;padding:9px 14px}
+#handoff:hover,#copy:hover,#saveTask:hover,#updateTask:hover,#saveBinding:hover,#confirmChange:not(.danger):hover{background:var(--accent-hover)}
+#status{color:var(--red);overflow-wrap:anywhere;margin-top:8px}
+#status:empty{display:none}
+#receipt{animation:fade .28s both}
+#receipt b{color:var(--green)}
+[hidden]{display:none!important}
+@keyframes fade{from{opacity:0;transform:translateY(4px)}}
+@media(min-width:740px){article{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;align-items:start}aside{margin-top:0}textarea{min-height:108px}#grid{max-height:460px}}
+@media(max-width:650px){
+  #welcome.directory{padding:14px 14px 2px}
+  .full #top strong{display:block}
+  #workflowEntry{grid-column:1/-1;max-width:none;justify-content:flex-end}
+  .full #source{grid-column:1/-1;display:grid;grid-template-columns:1fr auto auto;margin-top:0;padding-top:8px}
+  .full #source [data-select=project]{max-width:none;grid-column:1/3}
+  .full #projectType{justify-self:start}
+  .full #startMode{grid-column:2/4}
+  .focused #source{display:grid;flex:1;grid-template-columns:1fr auto auto;gap:6px}
+  .focused #currentProject{margin:0;grid-column:1/3}
+  .focused #projectType{justify-self:start}
+  .focused #startMode{grid-column:2/4;justify-self:end;margin-left:0}
+  #startMode button{padding:5px 8px}
+}
+@media(max-width:430px){
+  main{padding:8px}header{margin-bottom:8px}strong{display:none}button.uf-select[data-select="project"]{max-width:none;flex:1}
+  nav{gap:10px;margin-bottom:8px}#grid{max-height:237px;margin-top:8px}.tile img{height:68px}
+  section,aside{padding:10px}aside{margin-top:8px}textarea{margin:7px 0}#handoff{padding:9px 10px}
+  #targetArea{gap:2px;margin-top:6px}#manage{padding-top:6px}#picks{margin-top:6px}
+}
+@media(max-width:430px) and (max-height:735px){
+  #grid{max-height:130px}
+  .tile img{height:52px}
+  #targetArea{grid-template-columns:auto 1fr;align-items:center;gap:8px}
+  #editor{display:flex;flex-direction:column}
+  #hint{order:1}
+  #library nav{margin-bottom:5px}
+  #library{padding-block:6px}
+  #picks{max-height:65px}
+  #note{height:58px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+#modelCenter .modelTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:12px}
+#modelCenter .modelTools button,#modelCenter .fallback button:not(.uf-select){padding:5px 8px;font-size:12px}
+#modelCenter .fallback{padding:0 0 10px;color:var(--muted);font-size:12px}
+#modelCenter .fallback summary{cursor:pointer;overflow-wrap:anywhere}
+#modelCenter .fallback .modelRow{padding:6px 0;border:none;grid-template-columns:1fr 1.4fr 1fr auto}
+#modelCenter .binding{display:flex;gap:6px;align-items:center;font-size:12px;margin:0 0 8px}
+#modelCenter .binding input{padding:0;width:14px;height:14px;accent-color:var(--ink)}
+#modelCenter .binding[hidden],#modelCenter .fallback[hidden]{display:none}
+#modelCenter .arrows{display:flex;gap:3px}
+#modelCenter .modelTools small{color:var(--muted);font-size:12px}
+@media(max-width:590px){#modelCenter .fallback .modelRow{grid-template-columns:1fr 1fr}#modelCenter .fallback .arrows{grid-column:1/-1}}
+</style></head>
+<body><main>
+<header id="top"><div id="rail"><div id="word"><mark><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" width="34" height="34">
+  <title>DevBaton</title>
+  <rect width="40" height="40" rx="11" fill="var(--accent)"/>
+  <g stroke-linecap="round" stroke-width="6.2" fill="none">
+    <path d="M8.5 21 16 28.5" stroke="#ffcb52"/>
+    <path d="M20 24.5 32 10.5" stroke="var(--on-accent)"/>
+    <path d="M13 15 17.5 10" stroke="#ffcb52" stroke-width="5"/>
+  </g>
+</svg></mark><strong>DevBaton</strong></div>
+<a href="/" target="_blank" rel="noopener" id="expand" hidden>完整工作台 ↗</a>
+<button id="switchProject" hidden aria-haspopup="dialog" title="切换或管理项目"><span id="projectInitial"></span><span id="projectName"></span><span aria-hidden="true">⌄</span></button>
+<div id="workspaceNav" role="navigation" aria-label="主导航" hidden>
+  <button id="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg>交付工作台</button>
+  <button id="planNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg>任务编排</button>
+  <button id="assets"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 .01 0"/></svg>设计资源</button>
+  <button id="testsNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg>测试中心</button>
+  <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span>更多</span></summary><div class="navMore">
+    <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>命令指南 <kbd>?</kbd></button>
+    <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg>Agent 与模型</button>
+    <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>目录绑定</button>
+    <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>回收站</button>
+
+    <fieldset id="themePicker">
+      <legend>主题</legend>
+      <div>
+        <label title="跟随系统"><input type="radio" name="theme" value="auto" checked><span>自动</span></label>
+        <label><input type="radio" name="theme" value="dark"><span>深色</span></label>
+        <label><input type="radio" name="theme" value="light"><span>浅色</span></label>
+      </div>
+    </fieldset>
+  </div></details>
+</div>
+</div>
+<div id="sectionTitle" hidden><h1 id="routeTitle"></h1><button id="importSVG" class="primary">＋ 导入 SVG</button></div>
+<div id="source">
+  <span id="currentProject" hidden></span><select id="project" aria-label="项目" hidden></select>
+  <button id="refresh" aria-label="刷新项目" title="刷新项目">↻</button>
+  <small id="projectType" hidden></small>
+  <div id="workflowEntry" hidden><button id="workflowLink">任务看板</button></div>
+  <div id="startMode" role="group" aria-label="开始方式" hidden>
+    <button id="modeWorkbench" data-mode="workbench" aria-pressed="false" hidden>交付工作台</button>
+    <button data-mode="task" aria-pressed="false">新建任务</button>
+    <button data-mode="brief" aria-pressed="false">从需求开始</button>
+  </div>
+</div>
+</header>
+<section class="empty" id="welcome"><span id="welcomeText">连接中…</span><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
+<div id="firstPick" hidden>
+  <h1>选择工作项目</h1>
+  <p>下次打开时自动回到这个项目。</p>
+  <div id="pickerPanel">
+    <input type="search" id="searchProjects" placeholder="搜索项目" aria-label="搜索项目">
+    <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" hidden>没有匹配的项目</p>
+    <button id="createLocal" class="subtle">＋ 新建项目</button>
+  </div>
+</div>
+<div id="projectHome" hidden>
+  <div class="pageTitle" id="homeTitle">
+    <h1>交付工作台</h1>
+    <details id="newAction"><summary class="primary">＋ 新建</summary>
+      <div><button id="startTask">新建任务</button><button id="startBrief">从需求开始</button></div>
+    </details>
+  </div>
+  <div id="liveRun" hidden></div>
+  <div class="pageTitle" id="taskHeadingRow"><h2>任务看板</h2><button class="subtle" id="homeRecords">全部记录 →</button></div>
+  <div id="homeLanes" aria-live="polite"></div>
+  <div id="unifiedWorkbench" data-testid="workspace.unified" hidden>
+    <iframe id="unifiedFrame" data-testid="workspace.unifiedFrame" title="项目交付工作台"></iframe>
+  </div>
+  <div id="homeNotice" role="status"></div>
+</div>
+<div id="testsPage" hidden>
+  <div class="pageTitle"><h1 id="deliveryTitle"></h1><button id="testKit">导出测试代码</button>
+  <div id="deliveryScope" class="deliveryScope"><span id="connection" class="badge"></span><button class="subtle" id="deliveryRefresh" aria-label="刷新项目状态">↻</button></div></div>
+  <div id="deliveryContent" aria-live="polite"></div>
+</div>
+<div id="review" hidden>
+  <div id="reviewItems"></div><div id="reviewStatus" role="status"></div>
+  <textarea hidden readonly id="reviewCommand" rows="2" aria-label="待办指令"></textarea>
+</div>
+<section id="mcpWorkbench" data-testid="mcp.workbench" hidden></section>
+<article hidden id="board"><section id="library">
+<nav><button data-kind="design" aria-pressed="true">设计稿</button><button data-kind="document">文档</button><button data-kind="case">用例</button><small id="total"></small></nav>
+<div class="row"><input type="search" id="query" aria-label="搜索资料" placeholder="搜索名称或编号"><select id="collection" aria-label="收集组"></select></div>
+<div id="grid"></div>
+<div class="page"><small id="capture"></small><button class="subtle" id="all">选中本页</button><button class="subtle" id="prev">上一页</button><button class="subtle" id="next">下一页</button></div>
+</section>
+<aside><div class="row"><b id="count">本轮资料</b>
+
+<select id="brief" aria-label="继续讨论"><option value="">新需求</option></select>
+<button id="panelBoard" class="subtle" hidden>看板</button><button class="subtle" id="taskRecords">任务记录</button></div>
+<div id="editor"><div id="picks"></div>
+<div id="manage" hidden><small id="selection"></small><button id="move">归组</button><button id="rename">改名</button><button id="remove" class="danger">移除</button></div>
+<div id="assetUse" hidden><button id="useTask" class="primary">用于任务</button><button id="useBrief">用于需求</button></div>
+<div id="targetArea" hidden><small>目标项目</small><select id="target" aria-label="目标项目"></select></div>
+<small id="hint"></small>
+<textarea hidden readonly id="assetRef" rows="3" aria-label="选稿引用"></textarea>
+<button id="taskDesigns" class="subtle" hidden aria-controls="library" aria-expanded="false">＋ 添加设计稿</button>
+<small hidden id="taskWarning" role="alert"></small>
+<textarea id="note" rows="3" aria-label="需求目标" placeholder="想解决什么问题？可直接用文档和设计稿开始"></textarea>
+<textarea hidden id="expected" rows="2" aria-label="预期结果" placeholder="预期结果（选填）"></textarea>
+<input type="file" hidden id="files" accept=".pdf,.docx,.md,.txt" multiple>
+<footer><button id="attach" class="subtle" title="PDF、DOCX、MD、TXT，合计 15 MiB">＋ 添加文档</button><button id="handoff" disabled>交给当前对话 ↗</button><button id="saveTask" hidden disabled>保存任务并交接</button></footer>
+</div>
+<div id="receipt" hidden><b id="state"></b><button id="viewTask" hidden class="subtle">查看任务与进度</button><button id="planSaved" hidden class="subtle">去编排 →</button><textarea rows="5" id="prompt" readonly aria-label="交接指令"></textarea><footer><button class="subtle" id="reset">新需求</button><button id="copy">复制指令</button></footer></div>
+</aside></article>
+<div id="status" role="alert"></div>
+</main>
+<dialog id="modelCenter" data-testid="models.panel" aria-labelledby="modelsHeading">
+  <header>
+    <div><h3 id="modelsHeading">Agent 与模型</h3><small id="modelsProject"></small></div>
+    <button id="modelsReload" data-testid="models.reload" title="重新读取项目配置" aria-label="重新读取项目配置">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3.5 11A8.5 8.5 0 1 1 6 18M3.5 5v6H9"/></svg>
+    </button>
+  </header>
+  <div id="modelsBody" hidden>
+    <div id="modelsProviders"></div>
+    <div class="modelTools"><button type="button" id="modelsDiscover" data-testid="models.discover">一键获取模型</button><small id="modelsCatalog" aria-live="polite">点击「一键获取模型」读取当前环境可用模型</small><small>模型调用 <span data-testid="models.callStatus">未验证</span></small></div>
+    <small class="modelNote" data-testid="models.scope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
+    <datalist id="catalog-codex"></datalist>
+    <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>
+    <div id="modelsFields">
+      <div class="modelRow modelHeader" aria-hidden="true"><span>角色</span><span>执行器</span><span>模型</span><span>推理强度</span></div>
+      <div class="modelRow">
+        <b>需求规划</b>
+        <select data-testid="models.planner.provider" id="plannerProvider" aria-label="需求规划执行器"></select>
+        <input data-testid="models.planner.model" id="plannerModel" aria-label="需求规划模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <select data-testid="models.planner.effort" id="plannerEffort" aria-label="需求规划推理强度"></select>
+      </div>
+      <div class="modelRow">
+        <b>开发</b>
+        <select data-testid="models.developer.provider" id="developerProvider" aria-label="开发执行器"></select>
+        <input data-testid="models.developer.model" id="developerModel" aria-label="开发模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <select data-testid="models.developer.effort" id="developerEffort" aria-label="开发推理强度"></select>
+      </div>
+      <div class="modelRow">
+        <b>测试</b>
+        <select data-testid="models.qa.provider" id="qaProvider" aria-label="测试执行器"></select>
+        <input data-testid="models.qa.model" id="qaModel" aria-label="测试模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <select data-testid="models.qa.effort" id="qaEffort" aria-label="测试推理强度"></select>
+      </div>
+      <div class="modelRow">
+        <b>评审</b>
+        <select data-testid="models.review.provider" id="reviewProvider" aria-label="评审执行器"></select>
+        <input data-testid="models.review.model" id="reviewModel" aria-label="评审模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <select data-testid="models.review.effort" id="reviewEffort" aria-label="评审推理强度"></select>
+      </div>
+    </div>
+  </div>
+  <div id="modelsStatus" data-testid="models.status" role="status"></div>
+  <footer>
+    <button id="modelsReset" data-testid="models.reset" class="subtle" disabled>恢复默认</button>
+    <button id="modelsCancel" data-testid="models.cancel" data-close>取消</button>
+    <button id="modelsSave" data-testid="models.save" class="primary" disabled>保存</button>
+  </footer>
+</dialog>
+<dialog id="pickProject" aria-labelledby="pickHeading">
+<header><h3 id="pickHeading">切换项目</h3><button data-close>关闭</button></header>
+<div id="switchList"></div></dialog>
+<dialog id="removeProject" aria-labelledby="deleteHeading">
+<header><h3 id="deleteHeading">删除项目</h3></header>
+<b id="deleteName"></b><p id="deleteInfo"></p><p id="deleteError" role="alert" class="danger"></p>
+<footer><button data-close autofocus>取消</button><button id="confirmDelete" class="danger">移入回收站</button></footer>
+</dialog>
+<dialog id="recycle" aria-labelledby="binHeading">
+<header><h3 id="binHeading">回收站</h3><button data-close>关闭</button></header>
+<div id="deletedList"></div><p id="binStatus" role="status"></p></dialog>
+<dialog id="upload" aria-labelledby="uploadHeading">
+<form id="uploadForm"><header><h3 id="uploadHeading">导入 SVG</h3><button type="button" data-close>取消</button></header>
+<label>名称<input id="svgName" maxlength="80" placeholder="如：登录页" required></label><label>收集组<input id="svgGroup" maxlength="80" placeholder="未分组"></label>
+<textarea id="svgInput" rows="6" aria-label="SVG 源码" required placeholder="粘贴 SVG 源码或选择本地文件"></textarea>
+<input type="file" id="svgFile" accept=".svg,image/svg+xml" aria-label="选择 SVG 文件">
+<footer><small id="uploadStatus" class="danger" role="alert"></small><button class="primary">保存到项目</button></footer>
+</form></dialog>
+<dialog id="projectBoard" aria-labelledby="boardTitle">
+<header><h3 id="boardTitle"></h3><button data-close>关闭</button></header>
+<div id="boardTools"><button class="primary" id="boardTask">＋ 新建任务</button><button id="boardBrief">从需求开始</button><button id="boardRecords" class="subtle">全部记录</button><button class="openDelivery" id="boardPlan">任务编排 →</button><a class="openDelivery" id="boardRuns" hidden>执行与证据 →</a></div>
+<div id="columns" aria-live="polite"></div>
+</dialog>
+<dialog id="newProject" aria-labelledby="newTitle">
+<form id="newLocal"><header><h3 id="newTitle">新建项目</h3><button type="button" data-close>关闭</button></header>
+<p>可以直接跟踪任务、收集设计稿和记录验收，无需配置代码仓库。</p>
+<input required id="newName" maxlength="80" placeholder="项目名称" aria-label="项目名称"><footer><small id="newError" class="danger" role="alert"></small><button class="primary">创建项目</button></footer></form></dialog>
+<dialog id="commands" aria-labelledby="guideTitle">
+<header><h3 id="guideTitle">命令 / Commands</h3><button data-close>关闭</button></header>
+<input id="commandSearch" type="search" placeholder="搜索名称或用途 / Search commands" aria-label="搜索命令">
+<div id="commandRows"></div><small id="commandTip" role="status">点击复制到当前会话 / Click to copy for your agent</small>
+</dialog>
+<dialog id="uiKit" data-testid="uikit.dialog" aria-labelledby="kitTitle">
+<header><h3 id="kitTitle">导出 UI 测试</h3><button data-close>关闭</button></header>
+<p>输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。</p>
+<div id="formats"><button data-format="ios">iOS · Swift</button><button data-format="android">Android · Kotlin</button><button data-format="web">Web · JSON</button><button data-format="arkui">ArkUI · JSON</button></div>
+<div class="row"><label for="caseInput">用例 JSON</label><button id="restoreExample" class="subtle">载入格式模板</button><label class="import">打开文件<input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
+<textarea rows="11" id="caseInput" spellcheck="false"></textarea>
+<div id="exportSummary" role="status"></div>
+<textarea rows="7" id="exportCode" hidden readonly aria-label="生成结果"></textarea>
+<footer><button id="copyTests" hidden>复制内容</button><button id="downloadTests" hidden>下载文件</button><button id="generate" class="primary">生成预览</button></footer>
+</dialog>
+<dialog id="tasks" data-testid="tasks.dialog" aria-labelledby="taskHeading">
+  <header><button id="backTasks" class="subtle" hidden>← 列表</button><h3 id="taskHeading">任务记录</h3><button id="closeTasks" class="subtle">关闭</button></header>
+  <div id="taskBrowser">
+    <div class="row"><input type="search" id="taskSearch" aria-label="搜索任务" placeholder="任务标题或编号"><select id="taskFilter" aria-label="筛选任务状态"><option value="">全部状态</option></select></div>
+    <div id="taskList"></div><small id="taskTotal"></small>
+  </div>
+  <div id="taskDetail" hidden>
+    <b id="taskTitle"></b><div><small id="taskInfo"></small></div>
+    <div id="taskDescription"></div>
+    <div class="row"><button class="subtle" id="copyTask">复制指令</button><button id="deliverTask" class="subtle">交给当前对话 ↗</button></div>
+    <textarea hidden id="taskPrompt" rows="3" readonly aria-label="任务指令"></textarea>
+    <h4>反馈与验收</h4>
+    <textarea id="taskMessage" rows="2" aria-label="进度或验收反馈" placeholder="补充反馈、进度或验收结果"></textarea>
+    <footer><select id="taskStatus" aria-label="任务状态"></select><button id="updateTask">保存进度</button></footer>
+  </div>
+  <div id="taskResult" role="status"></div>
+  <div id="taskTimeline" hidden><b>变更记录</b><ol id="taskHistory"></ol></div>
+</dialog>
+<dialog id="bindings" aria-labelledby="bindingsTitle">
+  <header><h3 id="bindingsTitle">目录绑定</h3><button id="closeBindings" class="subtle">关闭</button></header>
+  <p>在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
+  <form id="bindingForm">
+    <label for="directory">本机目录</label>
+    <input id="directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径">
+    <label for="bindingProject">绑定项目</label>
+    <select id="bindingProject" aria-label="绑定项目"></select>
+    <footer><span id="bindingStatus" role="status"></span><button id="saveBinding">保存绑定</button></footer>
+  </form>
+  <div class="row"><b id="bindingCount">已绑定目录</b><button class="subtle" id="reloadBindings">刷新</button></div>
+  <div id="bindingList"></div>
+</dialog>
+<dialog id="zoom" aria-labelledby="zoomTitle">
+  <header><div><h3 id="zoomTitle"></h3><small id="zoomInfo"></small></div><button id="closeZoom" aria-label="关闭预览">关闭</button></header>
+  <div id="canvas"><img id="full" alt=""></div>
+  <footer><button id="back">上一张</button><button id="scale" aria-pressed="false">放大</button><button id="forward">下一张</button></footer>
+</dialog>
+<dialog id="change" aria-labelledby="changeTitle">
+  <div id="changeForm">
+    <h3 id="changeTitle"></h3><div id="changeList"></div>
+    <label id="groupLabel" hidden><small>选择现有收集组或输入新组名</small><input id="editValue" list="groups" maxlength="80" autocomplete="off"></label>
+    <label id="renameLabel" hidden><small>设计稿名称</small><input id="renameValue" maxlength="100" autocomplete="off"></label>
+    <datalist id="groups"></datalist>
+    <p id="removeWarning">仅从当前项目收集箱移除。已引用的设计快照会保留。</p>
+    <div id="editError" role="alert"></div>
+    <footer><button id="cancelChange" type="button">取消</button><button id="confirmChange">保存</button></footer>
+  </div>
+</dialog>
+<script>/*CARD*/</script></body></html>
