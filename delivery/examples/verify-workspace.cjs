@@ -153,7 +153,10 @@ async function verify() {
       assert.equal(final.candidateSha, pending.candidateSha);
     }
     await shot('accept');
+    await page.getByTestId('release.toggle').click();
+    await page.getByTestId('release.preview').click();
     const simulate = page.getByRole('button', { name: '通过并模拟创建 Draft PR' });
+    await page.waitForFunction(() => !document.querySelector('[data-testid="release.createDraft"]')?.disabled);
     page.once('dialog', d => d.dismiss());
     await simulate.click();
     assert.equal((await run()).phase, 'awaiting_acceptance');

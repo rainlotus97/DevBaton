@@ -102,7 +102,7 @@ test('focused commands preserve the private handoff and filter values independen
   assert.equal(calls.length,before);
   for(const command of ['review','pr','status']){
     const result=await open('--'+command);
-    assert.equal(result.url,base+'/workflows/notes/#'+command);
+    assert.equal(result.url,base+'/#'+command);
   }
   assert.equal((await open('-workflow','other')).url,base+'/workflows/other/');
   assert.ok(calls.every(c=>c==='list_runs'));
