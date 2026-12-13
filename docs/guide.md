@@ -138,9 +138,9 @@ The states are **待处理** (`open`), **进行中** (`doing`), **待验收** (`
 
 **Task board.** Use the project homepage or click **看板** in a paired panel. Open a card to record feedback or acceptance. Each column shows the latest 12 tickets. Use **全部记录** for status, ID or text searches. The board tracks standalone tickets. Review automated steps and test results under **任务编排 → 进度与接管**.
 
-![Project task board](images/task-board.png)
+![Functional black-box testing and case steps in the unified workbench](images/task-board.png)
 
-![Bug ticket with a stable ID, expected outcome and two entries in its history](images/task-history.png)
+![Delivery overview and run history in the unified workbench](images/task-history.png)
 
 > Read my saved UI task. Keep this to the theme picker. Preserve the data model and settings API. Show an HTML preview, check pointer, keyboard and narrow-screen touch input, and append the results and screenshot paths to this ticket. Do not start a repository run or open a PR.
 
@@ -203,7 +203,7 @@ The desktop service pins the project per MCP connection. Omit `projectId` after 
 
 The handoff carries task IDs and versions. Confirm scope in chat. Use the `draft` action of `task` to link one ticket, or `adopt_plan` for a confirmed multi-task brief. Selecting independent tickets does not automatically merge them into an executable plan. Developers run within the concurrency limit after dependencies are met. Make the assembly task depend on the parts it needs. Machine checks run separately from named QA and review agents.
 
-![Select tasks for planning in the current conversation](images/task-planning.png)
+![Requirements plan, task pool, and archived drafts in the unified workbench](images/task-planning.png)
 
 ## Connect a repository
 
