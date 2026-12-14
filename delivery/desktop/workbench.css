@@ -277,6 +277,33 @@ button.uf-select[aria-expanded=true]{outline-color:var(--line)}
 .noTickets{grid-column:1/-1;text-align:center;background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:clamp(38px,8vw,90px) 14px}
 .noTickets b{font-size:16px}
 .noTickets small{display:block;margin-top:6px;font-size:13px}
+#handoffDialog{width:min(540px,94vw)}
+#handoffDialog header{align-items:flex-start}
+#handoffDialog header>div{margin-right:auto}
+#handoffDialog header h3{margin:0 0 2px}
+#handoffTabs{display:flex;gap:4px;background:var(--line);padding:3px;border-radius:10px;margin:10px 0 12px}
+#handoffTabs button{flex:1;border:none;background:transparent;color:var(--muted);padding:6px 10px;border-radius:7px;font-size:13px}
+#handoffTabs button[aria-pressed=true]{background:var(--paper);color:var(--green);font-weight:600;box-shadow:0 1px 3px var(--shadow)}
+#handoffSendPane,#handoffReceivePane{display:flex;flex-direction:column;gap:10px}
+#handoffSendPane[hidden],#handoffReceivePane[hidden]{display:none}
+#handoffDialog label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+#handoffDialog label.handoffCheck{flex-direction:row;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+#handoffDialog label.handoffCheck input{width:14px;height:14px;padding:0;accent-color:var(--ink)}
+#handoffDialog label.import{display:inline-block;padding:7px 10px;border:1px solid var(--line);border-radius:9px;cursor:pointer;background:var(--paper)}
+#handoffDialog label.import:hover{background:var(--tint)}
+#handoffLanResult{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.handoffCodeBox{display:flex;align-items:baseline;gap:10px}
+.handoffCodeBox strong{font-size:22px;letter-spacing:3px;font-variant-numeric:tabular-nums}
+.handoffUrlRow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px}
+.handoffUrlRow code{overflow-wrap:anywhere}
+#handoffOverwriteBox{background:var(--bg);border:1px solid var(--red);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
+#handoffStatus:not(:empty){margin-top:10px;font-size:13px}
+#handoffStatus.danger{color:var(--red)}
+.handoffHistWrap{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.handoffHistWrap>b{display:block;font-size:13px;margin-bottom:6px}
+.handoffHistRow{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.handoffHistRow span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.handoffHistRow small{color:var(--muted)}
 
 /* Guide and versioned task graphs share the same sequence markers. */
 #deliveryContent{container-type:inline-size;overflow-wrap:anywhere}

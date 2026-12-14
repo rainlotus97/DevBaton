@@ -283,3 +283,46 @@ test('LAN peer-to-peer handoff transfers incremental bundle with pairing code an
   assert.equal(acked, true);
   assert.equal(storeA.list().exports[0].status, 'handed_off');
 });
+
+test('handleHandoffRoute supports inspect, export_file, import_file, share_lan, pull_lan, and rollback', async t => {
+  const { temp, machineA, machineB } = setupTwoMachines(t);
+  const { handleHandoffRoute, stopActiveLan } = require('../delivery/desktop/handoff-route.cjs');
+  t.after(() => stopActiveLan());
+
+  fs.writeFileSync(path.join(machineA, 'route.txt'), 'via-route\n');
+  const rootA = path.join(temp, 'route-a');
+  const rootB = path.join(temp, 'route-b');
+  const taskStoreA = tasks(rootA);
+  const taskStoreB = tasks(rootB);
+
+  const projA = { id: 'app', info: { repo: machineA, profile: 'local', workspaceKey: 'wk-ra' } };
+  const projB = { id: 'app', info: { repo: machineB, profile: 'local', workspaceKey: 'wk-rb' } };
+  const created = taskStoreA.call(projA, { action: 'create', kind: 'task', note: 'Route sync task' });
+
+  const regA = { root: rootA, resolve: async () => projA, tasks: taskStoreA };
+  const regB = { root: rootB, resolve: async () => projB, tasks: taskStoreB };
+
+  const inspected = await handleHandoffRoute(regA, { action: 'inspect', projectId: 'app' });
+  assert.equal(inspected.supported, true);
+  assert.equal(inspected.repo.branch, 'main');
+  assert.equal(inspected.repo.clean, false);
+
+  const exported = await handleHandoffRoute(regA, { action: 'export_file', projectId: 'app', mode: 'in_progress' });
+  assert.equal(typeof exported.base64, 'string');
+  assert.match(exported.filename, /\.handoff\.zip$/);
+
+  const imported = await handleHandoffRoute(regB, { action: 'import_file', projectId: 'app', base64: exported.base64 });
+  assert.equal(imported.applied, true);
+  assert.equal(normLf(fs.readFileSync(path.join(machineB, 'route.txt'), 'utf8')), 'via-route\n');
+  assert.equal(imported.importedTasks.length, 1);
+  assert.equal(imported.importedTasks[0].taskId, created.taskId);
+
+  const rolled = await handleHandoffRoute(regB, { action: 'rollback', projectId: 'app', handoffId: imported.handoffId });
+  assert.equal(rolled.rolledBack, true);
+  assert.equal(fs.existsSync(path.join(machineB, 'route.txt')), false);
+
+  const shared = await handleHandoffRoute(regA, { action: 'share_lan', projectId: 'app', mode: 'completed' });
+  assert.match(shared.activeLan.code, /^\d{6}$/);
+  const stopped = await handleHandoffRoute(regA, { action: 'stop_lan' });
+  assert.equal(stopped.stopped, true);
+});

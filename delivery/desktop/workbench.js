@@ -1,6 +1,7 @@
 import {sections,enableImport} from './sections.js';
 import {delivery} from './delivery.js';
 import {modelCenter} from './model-center.js';
+import {handoffCenter} from './handoff-ui.js';
 import sample from '../examples/ui-cases.json';
 
 const commands=[
@@ -34,6 +35,7 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
   let selected;
   let openModels = new URLSearchParams(location.search).get('models') === '1';
   const models=standalone&&modelCenter({$,element,request});
+  const handoffs=standalone&&handoffCenter({$,element,request,refresh});
   function available(){
     return projects().filter(p=>!p.example);
   }
@@ -202,6 +204,7 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
   function directory(view,project){
     selected=project;
     if(models)models(project);
+    if(handoffs)handoffs(project);
     if(models && openModels && project && !$('modelsOpen').hidden){
       openModels=false;
       $('modelsOpen').click();

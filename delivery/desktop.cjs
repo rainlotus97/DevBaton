@@ -184,6 +184,9 @@ function bridge(registry,port=address.port){
         if(own&&route==='/projects/recycle'){
           return send(res,200,await registry.recycle(await body(req)));
         }
+        if(own&&route==='/handoff'){
+          return send(res,200,await require('./desktop/handoff-route.cjs').handleHandoffRoute(registry,await body(req)));
+        }
         if(own&&route==='/delivery-index'){
           const {projectId}=await body(req);
           return send(res,200,await require('./desktop/overview.cjs').deliveryIndex(registry,projectId));
