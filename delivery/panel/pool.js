@@ -41,7 +41,9 @@ function mountPool(container, draft, preview, draftRun) {
   const run = button('执行所选', () => launch(selected()), true);
   run.dataset.testid = 'pool.selected';
   if (draftRun) {
-    const jump = button(done ? (closed ? '查看归档记录 →' : '查看验收记录 →') : '查看运行进度 →', () => choose(draftRun.id), true);
+    const jumpLabel = done ? (closed ? '查看归档记录 →' : '查看验收记录 →')
+      : draftRun.phase === 'awaiting_acceptance' ? '去验收 →' : '查看运行进度 →';
+    const jump = button(jumpLabel, () => choose(draftRun.id), true);
     jump.dataset.testid = 'pool.viewRun';
     bar.append(jump);
   } else {

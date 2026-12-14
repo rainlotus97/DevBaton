@@ -168,7 +168,7 @@ function runGuardNotice(run) {
 }
 let lastPoolRunKey = '';
 function syncPoolRunState() {
-  if (!poolMode || dirty()) return;
+  if (dirty()) return;
   const run = currentDraftRun();
   const key = runStateKey(run);
   if (key !== lastPoolRunKey) {
@@ -727,15 +727,16 @@ function plannerTask(draft, task, update) {
 }
 function drawPlanner(draft) {
   if (project.profile === 'candidate') return;
-  if (poolMode) {
+  const run = currentDraftRun();
+  if (poolMode || run) {
     const container = node('section', undefined, 'task-pool');
     planner.append(container);
-    const run = currentDraftRun();
     lastPoolRunKey = runStateKey(run);
     try { mountPool(container, draft, previewPool, run); }
     catch (error) { container.append(node('p', error.message, 'warn')); }
     return;
   }
+  lastPoolRunKey = '';
   const header = node('div', undefined, 'section-head');
   const heading = node('h2');
   header.append(heading, button('＋ 添加任务', () => {
