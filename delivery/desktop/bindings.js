@@ -1,7 +1,7 @@
 // Only the full, local workspace can view or edit machine-specific settings.
 export function enableBindings($,element,initial,mac){
   const dialog=$('bindings'),field=$('directory'),project=$('bindingProject'),status=$('bindingStatus');
-  let pending=false,rows=[];
+  let pending=false,rows=[],projectRows=[];
   const message=(text,error=false)=>{
     status.textContent=text;
     status.classList.toggle('danger',error);
@@ -24,7 +24,7 @@ export function enableBindings($,element,initial,mac){
   function render(confirming){
     $('bindingCount').textContent='已绑定目录 · '+rows.length;
     $('bindingList').replaceChildren(...rows.map(({directory,projectId,label,automatic})=>{
-      const matched=projects.find(p=>p.id===projectId);
+      const matched=projectRows.find(p=>p.id===projectId);
       const kind=matched?.profile==='inbox'?'独立项目':'执行项目';
       const row=element('div','','row'),info=element('div',(label||projectId)+'（'+kind+'）');
       if(automatic)info.append(element('span','自动','automatic'));
@@ -55,6 +55,7 @@ export function enableBindings($,element,initial,mac){
       const result=await request(change);
       if(change)saved=change.projectId?'绑定已保存，请从当前对话重新打开工作台。':'已解除绑定。';
       const {bindings,projects}=result.bindings&&result.projects?result:await request();
+      projectRows=projects;
       const hidden=new Set(projects.filter(p=>p.example&&!bindings.some(b=>!b.automatic&&b.projectId===p.id)).map(p=>p.id));
       rows=bindings.filter(b=>!hidden.has(b.projectId));
       const choices=projects.filter(p=>!hidden.has(p.id));

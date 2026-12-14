@@ -307,9 +307,50 @@ button.primary:enabled:hover {background:#383838}
 .brand svg rect {fill:#222}
 .embedded-workbench .bar .setup-link { display: none; }
 .embedded-workbench .side-end { display: none; }
-.embedded-workbench .project-meta { padding: 0 3px 12px; margin-bottom: 14px; }
+.embedded-workbench #workspace { display: flex; flex-direction: column; min-height: calc(100dvh - var(--bar-height)); }
+.embedded-workbench .workspace { order: 0; flex: 1; }
+.embedded-workbench #workspace > aside {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px clamp(16px, 2vw, 32px);
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+  background: #fafbfd;
+}
+.embedded-workbench .project-meta { display: contents; }
 .embedded-workbench .project-meta .project-pair { display: none; }
-.embedded-workbench #project-tickets { margin-top: 0; }
+.embedded-workbench #project-tickets { order: 10; margin: 0 0 0 auto; padding: 4px 8px; }
+.embedded-workbench aside .section-head { margin: 0; gap: 6px; flex: none; }
+.embedded-workbench #continue-brief { flex: none; width: auto; margin: 0; padding: 4px 8px; }
+.embedded-workbench aside .run-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  max-height: none;
+  overflow: visible;
+}
+.embedded-workbench aside .run-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  width: auto;
+}
+.embedded-workbench aside .run-list .muted { margin: 0; }
+.embedded-workbench #drafts .draft-archive { display: inline-block; margin: 0; }
+.embedded-workbench #drafts .draft-archive summary { padding: 4px 8px; }
+.embedded-workbench #drafts .draft-archive[open] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .case-verdict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .case-verdict input { flex: 1 1 200px; }
 .case-gate-summary { font-size: 13px; font-weight: 550; margin: 10px 0; padding: 8px 12px; border-radius: 8px; background: #f1f4f9; color: var(--ink); }

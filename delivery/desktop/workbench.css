@@ -28,7 +28,12 @@ kbd{font:12px Menlo,monospace;border:1px solid var(--line);border-radius:5px;pad
 .badge{display:inline-block;background:var(--bg);color:var(--muted);padding:4px 9px;font-size:12px;border-radius:6px;white-space:nowrap;font-weight:550}
 .openDelivery{color:var(--green);text-decoration:none;padding:7px 6px}
 .openDelivery:hover{text-decoration:underline}
-#newName,#commandSearch{width:100%}
+#newName,#newRepo,#commandSearch{width:100%}
+#newProject{width:min(480px,95%);padding:clamp(14px,4vw,24px)}
+#newProject p{color:var(--muted);font-size:13px;margin:4px 0 6px}
+#newLocal{display:grid;gap:8px}
+#newLocal label{font-size:13px;font-weight:550;margin-top:4px}
+#newLocal footer{margin-top:8px}
 #newError{flex:1}
 dialog header [data-close]{margin-left:auto;flex:none}
 #commands,#uiKit{width:min(94vw,640px);max-height:90vh;padding:clamp(12px,3vw,22px)}

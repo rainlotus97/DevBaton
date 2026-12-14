@@ -414,8 +414,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <dialog id="newProject" aria-labelledby="newTitle">
 <form id="newLocal"><header><h3 id="newTitle">新建项目</h3><button type="button" data-close>关闭</button></header>
 <p>填写项目名称；若同时填写本地 Git 仓库路径，将直接接入执行服务并开启模型与自动测试。</p>
-<input required id="newName" maxlength="80" placeholder="项目名称" aria-label="项目名称">
-<input id="newRepo" autocomplete="off" spellcheck="false" placeholder="本地 Git 仓库路径（可选，留空创建独立项目）" aria-label="本地 Git 仓库路径">
+<label for="newName">项目名称</label>
+<input required id="newName" maxlength="80" placeholder="例如：订单中心" aria-label="项目名称">
+<label for="newRepo">本地 Git 仓库路径（可选）</label>
+<input id="newRepo" autocomplete="off" spellcheck="false" placeholder="留空创建独立项目；填写本机绝对路径直接接入执行器" aria-label="本地 Git 仓库路径">
 <footer><small id="newError" class="danger" role="alert"></small><button class="primary">创建项目</button></footer></form></dialog>
 <dialog id="commands" aria-labelledby="guideTitle">
 <header><h3 id="guideTitle">命令 / Commands</h3><button data-close>关闭</button></header>
