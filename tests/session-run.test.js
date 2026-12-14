@@ -1,0 +1,186 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+
+const { createRunner } = require('../delivery/runner.cjs');
+const { VERSION, artifacts } = require('../delivery/protocol.cjs');
+
+function makeRepo(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-session-run-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init'], { cwd: dir });
+  execFileSync('git', ['config', 'user.email', 'test@devbaton.local'], { cwd: dir });
+  execFileSync('git', ['config', 'user.name', 'Tester'], { cwd: dir });
+  fs.writeFileSync(path.join(dir, 'README.md'), 'init\n');
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: dir });
+  const baseSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+  return { dir, baseSha };
+}
+
+function makeRunnerFixture(t) {
+  const { dir, baseSha } = makeRepo(t);
+  const stateDir = path.join(dir, '.state');
+  fs.mkdirSync(stateDir, { recursive: true });
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+
+  const draft = {
+    version: VERSION,
+    project: 'session-demo',
+    platform: 'web',
+    baseSha,
+    title: '当前会话执行演练',
+    behaviors: [
+      {
+        id: 'b1',
+        requirement: '支持当前会话追踪进度',
+        flow: '开始 -> 更新任务 -> 提交验收',
+        api: { decision: 'none', operations: [], enums: [] },
+        ui: { kind: 'none' },
+        cases: ['c1', 'c2']
+      }
+    ],
+    tasks: [
+      { id: 't1', title: '实现核心逻辑', behaviors: ['b1'], paths: ['src'], dependsOn: [] }
+    ],
+    cases: [
+      { id: 'c1', owner: 't1', check: 'build', expected: '主流程通过' },
+      { id: 'c2', owner: 't1', check: 'build', expected: '第三方异常受限可标 BLOCK' }
+    ]
+  };
+
+  const config = {
+    project: 'session-demo',
+    platform: 'web',
+    profile: 'local',
+    repo: dir,
+    state: stateDir,
+    defaultAgent: 'dev',
+    reviewAgent: 'rev',
+    agents: {
+      dev: { provider: 'codex', role: 'developer' },
+      rev: { provider: 'codex', role: 'review' }
+    },
+    requiredChecks: ['build', 'review'],
+    reviewNeeds: ['build'],
+    checks: {
+      build: { command: ['node', '-v'] }
+    },
+    stages: {
+      requirements: 'local:req',
+      implement: 'local:implement',
+      test: 'local:test',
+      review: 'local:review'
+    }
+  };
+
+  const describe = (stage, extra = {}) => ({
+    call: async (name) => {
+      if (name === 'describe_stage') {
+        return { stage, version: VERSION, project: 'session-demo', platform: 'web', contract: 'c-' + stage, ...extra };
+      }
+      throw new Error('Unexpected stage call: ' + stage + '.' + name);
+    }
+  });
+
+  const clients = new Map([
+    [
+      'local:req',
+      {
+        call: async (name) => {
+          if (name === 'get_draft') return { draftId: 'd1', draftVersion: 1, draft };
+          if (name === 'list_drafts') return { drafts: [{ id: 'd1', version: 1, title: draft.title }] };
+          throw new Error('Unexpected requirements call: ' + name);
+        }
+      }
+    ],
+    ['local:implement', describe('implement')],
+    ['local:test', describe('test', { checks: ['build'] })],
+    ['local:review', describe('review')]
+  ]);
+
+  const runner = createRunner(db, config, artifacts(path.join(stateDir, 'artifacts')), clients);
+  return { runner, dir, baseSha };
+}
+
+test('session run supports start -> task PASS -> PASS+BLOCK candidate -> acceptance_packet -> accept_candidate', async (t) => {
+  const { runner, dir, baseSha } = makeRunnerFixture(t);
+
+  const started = await runner.tools.start_session_run.call({ draftId: 'd1', version: 1 });
+  assert.equal(started.sessionMode, true);
+  assert.equal(started.phase, 'develop');
+  assert.equal(started.units.t1.state, 'READY');
+  assert.ok(started.events.some(e => e.kind === 'SESSION_STARTED'));
+
+  const updated = await runner.tools.record_session_task.call({
+    runId: started.id,
+    taskId: 't1',
+    status: 'PASS',
+    summary: '完成核心实现',
+    files: ['src/index.js'],
+    commit: baseSha
+  });
+  assert.equal(updated.units.t1.state, 'PASS');
+  assert.equal(updated.attempts, 1);
+  assert.ok(updated.events.some(e => e.kind === 'SESSION_TASK_UPDATED'));
+
+  fs.writeFileSync(path.join(dir, 'README.md'), 'changed\n');
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync('git', ['commit', '-m', 'impl'], { cwd: dir });
+  const candidateSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
+
+  const submitted = await runner.tools.submit_session_candidate.call({
+    runId: started.id,
+    candidateSha,
+    caseResults: [
+      { id: 'c1', status: 'PASS', summary: '主流程验证通过' },
+      { id: 'c2', status: 'BLOCK', summary: '外部接口恒定成功，无法触发异常' }
+    ],
+    reviewSummary: '当前会话完成核验，PASS+BLOCK 放行'
+  });
+  assert.equal(submitted.phase, 'awaiting_acceptance');
+  assert.equal(submitted.candidateSha, candidateSha);
+  assert.ok(submitted.events.some(e => e.kind === 'SESSION_READY_FOR_ACCEPTANCE'));
+
+  const pkt = await runner.tools.acceptance_packet.call({ runId: started.id });
+  assert.equal(pkt.cases.find(c => c.id === 'c1').status, 'PASS');
+  assert.equal(pkt.cases.find(c => c.id === 'c2').status, 'BLOCK');
+
+  const accepted = await runner.tools.accept_candidate.call({
+    runId: started.id,
+    candidateSha,
+    acceptanceKey: pkt.acceptanceKey,
+    action: 'local'
+  });
+  assert.equal(accepted.phase, 'complete');
+  assert.equal(accepted.decision.action, 'local');
+});
+
+test('session run halts at test phase when any case is FAIL', async (t) => {
+  const { runner, baseSha } = makeRunnerFixture(t);
+  const started = await runner.tools.start_session_run.call({ draftId: 'd1', version: 1 });
+  await runner.tools.record_session_task.call({
+    runId: started.id,
+    taskId: 't1',
+    status: 'PASS',
+    summary: 'done'
+  });
+  const failed = await runner.tools.submit_session_candidate.call({
+    runId: started.id,
+    candidateSha: baseSha,
+    caseResults: [
+      { id: 'c1', status: 'FAIL', summary: '按钮无响应' },
+      { id: 'c2', status: 'BLOCK', summary: '无法构造异常' }
+    ]
+  });
+  assert.equal(failed.phase, 'test');
+  assert.equal(failed.paused, true);
+  assert.match(failed.hold.message, /按钮无响应/);
+  assert.ok(failed.events.some(e => e.kind === 'SESSION_TEST_FAILED'));
+});

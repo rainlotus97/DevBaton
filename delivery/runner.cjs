@@ -433,7 +433,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     requireThat(run.phase === 'awaiting_acceptance' && !Object.keys(run.jobs).length, 'Candidate is not awaiting acceptance');
     requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
     requireThat(run.candidateSha === args.candidateSha && args.acceptanceKey === acceptanceKey(run), 'Stale candidate or evidence');
-    requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence');
+    if (!run.sessionMode) requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence');
   }
 
   function canRetest(run) {
@@ -778,7 +778,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       }
     }
     const run = load(id);
-    if (run.paused || ['complete', 'awaiting_acceptance'].includes(run.phase)) return;
+    if (run.paused || run.sessionMode || ['complete', 'awaiting_acceptance'].includes(run.phase)) return;
     if (run.phase === 'develop') {
       if (holdForSchedule(run)) return save(run, 'WAITING_FOR_TASKS', run.waiting);
       for (const key of run.order) {
@@ -1076,6 +1076,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       return packet(run);
     }),
     ...manual.tools({config,load,save,preview,display}),
+    ...require('./session-run.cjs').tools({config,db,load,save,display,service,plan,endpoint,connect,verifyComponents}),
     start_preview: tool('Run the exact reviewed Web candidate locally.', object(decisionProps, decisionFields), async args => {
       const run = load(args.runId);
       const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args);

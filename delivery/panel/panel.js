@@ -22,6 +22,7 @@ const stages = { standards: '代码规范', performance: '性能', memory: '内�
 const events = {
   RUN_CLOSED: '已终止归档',
   MANUAL_STARTED:'开始人工接管', MANUAL_EXITED:'退出人工接管', MANUAL_SAVED:'保存验证记录', MANUAL_ACCEPTED:'人工验收归档',
+  SESSION_STARTED: '当前会话开始执行', SESSION_TASK_UPDATED: '当前会话更新任务', SESSION_TEST_FAILED: '当前会话测试未通过', SESSION_READY_FOR_ACCEPTANCE: '当前会话提交待验收',
   GITHUB_MERGE: '核对 GitHub 合并', QUOTA: '执行器额度不足', WAITING_FOR_TASKS: '等待任务放行或预约时间', TASK_SCHEDULED: '调整排期', AUTO_PR: '授权自动创建草稿 PR',
   APPROVED: '已确认开工', UNIT_QUEUED: '任务已入队', DISPATCH: '开始执行', ATTEMPT_FINISHED: '执行结束',
   STAGE_QUEUED: '阶段已入队', ACCEPTED: '已验收', PAUSED: '暂停派发', RESUMED: '恢复派发',
