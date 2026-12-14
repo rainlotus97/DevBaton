@@ -82,6 +82,7 @@ aside h2 { font-size: .96rem; }
 .badge.PASS, .badge.complete { background: var(--mint); color: #00634b; }
 .badge.RUNNING, .badge.awaiting_acceptance, .badge.check { background: #e7effa; color: #264f7e; }
 .badge.HELD, .badge.REVIEW, .notice { background: #fff2dc; color: #75400b; }
+.badge.BLOCK { background: #fff3de; color: #9a5b08; }
 .badge.UNAVAILABLE, .badge.FAIL, #error { background: #ffe7e4; color: #99302b; }
 .notice, #error, #draft-info:not(:empty) { padding: .85rem 1rem; margin: 1rem 0; border-radius: 6px; }
 #error { position: sticky; z-index: 2; top: .5rem; }

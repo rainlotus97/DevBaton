@@ -17,7 +17,7 @@ if (desktopId) {
   $('test-center').href = '/?view=tests&projectId=' + desktopId;
   $('quick-task').href = '/?projectId=' + desktopId + '&mode=task';
   $('project-tickets').href = '/?projectId=' + desktopId + '&view=tasks';
-  $('test-center').hidden = $('export-ui').hidden = $('export-xlsx').hidden = false;
+  $('test-center').hidden = $('export-ui').hidden = $('export-xlsx').hidden = $('export-xlsx-blank').hidden = false;
   $('quick-task').hidden = $('project-tickets').hidden = false;
   if (window.parent !== window) {
     document.body.classList.add('embedded-workbench');
@@ -338,32 +338,31 @@ function resetTests() {
   caseEvidence.clear();
   $('last-test').hidden = $('test-delivery').hidden = $('arkui-test-guide').hidden = true;
   $('test-runtime').textContent = '核对测试环境和用例…';
-  $('test-start').disabled = $('test-plan').disabled = $('export-ui').disabled = $('export-xlsx').disabled = true;
+  $('test-start').disabled = $('test-plan').disabled = $('export-ui').disabled = $('export-xlsx').disabled = $('export-xlsx-blank').disabled = true;
   selectedTest = null;
 }
 function offerExport(cases) {
   const launch = $('export-ui');
   const xlsxBtn = $('export-xlsx');
+  const blankBtn = $('export-xlsx-blank');
   if (!desktopId) return;
   const rows = cases.filter(row => row.steps?.length).map(({id,expected,steps}) => ({id,expected,steps}));
   launch.disabled = false;
   launch.textContent = '导出 UI 测试' + (rows.length ? ' · ' + rows.length : '');
   launch.title = rows.length ? '使用已保存的页面步骤生成测试文件，不会执行测试。' : '打开导出工具，手动填写页面步骤。';
-  xlsxBtn.disabled = !cases.length;
-  xlsxBtn.textContent = '导出用例 (.xlsx)' + (cases.length ? ' · ' + cases.length : '');
-  xlsxBtn.onclick = async () => {
+  const downloadXlsx = async (mode, btn) => {
     if (dirty() || briefRoom.pending() || $('studio').contentWindow?.hasUnsavedStudioEdits?.()) {
       $('entry-hint').textContent = '请先保存草案、需求资料或设计稿，再导出测试用例。';
       $('entry-hint').hidden = false;
       return;
     }
     const draftId = $('test-source').value;
-    xlsxBtn.disabled = true;
+    btn.disabled = true;
     try {
       const response = await fetch('/export-xlsx', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-uiforge-inbox': '1' },
-        body: JSON.stringify({ projectId: desktopId, draftId, mode: 'with_results' })
+        body: JSON.stringify({ projectId: desktopId, draftId, mode })
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || '导出失败');
@@ -374,12 +373,19 @@ function offerExport(cases) {
       link.download = result.filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      notifyUser('已导出 ' + result.filename + '（' + result.count + ' 条用例）');
     } catch (error) {
       notifyUser(error.message);
     } finally {
-      xlsxBtn.disabled = !cases.length;
+      btn.disabled = !cases.length;
     }
   };
+  blankBtn.disabled = !cases.length;
+  blankBtn.textContent = '导出空白用例 (.xlsx)' + (cases.length ? ' · ' + cases.length : '');
+  blankBtn.onclick = () => downloadXlsx('blank', blankBtn);
+  xlsxBtn.disabled = !cases.length;
+  xlsxBtn.textContent = '导出含结果 (.xlsx)' + (cases.length ? ' · ' + cases.length : '');
+  xlsxBtn.onclick = () => downloadXlsx('with_results', xlsxBtn);
   launch.onclick = () => {
     if (dirty() || briefRoom.pending() || $('studio').contentWindow?.hasUnsavedStudioEdits?.()) {
       $('entry-hint').textContent = '请先保存草案、需求资料或设计稿，再打开导出工具。';
@@ -439,6 +445,33 @@ async function loadTestBrief() {
   $('test-runtime').textContent = engines.length ? engines.join(' / ') + ' · ' + ui.length + ' 条页面用例' :
     '项目检查 · 暂无已接入的页面用例';
   if (!ui.length) $('test-brief').append(node('p','可运行已配置的检查。页面黑盒测试需要 UI 执行器和包含控件 ID 的步骤。','warn'));
+  let verdicts = {};
+  if (desktopId && cases.length) {
+    try {
+      const res = await fetch('/case-results', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-uiforge-inbox': '1' },
+        body: JSON.stringify({ projectId: desktopId, draftId: id, action: 'get' })
+      });
+      if (res.ok) verdicts = (await res.json()).results || {};
+    } catch {}
+    if (key !== testSequence) return;
+  }
+  const summaryBar = desktopId && cases.length ? node('div', '', 'case-gate-summary') : null;
+  const refreshGateSummary = () => {
+    if (!summaryBar) return;
+    let pass = 0, fail = 0, block = 0, pending = 0;
+    for (const c of cases) {
+      const s = verdicts[c.id]?.status;
+      if (s === 'PASS') pass++;
+      else if (s === 'FAIL') fail++;
+      else if (s === 'BLOCK') block++;
+      else pending++;
+    }
+    const gate = fail > 0 ? '存在 FAIL 需修改' : (pass + block > 0 && pending === 0) ? 'PASS + BLOCK 可通过' : '待测试';
+    summaryBar.textContent = '汇总：' + pass + ' 通过 · ' + block + ' 阻塞 · ' + fail + ' 失败 · ' + pending + ' 未测（' + gate + '）';
+  };
+  refreshGateSummary();
   const list = node('ul');
   const selection = selectedTest;
   for (const test of cases) {
@@ -450,6 +483,16 @@ async function loadTestBrief() {
     summary.append(node('small', steps.length ? steps.length + ' 步 · ' + count + ' 个断言' : checkLabel(test.check)));
     const label = node('span'), outcome = node('p', undefined, 'warn');
     label.hidden = outcome.hidden = true;
+    const saved = verdicts[test.id];
+    if (saved?.status) {
+      label.className = 'badge ' + saved.status;
+      label.textContent = stateLabel(saved.status);
+      label.hidden = false;
+      if (saved.remark && saved.status !== 'PASS') {
+        outcome.textContent = saved.remark;
+        outcome.hidden = false;
+      }
+    }
     caseEvidence.set(test.id, {test,label,outcome});
     summary.append(label);
     details.open = test === ui[0] && steps.length <= 8;
@@ -469,11 +512,62 @@ async function loadTestBrief() {
     tools.append(node('code', test.id),button('编辑用例', () => editTestCase(selection,test.id)));
     details.append(summary,outcome);
     if (steps.length) details.append(sequence);
+    if (desktopId) {
+      const bar = node('div', undefined, 'case-verdict');
+      const sel = document.createElement('select');
+      for (const [val, text] of [['', '未测'], ['PASS', 'PASS'], ['FAIL', 'FAIL'], ['BLOCK', 'BLOCK']]) {
+        sel.append(new Option(text, val, false, saved?.status === val));
+      }
+      const remark = document.createElement('input');
+      remark.placeholder = '备注（BLOCK/FAIL 必填原因）';
+      remark.value = saved?.remark || '';
+      const msg = node('small');
+      const saveBtn = button('保存打标', async () => {
+        saveBtn.disabled = true;
+        msg.textContent = '保存中…';
+        try {
+          const response = await fetch('/case-results', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-uiforge-inbox': '1' },
+            body: JSON.stringify({ projectId: desktopId, draftId: id, action: 'set', caseId: test.id, status: sel.value, remark: remark.value })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || '保存失败');
+          verdicts = data.results || {};
+          const next = verdicts[test.id];
+          if (next?.status) {
+            label.className = 'badge ' + next.status;
+            label.textContent = stateLabel(next.status);
+            label.hidden = false;
+            if (next.remark && next.status !== 'PASS') {
+              outcome.textContent = next.remark;
+              outcome.hidden = false;
+            } else {
+              outcome.hidden = true;
+            }
+          } else {
+            label.hidden = true;
+            outcome.hidden = true;
+          }
+          refreshGateSummary();
+          msg.textContent = '已保存';
+        } catch (err) {
+          msg.textContent = err.message;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+      bar.append(sel, remark, saveBtn, msg);
+      details.append(bar);
+    }
     details.append(tools);
     row.append(details);
     list.append(row);
   }
-  $('test-brief').append(node('small', '第 ' + result.draftVersion + ' 版 · ' + cases.length + ' 条用例'), list);
+  const testContainer = $('test-brief');
+  testContainer.append(node('small', '第 ' + result.draftVersion + ' 版 · ' + cases.length + ' 条用例'));
+  if (summaryBar) testContainer.append(summaryBar);
+  testContainer.append(list);
   if (id === draftId() && dirty()) $('test-brief').append(node('p', '当前草案有未保存修改，本次使用已保存的版本。', 'warn'));
   if (project.demo && cases.some(t => t.id === 'stale-save-protected')) $('test-brief').append(
     node('p', '演练基线缺少冲突保护，预期会有 1 条失败。', 'warn'));
