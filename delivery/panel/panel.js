@@ -15,7 +15,7 @@ if ($('quick-find')) {
 const url = new URL(window.location.href);
 const labels = {
   manual:'人工验收', preflight: '基线检查', awaiting_acceptance: '待人工验收', develop: '开发', integrate: '集成', test: '测试', review: '评审', publish: '发布', complete: '完成',
-  PASS: '通过', FAIL: '失败', REVIEW: '待确认', NOT_RUN: '未执行', UNAVAILABLE: '环境或服务不可用',
+  PASS: '通过', FAIL: '失败', BLOCK: '阻塞', REVIEW: '待确认', NOT_RUN: '未执行', UNAVAILABLE: '环境或服务不可用',
   CANCELED: '已停止', READY: '就绪', RUNNING: '运行中', HELD: '等待处理', STOPPING: '停止中', QUEUED: '待派发'
 };
 const stages = { standards: '代码规范', performance: '性能', memory: '内存', quality: '质量检查', implement: '开发', build: '构建', functional: '功能验证', visual: '视觉比对', qa: '独立测试', review: '代码评审' };

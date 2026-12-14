@@ -280,8 +280,11 @@ async function installArkUI(spec, context, hapRef) {
 function withCaseReport(result, approved, rows) {
   const cases = approved.map(({ id }) => {
     const matches = rows.filter(row => row?.id === id);
-    if (matches.length !== 1 || !['PASS', 'FAIL'].includes(matches[0].status)) {
-      return { id, status: 'NOT_RUN', summary: 'Expected exactly one PASS or FAIL result for the approved case' };
+    if (matches.length !== 1 || !['PASS', 'FAIL', 'BLOCK'].includes(matches[0].status)) {
+      return { id, status: 'NOT_RUN', summary: 'Expected exactly one PASS, FAIL or BLOCK result for the approved case' };
+    }
+    if (matches[0].status === 'BLOCK' && (typeof matches[0].summary !== 'string' || !matches[0].summary.trim())) {
+      return { id, status: 'NOT_RUN', summary: 'Blocked case must include a non-empty reason' };
     }
     return { id, status: matches[0].status, summary: matches[0].summary };
   });
@@ -492,11 +495,11 @@ function testing(config, stateDir, artifacts) {
         if (qa.failure) modelError = { code: qa.limited ? 'QUOTA' : qa.failure.code,
           message: qa.failure.message, failure: qa.failure, agent: qaAgent, log };
         const qaCases = valid && perCase
-          ? report.cases.filter(c => c.status === 'FAIL').map(c => ({ id: c.id, status: 'FAIL', summary: brief(c.reason, 350) }))
+          ? report.cases.filter(c => c.status === 'FAIL' || c.status === 'BLOCK').map(c => ({ id: c.id, status: c.status, summary: brief(c.reason, 350) }))
           : valid && linked ? [{ id: report.caseId, status: 'FAIL' }] : [];
         checks.push(evidence(request, 'qa', valid ? report.status : 'UNAVAILABLE', {
           agent: qaAgent, log, context: qa.context, ...modelError,
-          ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...(status==='FAIL' && {reason:brief(reason,350)})}))}),
+          ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...((status==='FAIL'||status==='BLOCK') && {reason:brief(reason,350)})}))}),
           summary: !unchanged ? '只读 QA 修改了工作区' : qa.failure ? qa.failure.message
             : valid && perCase ? require('./qa-report.cjs').summary(report)
             : valid ? brief(report.summary, 500) : 'QA 未提供有效的独立验收结论，请查看日志',

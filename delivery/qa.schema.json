@@ -8,7 +8,7 @@
       "properties":{
         "id":{"type":"string"},
         "lastControl":{"type":"string"},
-        "status":{"type":"string","enum":["PASS","FAIL"]},
+        "status":{"type":"string","enum":["PASS","FAIL","BLOCK"]},
         "reason":{"type":"string"}
       }
     }},

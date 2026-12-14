@@ -65,6 +65,89 @@ export function delivery({$,element,go,request,call,mac,tasks}){
     head.before(element('p',testing?'当前项目可设计用例。执行页面操作和采集证据需要连接业务仓库。':
       '当前项目可整理任务。自动派发、预约和暂停需要连接业务仓库。'));
   }
+  function downloadBase64(result){
+    const raw=atob(result.base64),bytes=new Uint8Array(raw.length);
+    for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+    const linkEl=document.createElement('a');
+    linkEl.href=URL.createObjectURL(new Blob([bytes],{type:result.mime}));
+    linkEl.download=result.filename;
+    linkEl.click();
+    setTimeout(()=>URL.revokeObjectURL(linkEl.href),10000);
+  }
+  function testSuitePanel(box,p,draft,latest){
+    const bar=element('div','','pickActions');
+    const note=element('small','');
+    const runExport=async mode=>{
+      note.textContent='正在生成 .xlsx…';
+      try{
+        const res=await request('/export-xlsx',{projectId:p.id,draftId:draft.id,runId:latest?.id,mode});
+        downloadBase64(res);
+        note.textContent='已导出 '+res.filename+'（'+res.count+' 条用例）';
+      }catch(e){note.textContent=e.message;}
+    };
+    bar.append(
+      button('导出空白用例 (.xlsx)',()=>runExport('blank'),'subtle'),
+      button('导出含结果 (.xlsx)',()=>runExport('with_results'),'subtle'),
+      note
+    );
+    box.append(bar);
+    const fold=element('details','','flowLog');
+    const sum=element('summary','功能测试与打标 (PASS / FAIL / BLOCK)');
+    const body=element('div','');
+    fold.append(sum,body);
+    let loaded=false;
+    fold.ontoggle=async()=>{
+      if(!fold.open||loaded)return;
+      loaded=true;
+      body.textContent='正在读取用例与结果…';
+      try{
+        const [full,stored]=await Promise.all([
+          call('workflow',{projectId:p.id,action:'get_draft',input:{draftId:draft.id}}),
+          request('/case-results',{projectId:p.id,draftId:draft.id,action:'get'})
+        ]);
+        const verdicts=stored.results||{};
+        const cases=full.cases||[];
+        const summaryLine=element('p','');
+        const refreshSummary=()=>{
+          let pass=0,fail=0,block=0,pending=0;
+          for(const c of cases){
+            const s=verdicts[c.id]?.status;
+            if(s==='PASS')pass++;else if(s==='FAIL')fail++;else if(s==='BLOCK')block++;else pending++;
+          }
+          const gate=fail>0?'存在 FAIL 需修改':(pass+block>0&&pending===0)?'PASS + BLOCK 可通过':'待测试';
+          summaryLine.textContent='汇总：'+pass+' 通过 · '+block+' 阻塞 · '+fail+' 失败 · '+pending+' 未测（'+gate+'）';
+        };
+        body.replaceChildren(summaryLine);
+        refreshSummary();
+        for(const c of cases){
+          const item=element('div','','ticketRow');
+          const info=element('div',c.id+' · '+c.expected);
+          const cur=verdicts[c.id]||{};
+          const sel=document.createElement('select');
+          for(const [val,lbl] of [['','未测'],['PASS','PASS'],['FAIL','FAIL'],['BLOCK','BLOCK']]){
+            sel.append(new Option(lbl,val,false,cur.status===val));
+          }
+          const remark=document.createElement('input');
+          remark.placeholder='备注（BLOCK/FAIL 必填原因）';
+          remark.value=cur.remark||'';
+          const statusMsg=element('small','');
+          const save=button('保存',async()=>{
+            statusMsg.textContent='保存中…';
+            try{
+              const res=await request('/case-results',{projectId:p.id,draftId:draft.id,action:'set',caseId:c.id,status:sel.value,remark:remark.value});
+              Object.assign(verdicts,res.results);
+              if(!sel.value)delete verdicts[c.id];
+              refreshSummary();
+              statusMsg.textContent='已保存';
+            }catch(e){statusMsg.textContent=e.message;}
+          },'subtle');
+          item.append(info,sel,remark,save,statusMsg);
+          body.append(item);
+        }
+      }catch(e){body.textContent='无法读取用例 · '+e.message;}
+    };
+    box.append(fold);
+  }
   function plans(p,index,testing){
     const base='/workflows/'+encodeURIComponent(p.id)+'/';
     const checkOnly=index.profile==='candidate';
@@ -101,6 +184,7 @@ export function delivery({$,element,go,request,call,mac,tasks}){
         info.append(link('查看计划',url));
       }else row.append(info,link(testing?'查看用例 →':checkOnly?'编辑用例 →':'编排与派发 →',url+(testing?'#test':''),'primary'));
       box.append(row);
+      if(testing)testSuitePanel(box,p,draft,latest);
       if(!testing)flow.plan(box,p,draft,index,base);
     }
     if(!index.drafts.length&&!index.briefs?.length)box.append(link('创建计划 →',base+'?view=draft'));

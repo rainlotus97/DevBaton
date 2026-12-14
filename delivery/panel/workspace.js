@@ -17,7 +17,7 @@ if (desktopId) {
   $('test-center').href = '/?view=tests&projectId=' + desktopId;
   $('quick-task').href = '/?projectId=' + desktopId + '&mode=task';
   $('project-tickets').href = '/?projectId=' + desktopId + '&view=tasks';
-  $('test-center').hidden = $('export-ui').hidden = false;
+  $('test-center').hidden = $('export-ui').hidden = $('export-xlsx').hidden = false;
   $('quick-task').hidden = $('project-tickets').hidden = false;
   if (window.parent !== window) {
     document.body.classList.add('embedded-workbench');
@@ -338,16 +338,48 @@ function resetTests() {
   caseEvidence.clear();
   $('last-test').hidden = $('test-delivery').hidden = $('arkui-test-guide').hidden = true;
   $('test-runtime').textContent = '核对测试环境和用例…';
-  $('test-start').disabled = $('test-plan').disabled = $('export-ui').disabled = true;
+  $('test-start').disabled = $('test-plan').disabled = $('export-ui').disabled = $('export-xlsx').disabled = true;
   selectedTest = null;
 }
 function offerExport(cases) {
   const launch = $('export-ui');
+  const xlsxBtn = $('export-xlsx');
   if (!desktopId) return;
   const rows = cases.filter(row => row.steps?.length).map(({id,expected,steps}) => ({id,expected,steps}));
   launch.disabled = false;
   launch.textContent = '导出 UI 测试' + (rows.length ? ' · ' + rows.length : '');
   launch.title = rows.length ? '使用已保存的页面步骤生成测试文件，不会执行测试。' : '打开导出工具，手动填写页面步骤。';
+  xlsxBtn.disabled = !cases.length;
+  xlsxBtn.textContent = '导出用例 (.xlsx)' + (cases.length ? ' · ' + cases.length : '');
+  xlsxBtn.onclick = async () => {
+    if (dirty() || briefRoom.pending() || $('studio').contentWindow?.hasUnsavedStudioEdits?.()) {
+      $('entry-hint').textContent = '请先保存草案、需求资料或设计稿，再导出测试用例。';
+      $('entry-hint').hidden = false;
+      return;
+    }
+    const draftId = $('test-source').value;
+    xlsxBtn.disabled = true;
+    try {
+      const response = await fetch('/export-xlsx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-uiforge-inbox': '1' },
+        body: JSON.stringify({ projectId: desktopId, draftId, mode: 'with_results' })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || '导出失败');
+      const raw = atob(result.base64), bytes = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
+      link.download = result.filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    } catch (error) {
+      notifyUser(error.message);
+    } finally {
+      xlsxBtn.disabled = !cases.length;
+    }
+  };
   launch.onclick = () => {
     if (dirty() || briefRoom.pending() || $('studio').contentWindow?.hasUnsavedStudioEdits?.()) {
       $('entry-hint').textContent = '请先保存草案、需求资料或设计稿，再打开导出工具。';

@@ -199,6 +199,21 @@ function bridge(registry,port=address.port){
           const {target,cases}=await body(req);
           return send(res,200,require('./export-ui.cjs').exportUI({target,cases}));
         }
+        if(own&&route==='/export-xlsx'){
+          const payload=await body(req);
+          const root=registry.caseResultsRoot;
+          if(payload?.projectId&&!payload.draft&&!payload.cases){
+            const resolved=await require('./desktop/case-results.cjs').resolveDraftExportData(registry,payload,root);
+            const {filename,mime,base64,count}=require('./export-xlsx.cjs').exportXlsx(resolved);
+            return send(res,200,{filename,mime,base64,count});
+          }
+          const {filename,mime,base64,count}=require('./export-xlsx.cjs').exportXlsx(payload);
+          return send(res,200,{filename,mime,base64,count});
+        }
+        if(own&&route==='/case-results'){
+          const payload=await body(req);
+          return send(res,200,require('./desktop/case-results.cjs').handleCaseResults(payload,registry.caseResultsRoot));
+        }
         if(route==='/inbox/project')return send(res,200,registry.manage(await body(req)));
         if(route==='/inbox/svg'){
           const {projectId,collection,name,svg,binding}=await body(req);
