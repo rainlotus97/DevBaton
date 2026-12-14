@@ -92,6 +92,37 @@ export function enableBindings($,element,initial,mac){
     field.value=directory;
     refresh({directory,projectId:project.value});
   };
+  $('onboardRepo').onclick=async()=>{
+    const directory=field.value.trim();
+    if(!/^(\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(directory)){
+      message('请先输入本机 Git 仓库的绝对路径。',true);
+      return field.focus();
+    }
+    if(pending)return;
+    pending=dialog.inert=true;
+    message('正在检测仓库并启动执行服务…');
+    try{
+      const res=await fetch('/onboard-project',{
+        signal:AbortSignal.timeout(25000),
+        headers:{'X-UIForge-Inbox':'1','Content-Type':'application/json'},
+        method:'POST',
+        body:JSON.stringify({directory,apply:true,start:true})
+      });
+      const data=await res.json();
+      if(!res.ok||data.error)throw Error(data.error||'接入失败');
+      field.value=directory;
+      pending=dialog.inert=false;
+      await refresh();
+      $('refresh')?.click();
+      message(data.alreadyRegistered
+        ?'该目录已接入工作流（'+data.projectId+'），可在「Agent 与模型」配置 CLI。'
+        :'已接入并启动执行服务（'+data.projectId+'），可在「Agent 与模型」配置 CLI。');
+    }catch(e){
+      message(e.name==='TimeoutError'?'接入超时，请检查仓库后重试。':e.message,true);
+    }finally{
+      pending=dialog.inert=false;
+    }
+  };
   $('reloadBindings').onclick=()=>refresh();
   $('closeBindings').onclick=()=>dialog.close();
   dialog.oncancel=e=>{if(pending)e.preventDefault();};

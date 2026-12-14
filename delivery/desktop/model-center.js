@@ -217,7 +217,7 @@ export function modelCenter({$,element,request}){
         status.replaceChildren(document.createTextNode('当前为独立收集项目，接入执行服务后可修改。 '));
         const goSetup=element('button','去接入执行服务 →','subtle');
         goSetup.type='button';
-        goSetup.onclick=()=>{panel.close();$('planNav')?.click();};
+        goSetup.onclick=()=>{panel.close();$('openBindings')?.click();};
         status.append(goSetup);
         status.classList.remove('danger');
       }
