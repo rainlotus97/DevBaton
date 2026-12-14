@@ -113,10 +113,12 @@ export function enableBindings($,element,initial,mac){
       field.value=directory;
       pending=dialog.inert=false;
       await refresh();
-      $('refresh')?.click();
-      message(data.alreadyRegistered
-        ?'该目录已接入工作流（'+data.projectId+'），可在「Agent 与模型」配置 CLI。'
-        :'已接入并启动执行服务（'+data.projectId+'），可在「Agent 与模型」配置 CLI。');
+      const next=new URL(location.href);
+      next.searchParams.delete('settings');
+      next.searchParams.delete('directory');
+      next.searchParams.set('projectId',data.projectId);
+      location.assign(next.toString());
+      return;
     }catch(e){
       message(e.name==='TimeoutError'?'接入超时，请检查仓库后重试。':e.message,true);
     }finally{
