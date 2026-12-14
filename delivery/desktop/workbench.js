@@ -105,11 +105,10 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
     area.replaceChildren();
     $('homeLanes').replaceChildren();
     $('homeNotice').textContent='';
-    const unified=project.online&&project.profile!=='inbox';
-    $('homeTitle').hidden=unified;
-    $('unifiedWorkbench').hidden=!unified;
-    $('taskHeadingRow').hidden=!project.online||unified;
-    $('homeLanes').hidden=unified;
+    $('homeTitle').hidden=false;
+    $('unifiedWorkbench').hidden=true;
+    $('taskHeadingRow').hidden=!project.online;
+    $('homeLanes').hidden=false;
     $('newAction').hidden=!project.online;
     if(!project.online){
       $('unifiedFrame').removeAttribute('src');
@@ -118,14 +117,6 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
       const retry=element('button','刷新','subtle');
       retry.onclick=refresh;
       $('homeNotice').append(retry);
-      return;
-    }
-    if(unified){
-      const targetUrl='/workflows/'+encodeURIComponent(project.id)+'/';
-      if($('unifiedFrame').dataset.project!==project.id){
-        $('unifiedFrame').dataset.project=project.id;
-        $('unifiedFrame').src=targetUrl;
-      }
       return;
     }
     $('unifiedFrame').removeAttribute('src');
