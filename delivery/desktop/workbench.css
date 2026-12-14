@@ -405,10 +405,10 @@ button.uf-select[aria-expanded=true]{outline-color:var(--line)}
 @media(prefers-reduced-motion:no-preference){
   #modelCenter[open]{animation:fade .16s ease-out}
 }
-.full.unifiedMode main{max-width:none;padding:12px}
+.full.unifiedMode main{max-width:none;padding:0}
 #unifiedWorkbench{margin-top:0}
-#unifiedFrame{display:block;width:100%;height:calc(100vh - 24px);min-height:560px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
-@media(max-width:920px){#unifiedFrame{height:calc(100vh - 116px);min-height:460px}}
+#unifiedFrame{display:block;width:100%;height:100dvh;min-height:560px;border:0;border-radius:0;background:var(--paper)}
+@media(max-width:920px){#unifiedFrame{height:calc(100dvh - 104px);min-height:460px}}
 
 /* Native MCP App embedded unified workbench (mirrors the web workbench inside CSP). */
 #mcpWorkbench{display:grid;gap:12px}

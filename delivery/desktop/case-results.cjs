@@ -87,7 +87,9 @@ async function resolveDraftExportData(registry, payload, root = defaultDir) {
     requireThat(listed.drafts?.length > 0, '当前项目暂无已保存的需求草案');
     targetDraftId = listed.drafts[0].id;
   }
-  const draft = await project.call('get_draft', { draftId: targetDraftId });
+  const envelope = await project.call('get_draft', { draftId: targetDraftId });
+  const draft = isRecord(envelope?.draft) ? envelope.draft : envelope;
+  const draftVersion = envelope?.draftVersion ?? draft?.version ?? 1;
 
   const mergedResults = {};
   if (mode === 'with_results') {
@@ -96,7 +98,7 @@ async function resolveDraftExportData(registry, payload, root = defaultDir) {
       let targetRunId = runId;
       if (!targetRunId) {
         const runs = await project.call('list_runs');
-        const matched = (runs.runs || []).find(r => r.draftId === targetDraftId && r.draftVersion === draft.version)
+        const matched = (runs.runs || []).find(r => r.draftId === targetDraftId && r.draftVersion === draftVersion)
           || (runs.runs || []).find(r => r.draftId === targetDraftId)
           || runs.runs?.[0];
         targetRunId = matched?.id;
@@ -130,7 +132,7 @@ async function resolveDraftExportData(registry, payload, root = defaultDir) {
     draft,
     results: mergedResults,
     mode,
-    filename: filename || `${project.id}-${targetDraftId}-v${draft.version}`
+    filename: filename || `${project.id}-${targetDraftId}-v${draftVersion}`
   };
 }
 

@@ -181,16 +181,18 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
     if (spec.mode === 'arkui' && spec.uiTest === true) require('./uitest.cjs').validateNative(test);
     else if (spec.mode === 'web') validateWeb(test);
     else if (spec.mode === 'visual') requireThat(test.check !== 'functional', test.id + ': visual checks cannot prove a functional case');
-    else {
+    else if (profile === 'delivery' || spec.report) {
       requireThat(!spec.installOnly && spec.report && spec.command?.length, test.id + ': missing case report binding');
       relativeFile(spec.report, test.id + ': report');
+    } else {
+      requireThat(!spec.installOnly && spec.command?.length, test.id + ': missing check command');
     }
   }
   for (const behavior of draft.behaviors) {
     if (behavior.ui.kind === 'none') continue;
     const linked = draft.cases.filter(test => behavior.cases.includes(test.id));
     // A local visual-only baseline comparison remains useful for design work.
-    if (profile !== 'delivery' && linked.every(test => config.checks[test.check].mode === 'visual')) continue;
+    if (profile !== 'delivery' && (!config.checks?.functional || linked.every(test => config.checks[test.check].mode === 'visual'))) continue;
     requireThat(linked.some(test => test.check === 'functional'), behavior.id + ' 需要关联至少一个页面功能用例');
   }
   await require('./page-cases.cjs').verifySources(config, draft);
