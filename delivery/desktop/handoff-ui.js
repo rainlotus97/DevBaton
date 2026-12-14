@@ -246,6 +246,6 @@ export function handoffCenter({ $, element, request, refresh }) {
 
   return project => {
     currentProject = project;
-    entry.hidden = !(project && project.online && project.profile !== 'inbox');
+    entry.hidden = !project || project.profile === 'inbox';
   };
 }
