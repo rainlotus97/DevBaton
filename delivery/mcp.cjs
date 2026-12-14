@@ -45,7 +45,7 @@ function dispatcher(name, tools) {
           'Use get_page_cases for pinned Web or ArkUI cases. A build alone does not prove device behavior.',
           'Use schedule_task for unstarted units. On QUOTA wait for restoration or reassign with approval before resume_run.',
           'Automatic draft PR creation requires opt-in for this exact plan and destination. Only then validate with autoDraftPR true and supply its planHash as autoDraftPR at start.',
-          'Pass the returned revision as approval, plus planHash and saved version, to approve_and_start.',
+          'Only adopt after human confirmation. workflow supports CLI execution (approve_and_start) and current-session execution (start_session_run, record_session_task, submit_session_candidate). Small bug/style fixes in bound repos may edit directly, while new features or multi-file refactors should be dispatched and tracked as a run.',
           'Return the run ID. Prefer run_brief for progress. Use run_status only for deeper diagnosis. At awaiting_acceptance use acceptance_packet and start_preview.',
           'Only use accept_candidate after the human chooses local or explicitly requests draft_pr for this exact candidate.',
           'Use request_changes for a failed case. Never approve on behalf of the user.'

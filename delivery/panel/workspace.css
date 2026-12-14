@@ -20,7 +20,7 @@ aside .run-list { margin-bottom: 1.2rem; max-height: 35vh; overflow: auto; }
 aside .run-list .muted { font-size: .88rem; margin: .5rem .3rem; }
 aside .run-list button { line-height: 1.5; }
 #drafts small { margin-top: .15rem; }
-#home, #tests, #setup, #draft-panel { max-width: 73rem; margin: auto; }
+#home, #tests, #setup, #draft-panel { max-width: none; width: 100%; margin: 0; }
 .home-title, #resume:not(:empty), .linked-component { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
 #setup p, .intro, #draft-mode { color: var(--muted); font-size: .92rem; line-height: 1.78; }
 .intro, #draft-mode { margin: .45rem 0 1.2rem; }

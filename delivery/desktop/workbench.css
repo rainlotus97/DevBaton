@@ -4,7 +4,7 @@ body{font-family:"Avenir Next","PingFang SC","Microsoft YaHei",sans-serif}
 mark{background:none;width:34px;height:34px}
 #word svg{display:block;flex:none}
 #top strong{font:750 21px/1.4 "Avenir Next",sans-serif;letter-spacing:-.8px}
-.full main{max-width:1180px}
+.full main{max-width:none}
 .full #top{display:flex;align-items:center;background:var(--paper);padding:14px 20px;border:1px solid var(--line);border-radius:15px;gap:10px}
 #top #workspaceNav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-start;gap:3px;margin-left:12px}
 #workspaceNav button,#helpEntry,#expand{border:none;font-size:13px;font-weight:550;color:var(--muted);padding:8px 11px;text-decoration:none;white-space:nowrap}
@@ -83,7 +83,7 @@ aside>.row{flex-wrap:wrap}
 #word{flex:none}
 #rail{flex:1;justify-content:space-between}
 .full{--rail:208px;--gutter:clamp(18px,4.5vw,72px);padding-left:var(--rail)}
-.full main{max-width:1180px;padding:38px var(--gutter)}
+.full main{max-width:none;padding:32px clamp(20px,3vw,48px)}
 .full #top{background:none;border:0;padding:0;gap:0;margin:0 0 16px}
 .full #rail{position:fixed;inset:0 auto 0 0;width:var(--rail);background:var(--paper);border-right:1px solid var(--line);flex-direction:column;align-items:stretch;padding:28px 15px;z-index:8;gap:25px;overflow:auto}
 .full #word{padding-left:9px}
@@ -101,6 +101,9 @@ aside>.row{flex-wrap:wrap}
 .full #source [data-select=project]{border:none;font-weight:600;font-size:15px}
 #sectionTitle,.pageTitle{justify-content:space-between;flex-wrap:wrap}
 #sectionTitle{flex:1 1 100%;padding-bottom:18px}
+#sectionTitle .sectionActions{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}
+#openStudio{padding:7px 12px;border:1px solid var(--line);border-radius:var(--radius);font-size:13px;text-decoration:none;color:var(--ink);background:var(--surface)}
+#openStudio:hover{background:var(--bg)}
 h1{margin:0;font-size:28px;letter-spacing:-.8px;font-weight:700}
 #welcomeText{display:block;margin-top:5px}
 #projectList{border:1px solid var(--line);border-radius:15px;background:var(--paper);gap:0;margin-top:14px}

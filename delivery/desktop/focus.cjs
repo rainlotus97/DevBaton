@@ -98,7 +98,7 @@ function focusedTools(registry,shared,origin,initial,options={}){
       properties.existingOnly={type:'boolean',description:'Do not create a new inbox when looking up a workflow or a handoff.'};
       properties.lookupOnly={type:'boolean',description:'For full, plan, assets and tests: resolve this folder to a projectId or null without creating a project, binding, or handoff.'};
       if(shared)properties.panelKey={...string,description:'Optional opaque thread key supplied by the local CLI. Omit for a fresh panel.'};
-      tool.description='Open only the current workspace. Pass its absolute directory on first use. An unregistered folder gets a private SVG inbox. Never guess a project or change settings.';
+      tool.description='Open current workspace. Before starting new features, capabilities, or multi-file refactors, check binding with lookupOnly:true (no side effects on unbound repos). Unbound repos skip DevBaton. Bound workflow projects: small bug/style fixes may edit directly; new features or multi-file refactors must go through DevBaton task dispatch (compose_brief/propose_plan/adopt_plan -> workflow approve_and_start or start_session_run).';
     }
     tool.inputSchema={...inputSchema,properties,required:inputSchema.required.filter(k=>k!=='projectId')};
     if(name==='setup_project')continue;
@@ -153,6 +153,16 @@ function focusedTools(registry,shared,origin,initial,options={}){
         if(project?.online&&project.profile!=='inbox'){
           const connected=(await registry.list()).filter(p=>!p.example&&p.online&&p.profile!=='inbox');
           result.workflowUrl=connected.length<=1?new URL('/',origin).href:new URL('/?projectId='+encodeURIComponent(focus.projectId),origin).href;
+          result.dispatchPolicy={
+            bound:true,
+            smallChange:'direct_edit_or_task',
+            featureOrRefactor:'devbaton_dispatch_required',
+            tracks:{
+              cli:'approve_and_start',
+              session:['start_session_run','record_session_task','submit_session_candidate']
+            },
+            note:'Small bug/style fixes may be edited directly. New features, capabilities, or multi-file refactors in this bound workflow project must be planned and dispatched via DevBaton (CLI or current-session track).'
+          };
           try {result.review=await reviewQueue(registry,focus.projectId);}
           catch {result.reviewUnavailable=true;}
         }

@@ -246,6 +246,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <button id="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg>交付工作台</button>
   <button id="planNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg>任务编排</button>
   <button id="assets"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 .01 0"/></svg>设计资源</button>
+  <button id="archiveNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg>归档记录</button>
   <button id="testsNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg>测试中心</button>
   <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span>更多</span></summary><div class="navMore">
     <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>命令指南 <kbd>?</kbd></button>
@@ -265,7 +266,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </div></details>
 </div>
 </div>
-<div id="sectionTitle" hidden><h1 id="routeTitle"></h1><button id="importSVG" class="primary">＋ 导入 SVG</button></div>
+<div id="sectionTitle" hidden><h1 id="routeTitle"></h1><div class="sectionActions"><a id="openStudio" hidden target="_blank" rel="noopener">SVG 加工台 ↗</a><button id="importSVG" class="primary">＋ 导入 SVG</button></div></div>
 <div id="source">
   <span id="currentProject" hidden></span><select id="project" aria-label="项目" hidden></select>
   <button id="refresh" aria-label="刷新项目" title="刷新项目">↻</button>

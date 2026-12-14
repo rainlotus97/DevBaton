@@ -75,6 +75,7 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
   for(const [key,screen] of Object.entries({home:'home',assets:'assets',planNav:'plan',testsNav:'tests',startTask:'task',startBrief:'brief'})){
     $(key).onclick=()=>go(screen);
   }
+  $('archiveNav').onclick=()=>{if(selected)tasks(selected.id);};
   for(const id of ['moreMenu','newAction']){
     const menu=$(id);
     const trigger=menu.querySelector('summary'),panel=menu.querySelector('div');
@@ -224,6 +225,10 @@ export function workbench({$,element,mac,standalone,initial,call,tasks,refresh,g
     $('sectionTitle').hidden=!(ready&&view==='assets');
     $('routeTitle').textContent='设计资源';
     const unified=ready&&project.profile!=='inbox';
+    $('archiveNav').hidden=first;
+    const showStudio=ready&&view==='assets'&&project.profile!=='inbox';
+    $('openStudio').hidden=!showStudio;
+    if(showStudio)$('openStudio').href='/workflows/'+encodeURIComponent(project.id)+'/?view=workbench';
     for(const [key,screen] of Object.entries({home:'home',assets:'assets',planNav:'plan',testsNav:'tests'})){
       $(key).hidden=first||(unified&&(key==='planNav'||key==='testsNav'));
       $(key).setAttribute('aria-pressed',key==='home'?showingHome||!view:screen===view);

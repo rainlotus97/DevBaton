@@ -104,7 +104,7 @@ function workspaceTools(registry){
         return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,title:result.draft.title,
           ...(result.createdAt&&{createdAt:result.createdAt}),...(result.updatedAt&&{updatedAt:result.updatedAt})};
       }),
-    workflow:scoped('执行当前项目的工作流操作（validate_draft / approve_and_start / pending_work / merge_pr 等） / Run workflow actions in the same project (set describe=true for schema).',
+    workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema).',
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
@@ -182,7 +182,7 @@ function workspaceTools(registry){
   };
   return tools;
 }
-const actions=['pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
+const actions=['pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
 function guardRefs(refs) {
   for(const ref of refs) if(['design','ir'].includes(ref.kind) || ref.bundleId!=null) {
     requireThat(ref.sourceId || ref.bundleId===INBOX,'只能引用所选项目的设计');
