@@ -115,7 +115,70 @@ function workspaceTools(registry){
         directory:string,id:string,label:string,prUrl:string,repository:string,target:string,
         profile:{type:'string',enum:['local','delivery']},apply:{type:'boolean'},start:{type:'boolean'}
       },['directory']),
-      args=>require('../project-auto.cjs').onboardProject(registry,args))
+      args=>require('../project-auto.cjs').onboardProject(registry,args)),
+    handoff:scoped('跨设备任务与代码交接（文件导出导入 / 局域网点对点接力 / 回滚） / Cross-device task and code handoff (file export/import, LAN P2P transfer, rollback).',
+      {
+        action:{type:'string',enum:['inspect','export_file','import_file','share_lan','pull_lan','rollback','list']},
+        mode:{type:'string',enum:['completed','in_progress']},
+        taskId:string,
+        directory:string,
+        file:string,
+        url:string,
+        code:string,
+        handoffId:string,
+        note:string,
+        backupAndOverwrite:{type:'boolean'},
+        allowSensitive:{type:'boolean'}
+      },['action'],async(p,args)=>{
+        const handoff=require('./handoff.cjs');
+        const lan=require('./handoff-lan.cjs');
+        const store=registry.root?handoff.handoffStore(registry.root):null;
+        const repoDir=args.directory||p.info?.repo;
+        if(args.action==='list')return store?store.list():{imports:[],exports:[]};
+        requireThat(typeof repoDir==='string'&&repoDir,'当前项目未关联本地仓库目录，请提供 directory');
+        if(args.action==='inspect')return handoff.inspectRepoForHandoff(repoDir);
+        if(args.action==='rollback')return handoff.rollbackHandoff(repoDir,args.handoffId);
+        if(args.action==='export_file'){
+          const taskItems=registry.tasks?.exportSnapshot?registry.tasks.exportSnapshot(p,args.taskId):[];
+          const res=await handoff.createHandoffPackage({
+            repoDir,outFile:args.file,mode:args.mode||'in_progress',
+            taskState:{tasks:taskItems},allowSensitive:args.allowSensitive===true,note:args.note||''
+          });
+          if(store)store.recordExport({
+            handoffId:res.handoffId,owner:res.manifest.originIdentity,taskId:args.taskId||null,
+            originIdentity:res.manifest.originIdentity,branch:res.manifest.branch,
+            headSha:res.manifest.headSha,mode:res.manifest.mode
+          });
+          return res;
+        }
+        if(args.action==='import_file'){
+          const res=await handoff.applyHandoffPackage({
+            repoDir,packageFile:args.file,backupAndOverwrite:args.backupAndOverwrite===true,handoffStore:store
+          });
+          const importedTasks=res.state?.taskState?.tasks?.length&&registry.tasks?.importSnapshot
+            ?registry.tasks.importSnapshot(p,res.state.taskState.tasks,{handoffId:res.handoffId,mode:res.mode,sourceDevice:res.state.sourceDevice,note:res.state.note})
+            :[];
+          return {...res,importedTasks};
+        }
+        if(args.action==='share_lan'){
+          const taskItems=registry.tasks?.exportSnapshot?registry.tasks.exportSnapshot(p,args.taskId):[];
+          return lan.startLanHandoffServer({
+            repoDir,mode:args.mode||'in_progress',taskState:{tasks:taskItems},
+            allowSensitive:args.allowSensitive===true,note:args.note||'',handoffStore:store
+          });
+        }
+        if(args.action==='pull_lan'){
+          const res=await lan.pullFromLanPeer({
+            url:args.url,code:args.code,repoDir,
+            backupAndOverwrite:args.backupAndOverwrite===true,handoffStore:store
+          });
+          const importedTasks=res.state?.taskState?.tasks?.length&&registry.tasks?.importSnapshot
+            ?registry.tasks.importSnapshot(p,res.state.taskState.tasks,{handoffId:res.handoffId,mode:res.mode,sourceDevice:res.state.sourceDevice,note:res.state.note})
+            :[];
+          return {...res,importedTasks};
+        }
+        throw new Error('不支持的交接操作');
+      })
   };
   return tools;
 }

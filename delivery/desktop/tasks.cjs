@@ -180,7 +180,99 @@ function tasks(root) {
       return result;
     } finally { db.close(); }
   }
-  return {call};
+  function ownerFor(project) {
+    const key = project?.info?.workspaceKey;
+    requireThat(typeof key === 'string' && key.trim(), '缺少项目绑定');
+    return revisionFor([id(project.id, 'project ID'), key]);
+  }
+  function exportSnapshot(project, taskId) {
+    const owner = ownerFor(project);
+    if (!fs.existsSync(filename)) return [];
+    const db = new DatabaseSync(filename);
+    try {
+      const ids = taskId
+        ? [taskId]
+        : db.prepare('SELECT taskId FROM tasks WHERE owner=? ORDER BY lastEvent DESC').all(owner).map(r => r.taskId);
+      return ids.map(tid => read(db, owner, tid));
+    } finally { db.close(); }
+  }
+  function importSnapshot(project, items = [], meta = {}) {
+    if (!Array.isArray(items) || !items.length) return [];
+    const owner = ownerFor(project);
+    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(filename);
+    try {
+      db.exec(`PRAGMA busy_timeout=5000;
+        CREATE TABLE IF NOT EXISTS tasks (
+          owner TEXT, taskId TEXT, kind TEXT, title TEXT, note TEXT, designs TEXT, createdAt TEXT,
+          version INTEGER, status TEXT, expected TEXT, updatedAt TEXT, lastEvent INTEGER, draftId TEXT,
+          PRIMARY KEY(owner,taskId), UNIQUE(owner,draftId)
+        );
+        CREATE INDEX IF NOT EXISTS tasks_recent ON tasks(owner,lastEvent DESC);
+        CREATE TABLE IF NOT EXISTS task_history (
+          owner TEXT, taskId TEXT, version INTEGER, event TEXT, requestId TEXT, digest TEXT,
+          PRIMARY KEY(owner,taskId,version), UNIQUE(owner,requestId)
+        )`);
+      db.exec('BEGIN IMMEDIATE');
+      const imported = [];
+      for (const item of items) {
+        if (!item?.taskId || !Array.isArray(item.history) || !item.history.length) continue;
+        const existing = db.prepare('SELECT version,status,expected,draftId FROM tasks WHERE owner=? AND taskId=?').get(owner, item.taskId);
+        if (!existing) {
+          db.prepare('INSERT INTO tasks(owner,taskId,kind,title,note,designs,createdAt,version,status,expected,updatedAt,draftId) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+            .run(owner, item.taskId, item.kind || 'task', item.title || item.taskId, item.note || '',
+              JSON.stringify(item.designs || []), item.createdAt || new Date().toISOString(),
+              item.version, item.status || 'open', item.expected ?? '', item.updatedAt || new Date().toISOString(), item.draftId || null);
+          let lastRowId = 0;
+          for (const ev of item.history) {
+            const res = db.prepare('INSERT INTO task_history(owner,taskId,version,event,requestId,digest) VALUES (?,?,?,?,?,?)')
+              .run(owner, item.taskId, ev.version, JSON.stringify(ev), null, null);
+            lastRowId = res.lastInsertRowid;
+          }
+          db.prepare('UPDATE tasks SET lastEvent=? WHERE owner=? AND taskId=?').run(lastRowId, owner, item.taskId);
+        } else {
+          let maxVer = existing.version;
+          let lastRowId = null;
+          for (const ev of item.history) {
+            if (ev.version > maxVer) {
+              const res = db.prepare('INSERT INTO task_history(owner,taskId,version,event,requestId,digest) VALUES (?,?,?,?,?,?)')
+                .run(owner, item.taskId, ev.version, JSON.stringify(ev), null, null);
+              lastRowId = res.lastInsertRowid;
+              maxVer = ev.version;
+            }
+          }
+          if (lastRowId !== null) {
+            const lastEv = item.history.at(-1);
+            db.prepare('UPDATE tasks SET version=?,status=?,updatedAt=?,lastEvent=?,expected=coalesce(?,expected) WHERE owner=? AND taskId=?')
+              .run(maxVer, lastEv.status ?? existing.status, lastEv.at || new Date().toISOString(), lastRowId, lastEv.expected ?? null, owner, item.taskId);
+          }
+        }
+        // Append handoff provenance event
+        const cur = db.prepare('SELECT version,status FROM tasks WHERE owner=? AND taskId=?').get(owner, item.taskId);
+        const nextVer = cur.version + 1;
+        const at = new Date().toISOString();
+        const tag = meta.mode === 'completed' ? '已完成待收尾' : '接力继续';
+        const handoffEv = {
+          action: 'update',
+          version: nextVer,
+          status: cur.status,
+          at,
+          message: `[交接(${tag}) · 来自 ${meta.sourceDevice || 'peer'} · ${meta.handoffId || ''}]${meta.note ? ' ' + meta.note : ''}`
+        };
+        const { lastInsertRowid } = db.prepare('INSERT INTO task_history(owner,taskId,version,event,requestId,digest) VALUES (?,?,?,?,?,?)')
+          .run(owner, item.taskId, nextVer, JSON.stringify(handoffEv), null, null);
+        db.prepare('UPDATE tasks SET version=?,updatedAt=?,lastEvent=? WHERE owner=? AND taskId=?')
+          .run(nextVer, at, lastInsertRowid, owner, item.taskId);
+        imported.push(read(db, owner, item.taskId));
+      }
+      db.exec('COMMIT');
+      return imported;
+    } catch (err) {
+      try { db.exec('ROLLBACK'); } catch {}
+      throw err;
+    } finally { db.close(); }
+  }
+  return {call, exportSnapshot, importSnapshot};
 }
 
 module.exports = {tasks};

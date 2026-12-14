@@ -203,4 +203,106 @@ async function configureGitPR(config, args = {}) {
   };
 }
 
-module.exports = { parseGitRemote, inspectGit, configureGitPR };
+function normalizeRemoteUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  // owner/repo shorthand
+  if (/^[\w.-]+\/[\w.-]+$/.test(trimmed)) {
+    return ('github.com/' + trimmed.replace(/\.git$/i, '')).toLowerCase();
+  }
+  if (/^(https?|ssh|git):\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const host = parsed.hostname.toLowerCase();
+      if (!host) return null;
+      const defaultPorts = { 'http:': '80', 'https:': '443', 'ssh:': '22', 'git:': '9418' };
+      const port = parsed.port && parsed.port !== defaultPorts[parsed.protocol] ? `:${parsed.port}` : '';
+      const repoPath = decodeURIComponent(parsed.pathname).replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase();
+      return repoPath ? `${host}${port}/${repoPath}` : null;
+    } catch { return null; }
+  }
+  // SCP-style SSH: [user@]host:path[.git] (avoid Windows drive letters like C:\...)
+  const scp = /^(?:[^@\s]+@)?([a-zA-Z0-9.-]{2,}):([^\\/].*)$/.exec(trimmed);
+  if (scp && !/^[a-zA-Z]:/.test(trimmed)) {
+    const host = scp[1].toLowerCase();
+    const repoPath = scp[2].replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '').toLowerCase();
+    return repoPath ? `${host}/${repoPath}` : null;
+  }
+  // file:// URL or local filesystem path (e.g. bare repo in tests or LAN mount)
+  let local = trimmed;
+  if (/^file:\/\//i.test(local)) {
+    try { local = require('node:url').fileURLToPath(local); } catch { return null; }
+  }
+  try {
+    const resolved = fs.existsSync(local) ? fs.realpathSync.native(local) : path.resolve(local);
+    const normalized = resolved.replace(/\\/g, '/').replace(/\/+$/, '');
+    return 'local:' + (process.platform === 'win32' ? normalized.toLowerCase() : normalized);
+  } catch {
+    return null;
+  }
+}
+
+function findGitDirSync(startDir) {
+  let at = path.resolve(startDir);
+  for (;;) {
+    const dotGit = path.join(at, '.git');
+    const stat = fs.lstatSync(dotGit, { throwIfNoEntry: false });
+    if (stat) {
+      let gitDir = dotGit;
+      if (stat.isFile()) {
+        const text = fs.readFileSync(dotGit, 'utf8');
+        const m = /^gitdir:\s*(.+)$/im.exec(text);
+        if (!m) return null;
+        gitDir = path.resolve(at, m[1].trim());
+      }
+      let commonDir = gitDir;
+      const commonFile = path.join(gitDir, 'commondir');
+      if (fs.existsSync(commonFile)) {
+        const rel = fs.readFileSync(commonFile, 'utf8').trim();
+        if (rel) commonDir = path.resolve(gitDir, rel);
+      }
+      return { root: at, gitDir, commonDir };
+    }
+    const parent = path.dirname(at);
+    if (parent === at) return null;
+    at = parent;
+  }
+}
+
+function readOriginUrlSync(dir, remoteName = 'origin') {
+  const info = findGitDirSync(dir);
+  if (!info) return null;
+  const cfgPath = path.join(info.commonDir, 'config');
+  if (!fs.existsSync(cfgPath)) return null;
+  const lines = fs.readFileSync(cfgPath, 'utf8').split(/\r?\n/);
+  let inRemote = false;
+  const targetHeader = `[remote "${remoteName}"]`;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('[')) {
+      inRemote = trimmed === targetHeader;
+      continue;
+    }
+    if (inRemote) {
+      const m = /^url\s*=\s*(.+)$/i.exec(trimmed);
+      if (m) return m[1].trim();
+    }
+  }
+  return null;
+}
+
+function readOriginIdentitySync(dir, remoteName = 'origin') {
+  const url = readOriginUrlSync(dir, remoteName);
+  return url ? normalizeRemoteUrl(url) : null;
+}
+
+module.exports = {
+  parseGitRemote,
+  inspectGit,
+  configureGitPR,
+  normalizeRemoteUrl,
+  findGitDirSync,
+  readOriginUrlSync,
+  readOriginIdentitySync
+};

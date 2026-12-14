@@ -3,6 +3,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { parseConfig } = require('../server.cjs');
 const { workspaceKey } = require('../inbox.cjs');
+const { normalizeRemoteUrl, findGitDirSync, readOriginIdentitySync } = require('../git-config.cjs');
 const { requireThat, revisionFor } = require('../protocol.cjs');
 
 const key = directory => process.platform === 'win32' ? directory.toLowerCase() : directory;
@@ -70,9 +71,12 @@ function bindings({ root, all, designs }) {
   function workflow(row) {
     const config = parseConfig(row.file);
     const repo = config.repo && canonical(config.repo);
+    const origin = (repo && readOriginIdentitySync(repo, config.github?.remote || 'origin'))
+      || (config.github?.repository && normalizeRemoteUrl(config.github.repository))
+      || null;
     const target = revisionFor(['workflow', fs.realpathSync.native(row.file), workspaceKey(config),
       repo && key(repo), repo && identity(repo)]);
-    return { label: row.label, target, repo, session: revisionFor([target, config]) };
+    return { label: row.label, target, repo, origin, session: revisionFor([target, config]) };
   }
   function project(id) {
     if (all.has(id)) {
@@ -134,6 +138,27 @@ function bindings({ root, all, designs }) {
     }
     return groups;
   }
+  function byOrigin() {
+    const groups = new Map();
+    for (const [id, row] of all) {
+      let subject;
+      try {
+        const config = parseConfig(row.file);
+        const repo = config.repo && (() => { try { return canonical(config.repo); } catch { return null; } })();
+        const origin = (repo && readOriginIdentitySync(repo, config.github?.remote || 'origin'))
+          || (config.github?.repository && normalizeRemoteUrl(config.github.repository))
+          || null;
+        if (!origin) continue;
+        const target = repo
+          ? revisionFor(['workflow', fs.realpathSync.native(row.file), workspaceKey(config), key(repo), identity(repo)])
+          : revisionFor(['workflow-remote', fs.realpathSync.native(row.file), workspaceKey(config), origin]);
+        subject = { id, origin, session: revisionFor([target, config]), label: row.label };
+      } catch { continue; }
+      if (!groups.has(subject.origin)) groups.set(subject.origin, []);
+      groups.get(subject.origin).push(subject);
+    }
+    return groups;
+  }
   function automatic() {
     const explicit = new Set(records().map(row => row.location));
     const matches = [];
@@ -177,6 +202,17 @@ function bindings({ root, all, designs }) {
         requireThat(matches.length,retired);
         requireThat(matches.length === 1, '同一仓库对应多个工作流，请明确绑定项目');
         return result(at, matches[0].id, session(matches[0].id,matches[0].session));
+      }
+    }
+    const gitInfo = findGitDirSync(dirs[0]);
+    if (gitInfo && key(gitInfo.root) !== app) {
+      const origin = readOriginIdentitySync(gitInfo.root);
+      const originGroup = origin && byOrigin().get(origin);
+      if (originGroup) {
+        const matches = originGroup.filter(p => !states.get(p.id)?.removed);
+        requireThat(matches.length, retired);
+        requireThat(matches.length === 1, '同一远程仓库对应多个工作流，请明确绑定项目');
+        return result(gitInfo.root, matches[0].id, session(matches[0].id, matches[0].session));
       }
     }
     return null;

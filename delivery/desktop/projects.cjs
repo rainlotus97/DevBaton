@@ -110,11 +110,23 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
   }
   const bindings=require('./bindings.cjs').bindings({root,all,designs});
   const storage=require('./tasks.cjs').tasks(root);
-  const tasks={call(project,args){
-    const check=handles.get(project);
-    if(check)check();else active(project.id);
-    return storage.call(project,args);
-  }};
+  const tasks={
+    call(project,args){
+      const check=handles.get(project);
+      if(check)check();else active(project.id);
+      return storage.call(project,args);
+    },
+    exportSnapshot(project,taskId){
+      const check=handles.get(project);
+      if(check)check();else active(project.id);
+      return storage.exportSnapshot(project,taskId);
+    },
+    importSnapshot(project,items,meta){
+      const check=handles.get(project);
+      if(check)check();else active(project.id);
+      return storage.importSnapshot(project,items,meta);
+    }
+  };
   const isInbox=id=>!all.has(id)&&designs.list().some(item=>item.id===id);
   const aliasFor=file=>{
     const id=[...all.values()].find(row=>row.file===path.resolve(file))?.id;

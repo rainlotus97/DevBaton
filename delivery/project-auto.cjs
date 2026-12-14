@@ -4,7 +4,7 @@ const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 const { git } = require('./git.cjs');
-const { parseGitRemote } = require('./git-config.cjs');
+const { parseGitRemote, normalizeRemoteUrl, readOriginIdentitySync } = require('./git-config.cjs');
 const { requireThat, writeAtomic } = require('./protocol.cjs');
 
 const execFileAsync = promisify(execFile);
@@ -150,10 +150,23 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const id = options.id || slugId(path.basename(dir), takenIds);
   requireThat(/^[a-zA-Z][\w-]{0,31}$/.test(id), '项目代号必须使用英文开头，最长 32 位');
 
-  const existing = existingProjects.find(p => {
+  const originIdentity = readOriginIdentitySync(dir)
+    || (gitInfo.repository ? normalizeRemoteUrl(gitInfo.repository) : null);
+
+  let matchedByOrigin = false;
+  let existing = existingProjects.find(p => {
     if (!p?.repo) return false;
     try { return fs.realpathSync.native(p.repo) === dir; } catch { return false; }
   });
+  if (!existing && originIdentity) {
+    existing = existingProjects.find(p => {
+      const candidateOrigin = (p?.repo && readOriginIdentitySync(p.repo, p.github?.remote || 'origin'))
+        || (p?.github?.repository && normalizeRemoteUrl(p.github.repository))
+        || null;
+      return candidateOrigin === originIdentity;
+    });
+    if (existing) matchedByOrigin = true;
+  }
 
   let parsedRepo = gitInfo.repository;
   if (options.prUrl) parsedRepo = parseGitRemote(options.prUrl).repository;
@@ -189,7 +202,9 @@ async function detectProject(directory, existingProjects = [], options = {}) {
     directory: dir,
     id,
     label,
+    originIdentity,
     alreadyRegistered: existing ? existing.id : undefined,
+    matchedByOrigin,
     git: gitInfo,
     stack: { platform: stack.platform, stacks: stack.stacks },
     config
