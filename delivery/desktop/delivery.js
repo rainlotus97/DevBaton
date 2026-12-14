@@ -50,9 +50,33 @@ export function delivery({$,element,go,request,call,mac,tasks}){
   }
   function setup(p,testing){
     const box=element('details',''),head=element('div','','pageTitle');
-    box.append(element('summary',testing?'如何运行自动化测试？':'如何开启自动派发？'),head);
+    box.open=true;
+    box.append(element('summary',testing?'如何运行自动化测试？':'如何开启自动派发与模型配置？'),head);
     content.append(box);
     box.className='connectRunner';
+    const onboardForm=element('div','','pickActions');
+    const dirInput=document.createElement('input');
+    dirInput.placeholder=mac?'本地 Git 仓库绝对路径，如 /Users/me/repo':'本地 Git 仓库绝对路径，如 C:\\work\\repo';
+    dirInput.style.minWidth='260px';
+    const onboardMsg=element('small','');
+    const onboardBtn=button('立即接入并启动',async()=>{
+      const directory=dirInput.value.trim();
+      if(!directory){onboardMsg.textContent='请先填写本地 Git 仓库绝对路径。';dirInput.focus();return;}
+      onboardBtn.disabled=true;
+      onboardMsg.textContent='正在检测仓库并启动执行服务…';
+      try{
+        const res=await request('/onboard-project',{directory,apply:true,start:true});
+        onboardMsg.textContent=res.alreadyRegistered?'该仓库已接入（'+res.projectId+'），正在切换…':'已接入并启动执行服务（'+res.projectId+'），正在刷新…';
+        $('refresh').click();
+        setTimeout(()=>go(testing?'tests':'plan',res.projectId),400);
+      }catch(e){
+        onboardMsg.textContent=e.message;
+      }finally{
+        onboardBtn.disabled=false;
+      }
+    },'primary');
+    onboardForm.append(dirInput,onboardBtn,onboardMsg);
+    box.append(onboardForm);
     const project=JSON.stringify({projectId:p.id});
     const btn=copyAction(box,'复制接入指令',()=>[
       '请为当前业务仓库准备 DevBaton 执行服务。来源项目 '+project+'。',

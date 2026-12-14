@@ -326,7 +326,7 @@ function setup(data){
   document.body.classList.toggle('full',standalone&&!focused);
   $('expand').hidden=!(focused&&(!embedded||data.workflowUrl));
   $('project').hidden=focused||standalone;
-  $('openBindings').hidden=embedded||pairedKey!==null||focused;
+  $('openBindings').hidden=embedded||pairedKey!==null;
   const active=projects.find(p=>p.id===scoped)||(projects.length===1?projects[0]:null);
   if(!mode&&canWorkbench(active))mode='workbench';
   if(focused&&embedded&&data.workflowUrl){

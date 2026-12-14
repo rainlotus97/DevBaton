@@ -217,6 +217,10 @@ function bridge(registry,port=address.port){
           const payload=await body(req);
           return send(res,200,require('./desktop/case-results.cjs').handleCaseResults(payload,registry.caseResultsRoot));
         }
+        if(own&&route==='/onboard-project'){
+          const payload=await body(req);
+          return send(res,200,await require('./project-auto.cjs').onboardProject(registry,payload));
+        }
         if(route==='/inbox/project')return send(res,200,registry.manage(await body(req)));
         if(route==='/inbox/svg'){
           const {projectId,collection,name,svg,binding}=await body(req);

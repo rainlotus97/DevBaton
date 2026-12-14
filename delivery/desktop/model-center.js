@@ -213,7 +213,14 @@ export function modelCenter({$,element,request}){
         list.append(chip);
       }
       body.hidden=false;
-      if(!result.editable)show('当前项目仅供查看，接入执行服务后可修改。');
+      if(!result.editable){
+        status.replaceChildren(document.createTextNode('当前为独立收集项目，接入执行服务后可修改。 '));
+        const goSetup=element('button','去接入执行服务 →','subtle');
+        goSetup.type='button';
+        goSetup.onclick=()=>{panel.close();$('planNav')?.click();};
+        status.append(goSetup);
+        status.classList.remove('danger');
+      }
       else show(write?'已保存，下次新运行生效。':'适用于下次新运行。');
     }catch(e){
       if(ticket===serial&&panel.open)show(e.message||'读取失败，请重新加载。',true);
