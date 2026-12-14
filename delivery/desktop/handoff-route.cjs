@@ -40,14 +40,18 @@ async function handleHandoffRoute(registry, payload) {
 
   requireThat(typeof projectId === 'string' && projectId, '请先选择项目');
   const project = await registry.resolve(projectId);
-  const repoDir = project.info?.repo;
+  let repoDir = project.info?.repo;
+  if (!repoDir && registry.bindings) {
+    const bound = [...registry.bindings.list(), ...registry.bindings.automatic()].find(b => b.projectId === projectId);
+    if (bound?.directory) repoDir = bound.directory;
+  }
   const history = store ? store.list() : { imports: [], exports: [] };
 
   if (action === 'inspect') {
-    if (!repoDir || project.info?.profile === 'inbox') {
+    if (!repoDir) {
       return {
         supported: false,
-        reason: '独立项目未关联本地 Git 仓库，仅 Git 仓库项目支持跨设备交接',
+        reason: '当前项目未关联本地 Git 仓库目录，请先在「目录绑定」绑定本地仓库',
         activeLan: summarizeLan(activeLan),
         history
       };
@@ -78,7 +82,7 @@ async function handleHandoffRoute(registry, payload) {
     }
   }
 
-  requireThat(typeof repoDir === 'string' && repoDir && project.info?.profile !== 'inbox',
+  requireThat(typeof repoDir === 'string' && repoDir,
     '当前项目未关联本地 Git 仓库，无法执行跨设备交接');
 
   if (action === 'share_lan') {
