@@ -28,12 +28,7 @@ kbd{font:12px Menlo,monospace;border:1px solid var(--line);border-radius:5px;pad
 .badge{display:inline-block;background:var(--bg);color:var(--muted);padding:4px 9px;font-size:12px;border-radius:6px;white-space:nowrap;font-weight:550}
 .openDelivery{color:var(--green);text-decoration:none;padding:7px 6px}
 .openDelivery:hover{text-decoration:underline}
-#newName,#newRepo,#commandSearch{width:100%}
-#newProject{width:min(480px,95%);padding:clamp(14px,4vw,24px)}
-#newProject p{color:var(--muted);font-size:13px;margin:4px 0 6px}
-#newLocal{display:grid;gap:8px}
-#newLocal label{font-size:13px;font-weight:550;margin-top:4px}
-#newLocal footer{margin-top:8px}
+#newName,#commandSearch{width:100%}
 #newError{flex:1}
 dialog header [data-close]{margin-left:auto;flex:none}
 #commands,#uiKit{width:min(94vw,640px);max-height:90vh;padding:clamp(12px,3vw,22px)}
@@ -410,10 +405,10 @@ button.uf-select[aria-expanded=true]{outline-color:var(--line)}
 @media(prefers-reduced-motion:no-preference){
   #modelCenter[open]{animation:fade .16s ease-out}
 }
-.full.unifiedMode main{max-width:none;padding:0}
+.full.unifiedMode main{max-width:none;padding:12px}
 #unifiedWorkbench{margin-top:0}
-#unifiedFrame{display:block;width:100%;height:100dvh;min-height:560px;border:0;border-radius:0;background:var(--paper)}
-@media(max-width:920px){#unifiedFrame{height:calc(100dvh - 104px);min-height:460px}}
+#unifiedFrame{display:block;width:100%;height:calc(100vh - 24px);min-height:560px;border:1px solid var(--line);border-radius:14px;background:var(--paper)}
+@media(max-width:920px){#unifiedFrame{height:calc(100vh - 116px);min-height:460px}}
 
 /* Native MCP App embedded unified workbench (mirrors the web workbench inside CSP). */
 #mcpWorkbench{display:grid;gap:12px}

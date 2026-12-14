@@ -197,7 +197,7 @@ async function main() {
     const logfile = path.join(config.state, 'manager.log');
     const log = fs.openSync(logfile, 'a', 0o600);
     const child = fork(__filename, ['serve', '-c', filename], {
-      detached: true, windowsHide: true, stdio: ['ignore', log, log, 'ipc']
+      detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
     });
     fs.closeSync(log);
     await new Promise((resolve, reject) => {

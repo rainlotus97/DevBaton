@@ -249,7 +249,22 @@ async function main(){
   const file=values.registry||process.env.UIFORGE_PROJECTS||defaultFile;
   if(mode==='down')return require('./desktop/service.cjs').manage(mode,file);
   const registry=projects(file);
-  if(mode==='up')return require('./desktop/service.cjs').manage(mode,file);
+  if(mode==='up'){
+    await require('./desktop/service.cjs').manage(mode,file);
+    const managedFile=path.join(registry.root,'managed-projects.json');
+    if(fs.existsSync(managedFile)){
+      try{
+        const saved=JSON.parse(fs.readFileSync(managedFile,'utf8'));
+        const cli=path.join(__dirname,'cli.cjs');
+        for(const row of saved.projects||[]){
+          const cfg=row?.config&&path.resolve(registry.root,row.config);
+          if(!cfg||!fs.existsSync(cfg))continue;
+          try{require('node:child_process').execFileSync(process.execPath,[cli,'up','-c',cfg],{stdio:'ignore',timeout:20000});}catch{}
+        }
+      }catch{}
+    }
+    return;
+  }
   if(values.document)requireThat(mode==='call' && ['compose_brief','design_turn'].includes(name),'只有本地创建或补充需求时可使用 --document');
   if(mode==='stdio')return stdio(registry);
   if(mode==='serve'){
