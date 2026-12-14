@@ -8,6 +8,7 @@ export function sections({$,element,request,refresh,choose,forget}){
   let removing;
   function create(){
     $('newName').value='';
+    if($('newRepo'))$('newRepo').value='';
     $('newError').textContent='';
     $('newProject').showModal();
     $('newName').focus();
@@ -19,10 +20,19 @@ export function sections({$,element,request,refresh,choose,forget}){
     if(form.inert)return;
     form.inert=true;
     try{
-      const {project}=await request('/inbox/project',{action:'create',label:$('newName').value});
-      await refresh();
-      $('newProject').close();
-      choose(project.id);
+      const directory=$('newRepo')?.value.trim();
+      if(directory){
+        $('newError').textContent='正在检测仓库并启动执行服务…';
+        const res=await request('/onboard-project',{directory,label:$('newName').value.trim(),apply:true,start:true});
+        await refresh();
+        $('newProject').close();
+        choose(res.projectId);
+      }else{
+        const {project}=await request('/inbox/project',{action:'create',label:$('newName').value});
+        await refresh();
+        $('newProject').close();
+        choose(project.id);
+      }
     }catch(e){$('newError').textContent=e.message;}
     finally{form.inert=false;}
   };
@@ -58,7 +68,7 @@ export function sections({$,element,request,refresh,choose,forget}){
       for(const p of rows){
         const row=element('div','','deletedRow');
         const label=element('div',p.label);
-        label.append(element('small',new Date(p.removed).toLocaleString('zh-CN')+' · '+p.id));
+        label.append(element('small',new Date(p.removed).toLocaleString('zh-CN')+(p.profile==='inbox'?' · 独立项目':' · 执行项目')));
         const button=action('恢复',async()=>{
           button.disabled=true;
           try{

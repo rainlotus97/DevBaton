@@ -113,8 +113,8 @@ function collections(root, reserved) {
     try {
       db.exec('BEGIN IMMEDIATE');
       if (action==='create') {
-        projectId='svg-'+randomUUID().replaceAll('-','').slice(0,16);
-        requireThat(!reserved.has(projectId),'请重新创建设计项目');
+        projectId='proj-'+randomUUID().replaceAll('-','').slice(0,16);
+        requireThat(!reserved.has(projectId),'请重新创建项目');
         db.prepare('INSERT INTO design_projects(id,label) VALUES (?,?)').run(projectId,label);
       } else {
         const existing=read(db,projectId,action==='restore');
@@ -128,7 +128,7 @@ function collections(root, reserved) {
     } finally { db.close(); }
   }
   function resolve(id) {
-    requireThat(typeof id==='string' && /^svg-[a-f0-9]{16}$/.test(id) && fs.existsSync(filename),
+    requireThat(typeof id==='string' && /^(?:svg|proj)-[a-f0-9]{16}$/.test(id) && fs.existsSync(filename),
       '请明确指定已注册的 projectId');
     const db=open();
     let item;

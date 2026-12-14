@@ -184,9 +184,11 @@ async function detectProject(directory, existingProjects = [], options = {}) {
     port,
     modelCenter: true,
     defaultAgent: 'developer',
+    qaAgent: 'qa',
     reviewAgent: 'reviewer',
     agents: {
       developer: { provider: 'codex', role: 'developer' },
+      qa: { provider: 'codex', role: 'qa' },
       reviewer: { provider: 'codex', role: 'review' }
     },
     requiredChecks: stack.requiredChecks,
@@ -238,6 +240,9 @@ async function onboardProject(registry, args = {}) {
   const config = { ...detected.config, state: stateDir };
   writeAtomic(configFile, JSON.stringify(config, null, 2) + '\n');
   const registered = registry.registerManaged({ id: detected.id, label: detected.label, file: configFile });
+  if (registry.bindings) {
+    try { registry.bindings.set({ directory: detected.directory, projectId: registered.id }); } catch {}
+  }
 
   let started = false;
   if (args.start === true) {

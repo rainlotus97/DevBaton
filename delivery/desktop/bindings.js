@@ -24,7 +24,9 @@ export function enableBindings($,element,initial,mac){
   function render(confirming){
     $('bindingCount').textContent='已绑定目录 · '+rows.length;
     $('bindingList').replaceChildren(...rows.map(({directory,projectId,label,automatic})=>{
-      const row=element('div','','row'),info=element('div',label?label+' · '+projectId:projectId);
+      const matched=projects.find(p=>p.id===projectId);
+      const kind=matched?.profile==='inbox'?'独立项目':'执行项目';
+      const row=element('div','','row'),info=element('div',(label||projectId)+'（'+kind+'）');
       if(automatic)info.append(element('span','自动','automatic'));
       info.append(element('small',directory));
       const confirm=directory===confirming;
@@ -60,7 +62,7 @@ export function enableBindings($,element,initial,mac){
         saved='已解除手动绑定，恢复自动匹配。';
       }
       project.replaceChildren(new Option('选择项目',''),...choices.map(p=>new Option(
-        p.label+' · '+p.id+(p.profile==='inbox'?'（独立收集）':'')+(p.online?'':'（离线）'),p.id)));
+        p.label+(p.profile==='inbox'?'（独立项目）':'（执行项目）')+(p.online?'':'（离线）'),p.id)));
       choose(field.value,rows.find(r=>r.directory===field.value)?.projectId);
       $('saveBinding').disabled=!choices.length;
       render();

@@ -15,7 +15,7 @@ function initialRoles(config){
   const modes={};
   for(const [role,name] of Object.entries(names)){
     const agent=config.agents?.[name];
-    modes[role]=!agent?(role==='planner'?'cli':'unbound'):['codex','claude'].includes(agent.provider)?'cli':'custom';
+    modes[role]=!agent?((role==='planner'||role==='qa')?'cli':'unbound'):['codex','claude'].includes(agent.provider)?'cli':'custom';
     if(config.agents?.[name]?.provider==='claude')roles[role].provider='claude';
   }
   Object.defineProperty(roles,'modes',{value:modes});
