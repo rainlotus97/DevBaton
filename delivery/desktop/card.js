@@ -4,7 +4,7 @@ import {enableBindings} from './bindings.js';
 import {workbench} from './workbench.js';
 import {kinds,taskRecords,taskHandoff} from './task-records.js';
 import {createMcpWorkbench} from './mcp-workbench.js';
-import {getLang,setLang,applyStaticLabels} from './ui/i18n.js';
+import {getLang,setLang,applyStaticLabels,bi} from './ui/i18n.js';
 
 const $=id=>document.getElementById(id);
 const element=(tag,value,cls='')=>{
@@ -927,6 +927,9 @@ function setupLang(){
     const radio=picker.querySelector('input[value="'+lang+'"]');
     if(radio)radio.checked=true;
     applyStaticLabels(document);
+    $('capture').textContent=bi('收集 SVG · ','Capture SVG · ')+captureKey;
+    $('caseInput').placeholder=bi('粘贴用例 JSON 或打开文件','Paste case JSON or open a file');
+    document.title=bi('DevBaton · 交付工作台','DevBaton · Delivery Workbench');
   }
   apply(getLang());
   picker.onchange=e=>{

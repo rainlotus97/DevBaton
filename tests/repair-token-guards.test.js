@@ -341,24 +341,24 @@ test('testing and qa-report batch all failed QA cases in one pass', async t => {
     });
     srv.listen(Number(process.argv[2]), '127.0.0.1');
   `);
+  const qaScript = `console.log(JSON.stringify({
+    type: 'item.completed',
+    item: {
+      type: 'agent_message',
+      text: JSON.stringify({
+        status: 'FAIL', caseId: 'c1', summary: 'multiple gaps',
+        cases: [
+          { id: 'c1', status: 'FAIL', lastControl: 'k1', reason: 'gap 1' },
+          { id: 'c2', status: 'PASS', lastControl: 'k2', reason: 'ok' },
+          { id: 'c3', status: 'FAIL', lastControl: 'k3', reason: 'gap 3' }
+        ]
+      })
+    }
+  }));`;
   const fakeQa = path.join(root, 'qa.cjs');
-  fs.writeFileSync(fakeQa, `#!${process.execPath}
-    console.log(JSON.stringify({
-      type: 'item.completed',
-      item: {
-        type: 'agent_message',
-        text: JSON.stringify({
-          status: 'FAIL', caseId: 'c1', summary: 'multiple gaps',
-          cases: [
-            { id: 'c1', status: 'FAIL', lastControl: 'k1', reason: 'gap 1' },
-            { id: 'c2', status: 'PASS', lastControl: 'k2', reason: 'ok' },
-            { id: 'c3', status: 'FAIL', lastControl: 'k3', reason: 'gap 3' }
-          ]
-        })
-      }
-    }));
-  `);
+  fs.writeFileSync(fakeQa, `#!${process.execPath}\n${qaScript}\n`);
   fs.chmodSync(fakeQa, 0o755);
+  if (process.platform === 'win32') fs.writeFileSync(path.join(repo, 'exec'), qaScript + '\n');
   await g('add', '.');
   await g('commit', '-m', 'base');
   const candidateSha = await g('rev-parse', 'HEAD');
@@ -367,7 +367,7 @@ test('testing and qa-report batch all failed QA cases in one pass', async t => {
   const store = traceFixture(t);
   const config = {
     project: 'proj', platform: 'web', repo, state,
-    agents: { qa: { provider: 'codex', role: 'qa', command: fakeQa, args: [], readOnly: true } },
+    agents: { qa: { provider: 'codex', role: 'qa', command: process.platform === 'win32' ? process.execPath : fakeQa, args: [], readOnly: true } },
     qaAgent: 'qa',
     checks: { functional: { mode: 'web', start: ['node', 'web.cjs', '{port}'], origin: 'http://127.0.0.1:49123' } }
   };

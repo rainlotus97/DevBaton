@@ -16,11 +16,13 @@ async function verify() {
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uiforge-workspace-'));
+  const gitConfig = path.join(root, '.gitconfig');
+  fs.writeFileSync(gitConfig, '');
   const out = path.resolve(__dirname, '../../reports/workspace');
   fs.mkdirSync(out, { recursive: true });
   const server = spawn(process.execPath, [path.join(__dirname, 'run-demo.cjs'), '--workspace', '--port', String(port)], {
     env: { ...process.env, UI_FORGE_DEMO_DIR: path.join(root, 'demo'), UI_FORGE_STORE_DIR: path.join(root, 'store'),
-      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_ALLOW_PROTOCOL: 'file' },
+      GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: gitConfig, GIT_ALLOW_PROTOCOL: 'file' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   let log = '', browser, page;

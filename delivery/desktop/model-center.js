@@ -1,7 +1,10 @@
+const bi=(zh,en)=>typeof document!=='undefined'&&document.documentElement?.lang==='en'?en:zh;
+
 // Role preferences are scoped to the project and snapshotted by a new run.
 // Only the desktop service may discover CLIs or persist the configuration.
 const defaults={planner:'high',developer:'medium',qa:'high',review:'high'};
 const providers={codex:'Codex',claude:'Claude'};
+const levelLabel=key=>({low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
 const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
 
 export function createCatalogState(){
@@ -49,16 +52,18 @@ export function modelCenter({$,element,request}){
     const allowed=allowedEfforts(catalog,provider.value,model.value);
     const values=allowed.includes(current)?allowed:[...allowed,current];
     if([...effort.options].map(o=>o.value).join()!==values.join()){
-      effort.replaceChildren(...values.map(key=>new Option(levels[key]||key,key)));
+      effort.replaceChildren(...values.map(key=>new Option(levelLabel(key),key)));
+    }else{
+      for(const opt of effort.options)opt.textContent=levelLabel(opt.value);
     }
     effort.value=current;
     if(model.dataset.ufList!=='catalog-'+provider.value)model.setAttribute('list','catalog-'+provider.value);
     field.invalid=!allowed.includes(current);
     if(field.hint){
       const example=!model.value && catalog[provider.value]?.models.find(row=>row.efforts?.length);
-      const strengths=values=>values.map(k=>levels[k]||k).join(' / ');
-      field.hint.textContent=info?.efforts?.length?'支持 '+strengths(allowed):
-        example?'例如 '+example.id+' 支持 '+strengths(example.efforts):'';
+      const strengths=values=>values.map(k=>levelLabel(k)).join(' / ');
+      field.hint.textContent=info?.efforts?.length?bi('支持 ','Supports ')+strengths(allowed):
+        example?bi('例如 ','e.g. ')+example.id+bi(' 支持 ',' supports ')+strengths(example.efforts):'';
     }
   }
   function rowData({model,provider,effort}){
@@ -66,7 +71,9 @@ export function modelCenter({$,element,request}){
   }
   function updateOrder(field){
     field.order.textContent=field.entries.map(e=>e.model.value||'…').join(' → ');
-    field.label.textContent=field.entries.length?'备用顺序 · ':'添加备用模型';
+    field.label.textContent=field.entries.length?bi('备用顺序 · ','Fallbacks · '):bi('添加备用模型','Add fallback models');
+    if(field.bindText)field.bindText.textContent=bi('使用 CLI 替代项目接力','Use CLI instead of project relay');
+    if(field.add)field.add.textContent=bi('＋ 备用模型','+ Fallback model');
   }
   function setFallbacks(field,items){
     const {role,list}=field;
@@ -112,13 +119,14 @@ export function modelCenter({$,element,request}){
     const label=element('label','','binding');
     const binding=element('input','');
     binding.type='checkbox';binding.dataset.testid='models.'+role+'.bind';
-    label.append(binding,'使用 CLI 替代项目接力');
+    const bindText=document.createTextNode(bi('使用 CLI 替代项目接力','Use CLI instead of project relay'));
+    label.append(binding,bindText);
     const detail=element('details','','fallback'),summary=element('summary','');
     const order=element('span',''),caption=element('span',''),hint=element('small','','modelNote');
     hint.dataset.testid='models.'+role+'.options';
     order.dataset.testid='models.'+role+'.fallbackOrder';
     summary.append(caption,order);
-    const add=element('button','＋ 备用模型','subtle'),list=element('div','');
+    const add=element('button',bi('＋ 备用模型','+ Fallback model'),'subtle'),list=element('div','');
     add.type='button';add.dataset.testid='models.'+role+'.add';
     add.onclick=()=>{
       setFallbacks(field,[...field.entries.map(rowData),{provider:field.provider.value,model:'',effort:defaults[role]}]);
@@ -126,7 +134,7 @@ export function modelCenter({$,element,request}){
     };
     detail.append(summary,list,add);
     model.closest('.modelRow').after(label,hint,detail);
-    Object.assign(field,{binding,detail,list,order,label:caption,entries:[],hint});
+    Object.assign(field,{binding,bindText,add,detail,list,order,label:caption,entries:[],hint});
   }
   function populate(roles){
     for(const field of controls){
@@ -165,7 +173,7 @@ export function modelCenter({$,element,request}){
       const discoveredCount=catalogState.get()[provider.value]?.models?.length||0;
       binding.disabled=disabled;
       provider.disabled=model.disabled=effort.disabled=disabled||!active;
-      model.placeholder=active?(discoveredCount?'选择模型（已获取 '+discoveredCount+' 个）':'CLI 默认'):mode==='unbound'?'当前会话':'项目接力';
+      model.placeholder=active?(discoveredCount?bi('选择模型（已获取 '+discoveredCount+' 个）','Select model ('+discoveredCount+' found)'):bi('CLI 默认','CLI default')):mode==='unbound'?bi('当前会话','Current session'):bi('项目接力','Project relay');
       detail.hidden=!active;
       for(const node of detail.querySelectorAll('button,input,select'))node.disabled=disabled;
       detail.lastElementChild.disabled=disabled||field.entries.length>=12;
@@ -179,7 +187,7 @@ export function modelCenter({$,element,request}){
     }
     window.UIForgeSelect.refresh();
     lock(false);
-    show(save.disabled?'适用于下次新运行。':'有未保存的更改。');
+    show(save.disabled?bi('适用于下次新运行。','Applies to future runs.'):bi('有未保存的更改。','Unsaved changes.'));
   }
   body.oninput=change;
   reset.onclick=()=>{populate();change();};
@@ -197,7 +205,7 @@ export function modelCenter({$,element,request}){
     const payload={projectId:project.id};
     if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
     lock(true);
-    show(write?'正在保存…':'正在读取项目配置…');
+    show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
     try{
       const result=await request('/model-center',payload);
       if(ticket!==serial||!panel.open)return;
@@ -208,22 +216,22 @@ export function modelCenter({$,element,request}){
       for(const item of result.providers){
         if(!Object.hasOwn(providers,item.id))continue;
         const chip=element('span','',item.installed?'installed':'');
-        chip.append(element('b',providers[item.id]),element('small',item.installed?'已安装 '+(item.version||''):'未安装'));
+        chip.append(element('b',providers[item.id]),element('small',item.installed?bi('已安装 ','Installed ')+(item.version||''):bi('未安装','Not installed')));
         chip.lastElementChild.dataset.cli=item.id;
         list.append(chip);
       }
       body.hidden=false;
       if(!result.editable){
-        status.replaceChildren(document.createTextNode('当前为独立收集项目，接入执行服务后可修改。 '));
-        const goSetup=element('button','去接入执行服务 →','subtle');
+        status.replaceChildren(document.createTextNode(bi('当前为独立收集项目，接入执行服务后可修改。 ','Standalone project. Connect a runner to edit. ')));
+        const goSetup=element('button',bi('去接入执行服务 →','Connect runner →'),'subtle');
         goSetup.type='button';
         goSetup.onclick=()=>{panel.close();$('openBindings')?.click();};
         status.append(goSetup);
         status.classList.remove('danger');
       }
-      else show(write?'已保存，下次新运行生效。':'适用于下次新运行。');
+      else show(write?bi('已保存，下次新运行生效。','Saved for future runs.'):bi('适用于下次新运行。','Applies to future runs.'));
     }catch(e){
-      if(ticket===serial&&panel.open)show(e.message||'读取失败，请重新加载。',true);
+      if(ticket===serial&&panel.open)show(e.message||bi('读取失败，请重新加载。','Load failed. Please reload.'),true);
     }finally{
       if(ticket===serial){saving=false;lock(false);}
     }
@@ -233,7 +241,7 @@ export function modelCenter({$,element,request}){
     const output=$('modelsCatalog');
     const button=$('modelsDiscover');
     button.disabled=true;
-    output.textContent='检测中…';
+    output.textContent=bi('检测中…','Inspecting…');
     try{
       const data=await request('/model-center',{projectId:project.id,catalog:true});
       if(ticket!==serial||!panel.open)return;
@@ -245,25 +253,25 @@ export function modelCenter({$,element,request}){
         const chip=$('modelsProviders').querySelector('[data-cli="'+id+'"]');
         if(chip){
           const diag=provider.diagnostic?.code;
-          chip.textContent=diag==='AUTH'?(provider.authSource==='none'?'未登录':'凭据失效')
-            :diag==='QUOTA'?'额度不足'
-            :diag==='RATE_LIMIT'?'限流中'
-            :diag==='NETWORK'?'连接失败'
-            :provider.loggedIn===true?('已登录'+(provider.endpointHost?' · '+provider.endpointHost:provider.authSource==='api'?' · API':provider.authSource==='chatgpt'?' · ChatGPT':''))
-            :provider.loggedIn===false?'未登录':'状态未知';
+          chip.textContent=diag==='AUTH'?(provider.authSource==='none'?bi('未登录','Signed out'):bi('凭据失效','Invalid auth'))
+            :diag==='QUOTA'?bi('额度不足','Quota exceeded')
+            :diag==='RATE_LIMIT'?bi('限流中','Rate limited')
+            :diag==='NETWORK'?bi('连接失败','Network error')
+            :provider.loggedIn===true?(bi('已登录','Signed in')+(provider.endpointHost?' · '+provider.endpointHost:provider.authSource==='api'?' · API':provider.authSource==='chatgpt'?' · ChatGPT':''))
+            :provider.loggedIn===false?bi('未登录','Signed out'):bi('状态未知','Unknown');
         }
       }
-      const summary=(name,row)=>name+' '+row.models.length+' 个模型'+(row.diagnostic?.message?'（'+row.diagnostic.message+'）':'');
+      const summary=(name,row)=>name+' '+row.models.length+bi(' 个模型',' models')+(row.diagnostic?.message?' ('+row.diagnostic.message+')':'');
       output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude);
       window.UIForgeSelect.refresh();
       change();
-    }catch(e){if(ticket===serial)output.textContent='检测失败，可手动填写';}
+    }catch(e){if(ticket===serial)output.textContent=bi('检测失败，可手动填写','Inspection failed; type a model ID');}
     finally{if(ticket===serial)button.disabled=false;}
   };
   reload.onclick=()=>sync();
   save.onclick=()=>{
     if(controls.some(field=>!field.detail.hidden&&[field,...field.entries].some(item=>item.invalid)))
-      return show('当前模型不支持所选推理强度，请重新选择。',true);
+      return show(bi('当前模型不支持所选推理强度，请重新选择。','Selected effort is not supported by this model.'),true);
     sync(true);
   };
   open.onclick=()=>{
@@ -273,7 +281,7 @@ export function modelCenter({$,element,request}){
       for(const id of Object.keys(providers)){
         $('catalog-'+id).replaceChildren();
       }
-    $('modelsCatalog').textContent='点击「一键获取模型」读取当前环境可用模型';
+    $('modelsCatalog').textContent=bi('点击「一键获取模型」读取当前环境可用模型','Click "Discover Models" to inspect locally available CLI models');
     body.hidden=true;
     $('modelsProject').textContent=project.label||project.id;
     panel.showModal();

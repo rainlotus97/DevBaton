@@ -71,7 +71,7 @@ async function sandbox(t) {
         fs.writeFileSync(path.join(dir, current.id + '.stop'), 'stop');
         for (let i = 0; i < 50 && fs.existsSync(marker); i++) await delay(40);
       }
-    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+    } finally { fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
   });
   return { dir, marker, record, checkout, origin, endpoint, port };
 }

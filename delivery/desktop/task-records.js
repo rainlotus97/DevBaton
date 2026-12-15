@@ -1,14 +1,18 @@
+import { bi, formatDate, labelProgress } from './ui/i18n.js';
+
 export const kinds={task:'任务',ui:'UI 改动',bug:'Bug 修复',tech:'技术改动'};
+const kindLabel=k=>({task:bi('任务','Task'),ui:bi('UI 改动','UI Change'),bug:bi('Bug 修复','Bug Fix'),tech:bi('技术改动','Tech')})[k]||k;
 const states={open:'待处理',doing:'进行中',verify:'待验收',done:'已完成'};
 const purposes={auto:'自动',page:'页面',component:'组件',existing:'已有'};
-const date=value=>value?new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
-const stamp=item=>[item.createdAt&&'创建 '+date(item.createdAt),item.updatedAt&&item.updatedAt!==item.createdAt&&'更新 '+date(item.updatedAt)].filter(Boolean).join(' · ');
+const purposeLabel=p=>({auto:bi('自动','Auto'),page:bi('页面','Page'),component:bi('组件','Component'),existing:bi('已有','Existing')})[p]||p;
+const date=value=>formatDate(value);
+const stamp=item=>[item.createdAt&&bi('创建 ','Created ')+date(item.createdAt),item.updatedAt&&item.updatedAt!==item.createdAt&&bi('更新 ','Updated ')+date(item.updatedAt)].filter(Boolean).join(' · ');
 
 export function taskHandoff(projectId,{taskId,version,kind}){
   const selection={projectId,taskId,version,mode:kind};
   const text='请用 DevBaton task 获取 '+JSON.stringify({projectId,action:'get',taskId})+
     ' 的最新记录。交接时为 v'+version+'，先核对进度和验收反馈，继续处理这一个任务，不新建需求。未经确认暂不开工或发布。';
-  return {selection,receipt:{taskId,text,state:'已保存，复制指令到当前对话继续。'}};
+  return {selection,receipt:{taskId,text,state:bi('已保存，复制指令到当前对话继续。','Saved. Copy prompt to continue in chat.')}};
 }
 
 export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
@@ -22,17 +26,24 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
     result.classList.toggle('danger',error);
     result.textContent=text;
   }
+  function syncStatusOptions(){
+    for(const select of [$('taskStatus'),$('taskFilter')]){
+      for(const opt of select.options){
+        if(opt.value)opt.textContent=labelProgress(opt.value);
+      }
+    }
+  }
   function screen(detail){
     $('taskDetail').hidden=$('taskTimeline').hidden=$('backTasks').hidden=!detail;
     $('taskBrowser').hidden=detail;
     $('taskPrompt').hidden=true;
-    $('taskHeading').textContent=detail?'任务详情':'任务记录';
+    $('taskHeading').textContent=detail?bi('任务详情','Task Details'):bi('任务记录','Task Records');
     dialog.scrollTop=0;
   }
   // A slow search must never replace a detail view or results from a new project.
   async function read(args,render){
     const token=++serial;
-    notify('读取中…');
+    notify(bi('读取中…','Loading…'));
     try{
       const data=await call('task',{projectId,...args});
       if(token!==serial||!dialog.open)return;
@@ -51,14 +62,14 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
       for(const item of items){
         const button=element('button','');
         button.dataset.taskId=item.taskId;
-        const info=element('small',[item.taskId,kinds[item.kind],stamp(item)].filter(Boolean).join(' · '));
-        info.append(element('span',states[item.status]));
+        const info=element('small',[item.taskId,kindLabel(item.kind),stamp(item)].filter(Boolean).join(' · '));
+        info.append(element('span',labelProgress(item.status)));
         button.append(element('b',item.title||item.taskId),info);
         button.onclick=()=>get(item.taskId);
         $('taskList').append(button);
       }
-      $('taskTotal').textContent=!total?(query||status?'没有匹配的任务':'暂无任务，选择「单任务」即可创建。'):
-        total>items.length?'显示前 '+items.length+' 条，共 '+total+' 条，可搜索编号。':'共 '+total+' 条';
+      $('taskTotal').textContent=!total?(query||status?bi('没有匹配的任务','No matching tasks'):bi('暂无任务，选择「单任务」即可创建。','No tasks yet. Create a single task to start.')):
+        total>items.length?bi('显示前 '+items.length+' 条，共 '+total+' 条，可搜索编号。','Showing '+items.length+' of '+total+'. Search by ID.'):bi('共 '+total+' 条',total+' total');
     });
   }
   function get(taskId){
@@ -68,23 +79,23 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
   function updateLabel(){
     const status=$('taskStatus').value;
     if(record.status==='verify'&&status==='doing'){
-      $('updateTask').textContent='打回修改';
-      $('taskMessage').placeholder='写下未通过的用例、实际表现和预期结果';
+      $('updateTask').textContent=bi('打回修改','Return Changes');
+      $('taskMessage').placeholder=bi('写下未通过的用例、实际表现和预期结果','Describe failed cases, actual vs expected behavior');
       return;
     }
-    $('updateTask').textContent=status===record.status?'追加反馈':status==='done'?'确认验收':status==='verify'?'提交验收':'保存进度';
-    $('taskMessage').placeholder=status==='done'?'填写验收结果（必填）':'补充反馈、进度或验收结果';
+    $('updateTask').textContent=status===record.status?bi('追加反馈','Add Note'):status==='done'?bi('确认验收','Accept'):status==='verify'?bi('提交验收','Submit for Review'):bi('保存进度','Save Progress');
+    $('taskMessage').placeholder=status==='done'?bi('填写验收结果（必填）','Acceptance result (required)'):bi('补充反馈、进度或验收结果','Add feedback, progress, or acceptance notes');
   }
   function detail(item){
     record=item;
     screen(true);
     $('taskTitle').textContent=item.title||item.taskId;
-    $('taskInfo').textContent=[item.taskId,'v'+item.version,kinds[item.kind],states[item.status],stamp(item)].filter(Boolean).join(' · ');
-    const designs=(item.designs||[]).map(d=>[d.name,d.id,purposes[d.use]].filter(Boolean).join(' · ')).join('\n');
+    $('taskInfo').textContent=[item.taskId,'v'+item.version,kindLabel(item.kind),labelProgress(item.status),stamp(item)].filter(Boolean).join(' · ');
+    const designs=(item.designs||[]).map(d=>[d.name,d.id,purposeLabel(d.use)].filter(Boolean).join(' · ')).join('\n');
     const runs=(item.runs||[]).map(run=>[run.id,run.phase,run.candidateSha?.slice(0,8)].filter(Boolean).join(' · ')).join('\n');
-    $('taskDescription').textContent=[item.briefId&&'需求 v'+item.briefVersion+' · '+item.briefId,
-      item.dependsOn?.length&&'前置任务 · '+item.dependsOn.join('、'),item.note!==item.title&&item.note,item.expected&&'预期结果\n'+item.expected,
-      designs&&'设计稿\n'+designs,item.draftId&&'关联草案 · '+item.draftId,runs&&'交付记录\n'+runs].filter(Boolean).join('\n\n');
+    $('taskDescription').textContent=[item.briefId&&bi('需求 v','Brief v')+item.briefVersion+' · '+item.briefId,
+      item.dependsOn?.length&&bi('前置任务 · ','Depends on · ')+item.dependsOn.join('、'),item.note!==item.title&&item.note,item.expected&&bi('预期结果\n','Expected\n')+item.expected,
+      designs&&bi('设计稿\n','Designs\n')+designs,item.draftId&&bi('关联草案 · ','Draft · ')+item.draftId,runs&&bi('交付记录\n','Runs\n')+runs].filter(Boolean).join('\n\n');
     $('taskDescription').hidden=!$('taskDescription').textContent;
     $('taskDescription').scrollTop=0;
     $('taskMessage').value='';
@@ -94,9 +105,9 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
     $('taskHistory').replaceChildren(...(item.history||[]).map((entry,i)=>{
       const row=element('li','');
       const back=entry.status==='doing'&&item.history[i-1]?.status==='verify';
-      row.append(element('small',['v'+entry.version,back?'↩ 打回修改':states[entry.status],date(entry.at)].filter(Boolean).join(' · '),back?'flowAlert':''));
-      row.append([entry.message||(entry.action==='create'?'创建任务':''),entry.expected&&'预期结果 · '+entry.expected,
-        entry.draftId&&'关联草案 · '+entry.draftId].filter(Boolean).join('\n'));
+      row.append(element('small',['v'+entry.version,back?bi('↩ 打回修改','↩ Returned'):labelProgress(entry.status),date(entry.at)].filter(Boolean).join(' · '),back?'flowAlert':''));
+      row.append([entry.message||(entry.action==='create'?bi('创建任务','Created'):''),entry.expected&&bi('预期结果 · ','Expected · ')+entry.expected,
+        entry.draftId&&bi('关联草案 · ','Draft · ')+entry.draftId].filter(Boolean).join('\n'));
       return row;
     }).reverse());
     $('taskHistory').scrollTop=0;
@@ -106,7 +117,7 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
     writing=true;
     lock(true);
     $('taskDetail').inert=$('backTasks').disabled=$('closeTasks').disabled=true;
-    notify('处理中…');
+    notify(bi('处理中…','Saving…'));
     try{await fn();}
     catch(e){notify(e.message,true);}
     finally{
@@ -119,19 +130,19 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
   $('updateTask').onclick=()=>{
     const status=$('taskStatus').value,message=$('taskMessage').value.trim();
     if(!message&&(status==='done'||status===record.status)){
-      notify(status==='done'?'请填写验收结果。':'请填写反馈或更改状态。',true);
+      notify(status==='done'?bi('请填写验收结果。','Acceptance note required.'):bi('请填写反馈或更改状态。','Enter feedback or change status.'),true);
       return $('taskMessage').focus();
     }
     write(async()=>{
       const {taskId,version}=record;
       detail(await call('task',{projectId,action:'update',taskId,version,status,message}));
       dialog.dataset.updated='true';
-      notify('已更新 · '+states[record.status]);
+      notify(bi('已更新 · ','Updated · ')+labelProgress(record.status));
     });
   };
   $('deliverTask').onclick=()=>write(async()=>{
     const {receipt,selection}=taskHandoff(projectId,record);
-    receipt.state='请复制指令到当前对话继续。';
+    receipt.state=bi('请复制指令到当前对话继续。','Copy prompt to continue in chat.');
     await deliver(receipt,selection);
     notify(receipt.state);
   });
@@ -140,13 +151,13 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
     const {receipt}=taskHandoff(projectId,record);
     try{
       await navigator.clipboard.writeText(receipt.text);
-      if(serial===token)notify('已复制，粘贴到当前对话继续。');
+      if(serial===token)notify(bi('已复制，粘贴到当前对话继续。','Copied. Paste into your chat.'));
     }catch{
       if(serial!==token)return;
       $('taskPrompt').value=receipt.text;
       $('taskPrompt').hidden=false;
       $('taskPrompt').select();
-      notify('按 '+copyKey+' 复制指令。');
+      notify(bi('按 ','Press ')+copyKey+bi(' 复制指令。',' to copy.'));
     }
   };
   $('taskSearch').oninput=()=>{
@@ -168,6 +179,7 @@ export function taskRecords({$,element,call,deliver,lock,copyKey,canDeliver}){
   return (project,taskId)=>{
     delete dialog.dataset.updated;
     projectId=project;
+    syncStatusOptions();
     $('taskSearch').value=$('taskFilter').value='';
     $('taskList').replaceChildren();
     $('taskTotal').textContent='';

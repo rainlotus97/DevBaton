@@ -108,11 +108,16 @@ small,.empty{color:var(--muted);font-size:12px}
 #manage button,#zoom button{padding:4px 8px;font-size:13px}
 #manage small{margin-right:auto}
 .danger{color:var(--red)}
-dialog{width:min(400px,95%);border:1px solid var(--line);border-radius:15px;background:var(--paper);color:var(--ink);padding:16px}
+dialog{width:min(420px,95%);border:1px solid var(--line);border-radius:16px;background:var(--paper);color:var(--ink);padding:20px;box-shadow:0 18px 60px var(--shadow)}
 dialog::backdrop{background:#0008}
-dialog h3{margin:0;font-size:16px;overflow-wrap:anywhere}
+dialog h3{margin:0;font-size:16px;font-weight:650;overflow-wrap:anywhere}
+dialog>header,dialog>form>header,dialog>#changeForm>header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;margin:0 0 14px;border-bottom:1px solid var(--line)}
+dialog .dlg-head-actions{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
+dialog .dlg-close{width:30px;height:30px;padding:0;display:grid;place-items:center;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);font-size:19px;line-height:1;flex:none;margin-left:auto}
+dialog .dlg-head-actions .dlg-close{margin-left:0}
+dialog .dlg-close:hover:not(:disabled){background:var(--tint);color:var(--ink)}
 dialog p{margin:10px 0;overflow-wrap:anywhere}
-dialog footer{justify-content:flex-end;margin-top:14px}
+dialog footer{justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 #editValue,#renameValue{width:100%;margin-top:4px}
 #editError{color:var(--red);overflow-wrap:anywhere}
 #changeList{max-height:115px;overflow:auto;font-size:13px;padding:8px 10px;margin:10px 0;background:var(--bg);border-radius:7px;overflow-wrap:anywhere}
@@ -243,7 +248,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </g>
 </svg></mark><strong>DevBaton</strong></div>
 <a href="/" target="_blank" rel="noopener" id="expand" hidden>完整工作台 ↗</a>
-<button id="switchProject" hidden aria-haspopup="dialog" title="切换或管理项目"><span id="projectInitial"></span><span id="projectName"></span><span aria-hidden="true">⌄</span></button>
+<button id="switchProject" hidden aria-haspopup="dialog" title="切换或管理项目" data-i18n-title="project.switch"><span id="projectInitial"></span><span id="projectName"></span><span id="projectChevron" aria-hidden="true"></span></button>
 <div id="workspaceNav" role="navigation" aria-label="主导航" hidden>
   <button id="home" data-view="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg><span data-i18n="nav.home">交付工作台</span></button>
   <button id="planNav" data-view="plan"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg><span data-i18n="nav.plan">任务编排</span></button>
@@ -367,186 +372,192 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </main>
 <dialog id="modelCenter" data-testid="models.panel" aria-labelledby="modelsHeading">
   <header>
-    <div><h3 id="modelsHeading">Agent 与模型</h3><small id="modelsProject"></small></div>
-    <button id="modelsReload" data-testid="models.reload" title="重新读取项目配置" aria-label="重新读取项目配置">
-      <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3.5 11A8.5 8.5 0 1 1 6 18M3.5 5v6H9"/></svg>
-    </button>
+    <div><h3 id="modelsHeading" data-i18n="dlg.models">Agent 与模型</h3><small id="modelsProject"></small></div>
+    <div class="dlg-head-actions">
+      <button id="modelsReload" data-testid="models.reload" title="重新读取项目配置" aria-label="重新读取项目配置" data-i18n-title="dlg.modelsReload" data-i18n-aria-label="dlg.modelsReload">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M3.5 11A8.5 8.5 0 1 1 6 18M3.5 5v6H9"/></svg>
+      </button>
+      <button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button>
+    </div>
   </header>
   <div id="modelsBody" hidden>
     <div id="modelsProviders"></div>
-    <div class="modelTools"><button type="button" id="modelsDiscover" data-testid="models.discover">一键获取模型</button><small id="modelsCatalog" aria-live="polite">点击「一键获取模型」读取当前环境可用模型</small><small>模型调用 <span data-testid="models.callStatus">未验证</span></small></div>
-    <small class="modelNote" data-testid="models.scope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
+    <div class="modelTools"><button type="button" id="modelsDiscover" data-testid="models.discover" data-i18n="dlg.modelsDiscover">一键获取模型</button><small id="modelsCatalog" aria-live="polite" data-i18n="dlg.modelsCatalogHint">点击「一键获取模型」读取当前环境可用模型</small><small><span data-i18n="dlg.modelsCallLabel">模型调用</span> <span data-testid="models.callStatus" data-i18n="dlg.modelsUnverified">未验证</span></small></div>
+    <small class="modelNote" data-testid="models.scope" data-i18n="dlg.modelsScope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
     <datalist id="catalog-codex"></datalist>
     <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>
     <div id="modelsFields">
-      <div class="modelRow modelHeader" aria-hidden="true"><span>角色</span><span>执行器</span><span>模型</span><span>推理强度</span></div>
+      <div class="modelRow modelHeader" aria-hidden="true"><span data-i18n="dlg.modelsRole">角色</span><span data-i18n="dlg.modelsAgent">执行器</span><span data-i18n="dlg.modelsModel">模型</span><span data-i18n="dlg.modelsEffort">推理强度</span></div>
       <div class="modelRow">
-        <b>需求规划</b>
+        <b data-i18n="dlg.modelsPlanner">需求规划</b>
         <select data-testid="models.planner.provider" id="plannerProvider" aria-label="需求规划执行器"></select>
-        <input data-testid="models.planner.model" id="plannerModel" aria-label="需求规划模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input data-testid="models.planner.model" id="plannerModel" aria-label="需求规划模型" placeholder="CLI 默认" data-i18n-placeholder="dlg.modelsDefaultPh" autocomplete="off" autocapitalize="off" spellcheck="false">
         <select data-testid="models.planner.effort" id="plannerEffort" aria-label="需求规划推理强度"></select>
       </div>
       <div class="modelRow">
-        <b>开发</b>
+        <b data-i18n="dlg.modelsDev">开发</b>
         <select data-testid="models.developer.provider" id="developerProvider" aria-label="开发执行器"></select>
-        <input data-testid="models.developer.model" id="developerModel" aria-label="开发模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input data-testid="models.developer.model" id="developerModel" aria-label="开发模型" placeholder="CLI 默认" data-i18n-placeholder="dlg.modelsDefaultPh" autocomplete="off" autocapitalize="off" spellcheck="false">
         <select data-testid="models.developer.effort" id="developerEffort" aria-label="开发推理强度"></select>
       </div>
       <div class="modelRow">
-        <b>测试</b>
+        <b data-i18n="dlg.modelsQa">测试</b>
         <select data-testid="models.qa.provider" id="qaProvider" aria-label="测试执行器"></select>
-        <input data-testid="models.qa.model" id="qaModel" aria-label="测试模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input data-testid="models.qa.model" id="qaModel" aria-label="测试模型" placeholder="CLI 默认" data-i18n-placeholder="dlg.modelsDefaultPh" autocomplete="off" autocapitalize="off" spellcheck="false">
         <select data-testid="models.qa.effort" id="qaEffort" aria-label="测试推理强度"></select>
       </div>
       <div class="modelRow">
-        <b>评审</b>
+        <b data-i18n="dlg.modelsReview">评审</b>
         <select data-testid="models.review.provider" id="reviewProvider" aria-label="评审执行器"></select>
-        <input data-testid="models.review.model" id="reviewModel" aria-label="评审模型" placeholder="CLI 默认" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input data-testid="models.review.model" id="reviewModel" aria-label="评审模型" placeholder="CLI 默认" data-i18n-placeholder="dlg.modelsDefaultPh" autocomplete="off" autocapitalize="off" spellcheck="false">
         <select data-testid="models.review.effort" id="reviewEffort" aria-label="评审推理强度"></select>
       </div>
     </div>
   </div>
   <div id="modelsStatus" data-testid="models.status" role="status"></div>
   <footer>
-    <button id="modelsReset" data-testid="models.reset" class="subtle" disabled>恢复默认</button>
-    <button id="modelsCancel" data-testid="models.cancel" data-close>取消</button>
-    <button id="modelsSave" data-testid="models.save" class="primary" disabled>保存</button>
+    <button id="modelsReset" data-testid="models.reset" class="subtle" disabled data-i18n="dlg.modelsReset">恢复默认</button>
+    <button id="modelsCancel" data-testid="models.cancel" data-close data-i18n="common.cancel">取消</button>
+    <button id="modelsSave" data-testid="models.save" class="primary" disabled data-i18n="common.save">保存</button>
   </footer>
 </dialog>
 <dialog id="pickProject" aria-labelledby="pickHeading">
-<header><h3 id="pickHeading">切换项目</h3><button data-close>关闭</button></header>
+<header><h3 id="pickHeading" data-i18n="dlg.pickProject">切换项目</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <div id="switchList"></div></dialog>
 <dialog id="removeProject" aria-labelledby="deleteHeading">
-<header><h3 id="deleteHeading">删除项目</h3></header>
+<header><h3 id="deleteHeading" data-i18n="dlg.deleteProject">删除项目</h3><button type="button" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <b id="deleteName"></b><p id="deleteInfo"></p><p id="deleteError" role="alert" class="danger"></p>
-<footer><button data-close autofocus>取消</button><button id="confirmDelete" class="danger">移入回收站</button></footer>
+<footer><button data-close autofocus data-i18n="common.cancel">取消</button><button id="confirmDelete" class="danger" data-i18n="dlg.moveTrash">移入回收站</button></footer>
 </dialog>
 <dialog id="recycle" aria-labelledby="binHeading">
-<header><h3 id="binHeading">回收站</h3><button data-close>关闭</button></header>
+<header><h3 id="binHeading" data-i18n="dlg.trash">回收站</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <div id="deletedList"></div><p id="binStatus" role="status"></p></dialog>
 <dialog id="upload" aria-labelledby="uploadHeading">
-<form id="uploadForm"><header><h3 id="uploadHeading">导入 SVG</h3><button type="button" data-close>取消</button></header>
-<label>名称<input id="svgName" maxlength="80" placeholder="如：登录页" required></label><label>收集组<input id="svgGroup" maxlength="80" placeholder="未分组"></label>
-<textarea id="svgInput" rows="6" aria-label="SVG 源码" required placeholder="粘贴 SVG 源码或选择本地文件"></textarea>
+<form id="uploadForm"><header><h3 id="uploadHeading" data-i18n="dlg.importSvg">导入 SVG</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+<label><span data-i18n="dlg.svgName">名称</span><input id="svgName" maxlength="80" placeholder="如：登录页" data-i18n-placeholder="dlg.svgNamePh" required></label><label><span data-i18n="dlg.svgGroup">收集组</span><input id="svgGroup" maxlength="80" placeholder="未分组" data-i18n-placeholder="dlg.svgGroupPh"></label>
+<textarea id="svgInput" rows="6" aria-label="SVG 源码" required placeholder="粘贴 SVG 源码或选择本地文件" data-i18n-placeholder="dlg.svgInputPh"></textarea>
 <input type="file" id="svgFile" accept=".svg,image/svg+xml" aria-label="选择 SVG 文件">
-<footer><small id="uploadStatus" class="danger" role="alert"></small><button class="primary">保存到项目</button></footer>
+<footer><small id="uploadStatus" class="danger" role="alert"></small><button class="primary" data-i18n="dlg.saveProject">保存到项目</button></footer>
 </form></dialog>
 <dialog id="projectBoard" aria-labelledby="boardTitle">
-<header><h3 id="boardTitle"></h3><button data-close>关闭</button></header>
-<div id="boardTools"><button class="primary" id="boardTask">＋ 新建任务</button><button id="boardBrief">从需求开始</button><button id="boardRecords" class="subtle">全部记录</button><button class="openDelivery" id="boardPlan">任务编排 →</button><a class="openDelivery" id="boardRuns" hidden>执行与证据 →</a></div>
+<header><h3 id="boardTitle"></h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+<div id="boardTools"><button class="primary" id="boardTask" data-i18n="home.newTask">＋ 新建任务</button><button id="boardBrief" data-i18n="home.newBrief">从需求开始</button><button id="boardRecords" class="subtle" data-i18n="home.allRecords">全部记录</button><button class="openDelivery" id="boardPlan" data-i18n="plan.title">任务编排 →</button><a class="openDelivery" id="boardRuns" hidden data-i18n="board.runs">执行与证据 →</a></div>
 <div id="columns" aria-live="polite"></div>
 </dialog>
 <dialog id="newProject" aria-labelledby="newTitle">
-<form id="newLocal"><header><h3 id="newTitle">新建项目</h3><button type="button" data-close>关闭</button></header>
-<p>可以直接跟踪任务、收集设计稿和记录验收，无需配置代码仓库。</p>
-<input required id="newName" maxlength="80" placeholder="项目名称" aria-label="项目名称"><footer><small id="newError" class="danger" role="alert"></small><button class="primary">创建项目</button></footer></form></dialog>
+<form id="newLocal"><header><h3 id="newTitle" data-i18n="dlg.newProject">新建项目</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+<p data-i18n="dlg.newProjectDesc">可以直接跟踪任务、收集设计稿和记录验收，无需配置代码仓库。</p>
+<input required id="newName" maxlength="80" placeholder="项目名称" data-i18n-placeholder="dlg.newProjectName" aria-label="项目名称"><footer><small id="newError" class="danger" role="alert"></small><button class="primary" data-i18n="dlg.createProject">创建项目</button></footer></form></dialog>
 <dialog id="commands" aria-labelledby="guideTitle">
-<header><h3 id="guideTitle">命令 / Commands</h3><button data-close>关闭</button></header>
-<input id="commandSearch" type="search" placeholder="搜索名称或用途 / Search commands" aria-label="搜索命令">
-<div id="commandRows"></div><small id="commandTip" role="status">点击复制到当前会话 / Click to copy for your agent</small>
+<header><h3 id="guideTitle" data-i18n="dlg.commands">命令 / Commands</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+<input id="commandSearch" type="search" placeholder="搜索名称或用途 / Search commands" data-i18n-placeholder="dlg.commandSearchPh" aria-label="搜索命令">
+<div id="commandRows"></div><small id="commandTip" role="status" data-i18n="dlg.commandTip">点击复制到当前会话 / Click to copy for your agent</small>
 </dialog>
 <dialog id="uiKit" data-testid="uikit.dialog" aria-labelledby="kitTitle">
-<header><h3 id="kitTitle">导出 UI 测试</h3><button data-close>关闭</button></header>
-<p>输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。</p>
+<header><h3 id="kitTitle" data-i18n="dlg.uiKit">导出 UI 测试</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+<p data-i18n="dlg.uiKitDesc">输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。</p>
 <div id="formats"><button data-format="ios">iOS · Swift</button><button data-format="android">Android · Kotlin</button><button data-format="web">Web · JSON</button><button data-format="arkui">ArkUI · JSON</button></div>
-<div class="row"><label for="caseInput">用例 JSON</label><button id="restoreExample" class="subtle">载入格式模板</button><label class="import">打开文件<input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
+<div class="row"><label for="caseInput" data-i18n="dlg.caseJson">用例 JSON</label><button id="restoreExample" class="subtle" data-i18n="dlg.loadTemplate">载入格式模板</button><label class="import"><span data-i18n="dlg.openFile">打开文件</span><input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
 <textarea rows="11" id="caseInput" spellcheck="false"></textarea>
 <div id="exportSummary" role="status"></div>
 <textarea rows="7" id="exportCode" hidden readonly aria-label="生成结果"></textarea>
-<footer><button id="copyTests" hidden>复制内容</button><button id="downloadTests" hidden>下载文件</button><button id="generate" class="primary">生成预览</button></footer>
+<footer><button id="copyTests" hidden data-i18n="dlg.copyTests">复制内容</button><button id="downloadTests" hidden data-i18n="dlg.downloadTests">下载文件</button><button id="generate" class="primary" data-i18n="dlg.generatePreview">生成预览</button></footer>
 </dialog>
 <dialog id="tasks" data-testid="tasks.dialog" aria-labelledby="taskHeading">
-  <header><button id="backTasks" class="subtle" hidden>← 列表</button><h3 id="taskHeading">任务记录</h3><button id="closeTasks" class="subtle">关闭</button></header>
+  <header><button id="backTasks" class="subtle" hidden data-i18n="dlg.backList">← 列表</button><h3 id="taskHeading" data-i18n="dlg.tasks">任务记录</h3><button type="button" id="closeTasks" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
   <div id="taskBrowser">
-    <div class="row"><input type="search" id="taskSearch" aria-label="搜索任务" placeholder="任务标题或编号"><select id="taskFilter" aria-label="筛选任务状态"><option value="">全部状态</option></select></div>
+    <div class="row"><input type="search" id="taskSearch" aria-label="搜索任务" placeholder="任务标题或编号" data-i18n-placeholder="dlg.taskSearchPh"><select id="taskFilter" aria-label="筛选任务状态"><option value="" data-i18n="dlg.allStatus">全部状态</option></select></div>
     <div id="taskList"></div><small id="taskTotal"></small>
   </div>
   <div id="taskDetail" hidden>
     <b id="taskTitle"></b><div><small id="taskInfo"></small></div>
     <div id="taskDescription"></div>
-    <div class="row"><button class="subtle" id="copyTask">复制指令</button><button id="deliverTask" class="subtle">交给当前对话 ↗</button></div>
+    <div class="row"><button class="subtle" id="copyTask" data-i18n="dlg.copyPrompt">复制指令</button><button id="deliverTask" class="subtle" data-i18n="dlg.deliverChat">交给当前对话 ↗</button></div>
     <textarea hidden id="taskPrompt" rows="3" readonly aria-label="任务指令"></textarea>
-    <h4>反馈与验收</h4>
-    <textarea id="taskMessage" rows="2" aria-label="进度或验收反馈" placeholder="补充反馈、进度或验收结果"></textarea>
-    <footer><select id="taskStatus" aria-label="任务状态"></select><button id="updateTask">保存进度</button></footer>
+    <h4 data-i18n="dlg.feedbackTitle">反馈与验收</h4>
+    <textarea id="taskMessage" rows="2" aria-label="进度或验收反馈" placeholder="补充反馈、进度或验收结果" data-i18n-placeholder="dlg.feedbackPh"></textarea>
+    <footer><select id="taskStatus" aria-label="任务状态"></select><button id="updateTask" data-i18n="dlg.saveProgress">保存进度</button></footer>
   </div>
   <div id="taskResult" role="status"></div>
-  <div id="taskTimeline" hidden><b>变更记录</b><ol id="taskHistory"></ol></div>
+  <div id="taskTimeline" hidden><b data-i18n="dlg.historyTitle">变更记录</b><ol id="taskHistory"></ol></div>
 </dialog>
 <dialog id="bindings" aria-labelledby="bindingsTitle">
-  <header><h3 id="bindingsTitle">目录绑定</h3><button id="closeBindings" class="subtle">关闭</button></header>
-  <p>在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
+  <header><h3 id="bindingsTitle" data-i18n="dlg.bindings">目录绑定</h3><button type="button" id="closeBindings" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+  <p data-i18n="dlg.bindingsDesc">在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
   <form id="bindingForm">
-    <label for="directory">本机目录</label>
-    <input id="directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径">
-    <label for="bindingProject">绑定项目</label>
+    <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
+    <input id="directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
+    <label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
     <select id="bindingProject" aria-label="绑定项目"></select>
-    <footer><span id="bindingStatus" role="status"></span><button type="button" id="onboardRepo" class="subtle">接入为执行项目</button><button id="saveBinding">保存绑定</button></footer>
+    <footer><span id="bindingStatus" role="status"></span><button type="button" id="onboardRepo" class="subtle" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
   </form>
-  <div class="row"><b id="bindingCount">已绑定目录</b><button class="subtle" id="reloadBindings">刷新</button></div>
+  <div class="row"><b id="bindingCount" data-i18n="dlg.boundDirs">已绑定目录</b><button class="subtle" id="reloadBindings" data-i18n="common.refresh">刷新</button></div>
   <div id="bindingList"></div>
 </dialog>
 <dialog id="handoffDialog" data-testid="handoff.panel" aria-labelledby="handoffHeading">
   <header>
-    <div><h3 id="handoffHeading">跨设备交接</h3><small id="handoffRepoInfo"></small></div>
-    <button id="handoffRefresh" class="subtle" title="刷新仓库状态" aria-label="刷新仓库状态">↻</button>
-    <button id="handoffClose" class="subtle">关闭</button>
+    <div><h3 id="handoffHeading" data-i18n="dlg.handoff">跨设备交接</h3><small id="handoffRepoInfo"></small></div>
+    <div class="dlg-head-actions">
+      <button id="handoffRefresh" class="subtle" title="刷新仓库状态" aria-label="刷新仓库状态" data-i18n-title="dlg.handoffRefresh" data-i18n-aria-label="dlg.handoffRefresh">↻</button>
+      <button type="button" id="handoffClose" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button>
+    </div>
   </header>
   <p id="handoffUnsupported" class="empty" hidden></p>
   <div id="handoffBody" hidden>
     <div id="handoffTabs" role="tablist">
-      <button id="handoffTabSend" type="button" aria-pressed="true">交出任务与代码</button>
-      <button id="handoffTabReceive" type="button" aria-pressed="false">接手任务与代码</button>
+      <button id="handoffTabSend" type="button" aria-pressed="true" data-i18n="dlg.handoffSend">交出任务与代码</button>
+      <button id="handoffTabReceive" type="button" aria-pressed="false" data-i18n="dlg.handoffReceive">接手任务与代码</button>
     </div>
     <div id="handoffSendPane">
-      <label>交接状态
+      <label><span data-i18n="dlg.handoffState">交接状态</span>
         <select id="handoffMode">
-          <option value="in_progress">活干一半 · 接力继续</option>
-          <option value="completed">活干完了 · 待收尾</option>
+          <option value="in_progress" data-i18n="dlg.handoffInProgress">活干一半 · 接力继续</option>
+          <option value="completed" data-i18n="dlg.handoffCompleted">活干完了 · 待收尾</option>
         </select>
       </label>
-      <textarea id="handoffNote" rows="2" placeholder="交接备注（选填，例如当前卡点或下一步建议）"></textarea>
-      <label class="handoffCheck"><input type="checkbox" id="handoffAllowSensitive"><span>包含未忽略的敏感文件（如 .env）</span></label>
+      <textarea id="handoffNote" rows="2" placeholder="交接备注（选填，例如当前卡点或下一步建议）" data-i18n-placeholder="dlg.handoffNotePh"></textarea>
+      <label class="handoffCheck"><input type="checkbox" id="handoffAllowSensitive"><span data-i18n="dlg.handoffAllowSens">包含未忽略的敏感文件（如 .env）</span></label>
       <div class="row">
-        <button id="handoffShareLan" type="button" class="primary">开启局域网接力</button>
-        <button id="handoffExportFile" type="button">导出交接包 (.zip)</button>
+        <button id="handoffShareLan" type="button" class="primary" data-i18n="dlg.handoffShareLan">开启局域网接力</button>
+        <button id="handoffExportFile" type="button" data-i18n="dlg.handoffExportZip">导出交接包 (.zip)</button>
       </div>
       <div id="handoffLanResult" hidden>
-        <div class="handoffCodeBox"><small>6 位配对码</small><strong id="handoffLanCode"></strong></div>
+        <div class="handoffCodeBox"><small data-i18n="dlg.handoffPairCode">6 位配对码</small><strong id="handoffLanCode"></strong></div>
         <div id="handoffLanUrls"></div>
-        <div class="row"><small id="handoffLanExpire"></small><button id="handoffStopLan" type="button" class="subtle">关闭通道</button></div>
+        <div class="row"><small id="handoffLanExpire"></small><button id="handoffStopLan" type="button" class="subtle" data-i18n="dlg.handoffStopLan">关闭通道</button></div>
       </div>
     </div>
     <div id="handoffReceivePane" hidden>
-      <label>发送端局域网地址<input id="handoffPeerUrl" placeholder="例如 http://192.168.1.20:54321" autocomplete="off" spellcheck="false"></label>
-      <label>6 位配对码<input id="handoffPeerCode" maxlength="6" placeholder="输入 6 位数字" autocomplete="off" spellcheck="false"></label>
+      <label><span data-i18n="dlg.handoffPeerUrl">发送端局域网地址</span><input id="handoffPeerUrl" placeholder="例如 http://192.168.1.20:54321" data-i18n-placeholder="dlg.handoffPeerUrlPh" autocomplete="off" spellcheck="false"></label>
+      <label><span data-i18n="dlg.handoffPeerCode">6 位配对码</span><input id="handoffPeerCode" maxlength="6" placeholder="输入 6 位数字" data-i18n-placeholder="dlg.handoffPeerCodePh" autocomplete="off" spellcheck="false"></label>
       <div class="row">
-        <button id="handoffPullLan" type="button" class="primary">从局域网拉取并接手</button>
-        <label class="import">从 .zip 文件导入<input type="file" id="handoffImportFile" accept=".zip,.handoff.zip" hidden></label>
+        <button id="handoffPullLan" type="button" class="primary" data-i18n="dlg.handoffPullLan">从局域网拉取并接手</button>
+        <label class="import"><span data-i18n="dlg.handoffImportZip">从 .zip 文件导入</span><input type="file" id="handoffImportFile" accept=".zip,.handoff.zip" hidden></label>
       </div>
       <div id="handoffOverwriteBox" hidden>
-        <small>当前工作区有未提交修改。你可以先清理后再接手，或先自动创建本地备份再覆盖：</small>
-        <button id="handoffConfirmOverwrite" type="button" class="danger">备份当前修改并覆盖</button>
+        <small data-i18n="dlg.handoffOverwriteWarn">当前工作区有未提交修改。你可以先清理后再接手，或先自动创建本地备份再覆盖：</small>
+        <button id="handoffConfirmOverwrite" type="button" class="danger" data-i18n="dlg.handoffOverwriteBtn">备份当前修改并覆盖</button>
       </div>
     </div>
     <div id="handoffStatus" role="status"></div>
-    <div class="handoffHistWrap"><b>最近交接记录</b><div id="handoffHistory"></div></div>
+    <div class="handoffHistWrap"><b data-i18n="dlg.handoffRecent">最近交接记录</b><div id="handoffHistory"></div></div>
   </div>
 </dialog>
 <dialog id="zoom" aria-labelledby="zoomTitle">
-  <header><div><h3 id="zoomTitle"></h3><small id="zoomInfo"></small></div><button id="closeZoom" aria-label="关闭预览">关闭</button></header>
+  <header><div><h3 id="zoomTitle"></h3><small id="zoomInfo"></small></div><button type="button" id="closeZoom" class="dlg-close" aria-label="关闭预览" data-i18n-aria-label="common.close">×</button></header>
   <div id="canvas"><img id="full" alt=""></div>
-  <footer><button id="back">上一张</button><button id="scale" aria-pressed="false">放大</button><button id="forward">下一张</button></footer>
+  <footer><button id="back" data-i18n="dlg.zoomPrev">上一张</button><button id="scale" aria-pressed="false" data-i18n="dlg.zoomScale">放大</button><button id="forward" data-i18n="dlg.zoomNext">下一张</button></footer>
 </dialog>
 <dialog id="change" aria-labelledby="changeTitle">
   <div id="changeForm">
-    <h3 id="changeTitle"></h3><div id="changeList"></div>
-    <label id="groupLabel" hidden><small>选择现有收集组或输入新组名</small><input id="editValue" list="groups" maxlength="80" autocomplete="off"></label>
-    <label id="renameLabel" hidden><small>设计稿名称</small><input id="renameValue" maxlength="100" autocomplete="off"></label>
+    <header><h3 id="changeTitle"></h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+    <div id="changeList"></div>
+    <label id="groupLabel" hidden><small data-i18n="dlg.groupPrompt">选择现有收集组或输入新组名</small><input id="editValue" list="groups" maxlength="80" autocomplete="off"></label>
+    <label id="renameLabel" hidden><small data-i18n="dlg.renamePrompt">设计稿名称</small><input id="renameValue" maxlength="100" autocomplete="off"></label>
     <datalist id="groups"></datalist>
-    <p id="removeWarning">仅从当前项目收集箱移除。已引用的设计快照会保留。</p>
+    <p id="removeWarning" data-i18n="dlg.removeWarn">仅从当前项目收集箱移除。已引用的设计快照会保留。</p>
     <div id="editError" role="alert"></div>
-    <footer><button id="cancelChange" type="button">取消</button><button id="confirmChange">保存</button></footer>
+    <footer><button id="cancelChange" type="button" data-i18n="common.cancel">取消</button><button id="confirmChange" data-i18n="common.save">保存</button></footer>
   </div>
 </dialog>
 <script>/*CARD*/</script></body></html>

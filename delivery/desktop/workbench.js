@@ -251,9 +251,19 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     if (selected && !$('planPage').hidden) planView.render(selected);
   });
 
-  for (const button of document.querySelectorAll('[data-close]')) button.onclick = () => button.closest('dialog').close();
+  for (const button of document.querySelectorAll('[data-close], .dlg-close')) {
+    if (!button.onclick) button.onclick = () => button.closest('dialog')?.close();
+  }
+  for (const dlg of document.querySelectorAll('dialog')) {
+    dlg.addEventListener('click', e => {
+      if (e.target !== dlg || e.detail === 0 || dlg.inert) return;
+      const cancelBtn = dlg.querySelector('[data-close], .dlg-close');
+      if (cancelBtn?.disabled) return;
+      const r = dlg.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dlg.close();
+    });
+  }
 
-  const commandTip = $('commandTip').textContent;
   function search() {
     const q = $('commandSearch').value.trim().toLowerCase().replace(/^\$?devbaton\s*/, '').replace(/^--?/, '');
     const matches = commands.filter(item => item.join(' ').toLowerCase().includes(q));
@@ -262,12 +272,12 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
       const button = element('button', '');
       button.append(element('code', cmd), element('span', cn), element('small', en));
       button.onclick = async () => {
-        try { await navigator.clipboard.writeText(cmd); $('commandTip').textContent = '已复制 / Copied  ' + cmd; }
-        catch { $('commandSearch').value = cmd; $('commandSearch').select(); $('commandTip').textContent = mac ? '按 ⌘ C 复制' : '按 Ctrl C 复制'; }
+        try { await navigator.clipboard.writeText(cmd); $('commandTip').textContent = t('common.copied') + '  ' + cmd; }
+        catch { $('commandSearch').value = cmd; $('commandSearch').select(); $('commandTip').textContent = mac ? bi('按 ⌘ C 复制', 'Press ⌘ C to copy') : bi('按 Ctrl C 复制', 'Press Ctrl C to copy'); }
       };
       return button;
     }));
-    $('commandTip').textContent = matches.length ? commandTip : '无匹配命令 / No matches';
+    $('commandTip').textContent = matches.length ? t('dlg.commandTip') : bi('无匹配命令', 'No matching commands');
   }
 
   $('helpEntry').hidden = !standalone;
@@ -303,13 +313,13 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
           sessionStorage.removeItem(key);
           if (saved) {
             const data = JSON.parse(saved);
-            if (!Array.isArray(data.cases) || !data.cases.length) throw Error('无可用的页面用例');
+            if (!Array.isArray(data.cases) || !data.cases.length) throw Error(bi('无可用的页面用例', 'No usable page cases'));
             $('caseInput').value = JSON.stringify(data, null, 2);
-            $('exportSummary').textContent = '已带入 ' + data.cases.length + ' 条用例，请选择导出格式。';
+            $('exportSummary').textContent = bi('已带入 ' + data.cases.length + ' 条用例，请选择导出格式。', 'Loaded ' + data.cases.length + ' case(s). Choose an export format.');
           }
         } catch {
           $('caseInput').value = '';
-          $('exportSummary').textContent = '未读取到用例，请重新导入。';
+          $('exportSummary').textContent = bi('未读取到用例，请重新导入。', 'Could not read cases. Please import again.');
         }
         $('testKit').click();
       }
@@ -331,7 +341,7 @@ function initExport($) {
     for (const key of ['copyTests', 'downloadTests', 'exportCode']) $(key).hidden = true;
   }
   $('testKit').onclick = () => $('uiKit').showModal();
-  $('caseInput').placeholder = '粘贴用例 JSON 或打开文件';
+  $('caseInput').placeholder = bi('粘贴用例 JSON 或打开文件', 'Paste case JSON or open a file');
   $('caseInput').oninput = reset;
   $('restoreExample').onclick = () => { $('caseInput').value = example(); reset(); };
   $('caseFile').onchange = async e => {
@@ -339,12 +349,12 @@ function initExport($) {
     if (!file) return;
     e.target.value = '';
     reset();
-    if (file.size > 512 * 1024) { $('exportSummary').textContent = '请使用不超过 512 KiB 的 JSON 文件'; return; }
+    if (file.size > 512 * 1024) { $('exportSummary').textContent = bi('请使用不超过 512 KiB 的 JSON 文件', 'Please choose a JSON file under 512 KiB'); return; }
     const v = version;
     try {
       const text = await file.text();
       if (version === v) $('caseInput').value = text;
-    } catch { if (version === v) $('exportSummary').textContent = '无法读取文件'; }
+    } catch { if (version === v) $('exportSummary').textContent = bi('无法读取文件', 'Failed to read file'); }
   };
   const formats = document.querySelectorAll('[data-format]');
   for (const button of formats) button.onclick = () => {
@@ -360,13 +370,13 @@ function initExport($) {
     try {
       const input = JSON.parse($('caseInput').value);
       if (input?.version !== undefined && !['devbaton/ui-cases/v1', 'uiforge/page-cases/v1'].includes(input.version))
-        throw Error('无法识别用例版本');
+        throw Error(bi('无法识别用例版本', 'Unrecognized case version'));
       const result = await request('/export-ui', { target, cases: Array.isArray(input) ? input : input.cases });
       if (v !== version) return;
       output = result;
       $('exportCode').value = output.source;
       for (const key of ['copyTests', 'downloadTests', 'exportCode']) $(key).hidden = false;
-      $('exportSummary').textContent = output.filename + ' · 尚未执行';
+      $('exportSummary').textContent = output.filename + bi(' · 尚未执行', ' · Not executed');
     } catch (e) { if (v === version) $('exportSummary').textContent = e.message; }
     finally { if (v === version) $('generate').disabled = false; }
   };
@@ -378,7 +388,7 @@ function initExport($) {
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   };
   $('copyTests').onclick = async () => {
-    try { await navigator.clipboard.writeText(output.source); $('exportSummary').textContent = output.filename + ' · 已复制，尚未执行'; }
+    try { await navigator.clipboard.writeText(output.source); $('exportSummary').textContent = output.filename + bi(' · 已复制，尚未执行', ' · Copied, not executed'); }
     catch { $('exportCode').select(); }
   };
 }

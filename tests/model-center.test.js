@@ -120,7 +120,7 @@ test('M-PERSIST: saved role settings survive a reload and project changes, reset
   }
   await page.click('#switchProject');
   await page.click('[data-select-project=notes]');
-  await openCenter(page, '当前项目仅供查看');
+  await openCenter(page, '当前为独立收集项目，接入执行服务后可修改。');
   await expectDefaults(page);
   for (const field of ['planner.model', 'developer.provider', 'review.effort', 'save', 'reset']) {
     assert.equal(await ui(page, field).isDisabled(), true, field);

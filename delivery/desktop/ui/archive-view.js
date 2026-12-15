@@ -229,6 +229,7 @@ export function createArchiveView({ $, element, call, wf, go, store }) {
         }
         if (filter.kind !== 'tickets') {
           for (const run of settledRuns) {
+            if (filter.status && filter.status !== 'done') continue;
             if (q && !(run.title + ' ' + run.id).toLowerCase().includes(q)) continue;
             entries.push({
               type: 'run',

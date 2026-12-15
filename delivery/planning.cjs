@@ -15,7 +15,8 @@ async function extract(file, bytes) {
   let text;
   if (suffix === '.pdf') {
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const fonts = path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts') + path.sep;
+    const { pathToFileURL } = require('node:url');
+    const fonts = pathToFileURL(path.join(path.dirname(require.resolve('pdfjs-dist/package.json')), 'standard_fonts')).href.replace(/\/?$/, '/');
     const task = getDocument({ data: Uint8Array.from(bytes), isEvalSupported: false, useSystemFonts: false, standardFontDataUrl: fonts });
     try {
       const pdf = await task.promise;
