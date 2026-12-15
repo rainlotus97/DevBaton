@@ -15,8 +15,12 @@ const { decodePngRgba } = require('../packages/ir2-core/local-ocr');
 
 function store(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-svg-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, blobs: artifacts(dir) };
+  const closers = [];
+  t.after(async () => {
+    for (const fn of closers.reverse()) await fn();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return { dir, blobs: artifacts(dir), onCleanup: fn => closers.push(fn) };
 }
 
 test('real Web capture writes IR, SVG assets, handoff, full baseline and thumbnail into only the project store', async t => {
@@ -114,24 +118,24 @@ test('unsafe, malformed or oversized input never contacts a resource or deposits
 });
 
 function workspace(t) {
-  const { dir } = store(t);
+  const { dir, onCleanup } = store(t);
   const config = { state: dir, project: 'capture', platform: 'web' };
   const blobs = artifacts(path.join(dir, 'artifacts'));
   const open = () => {
     const db = new DatabaseSync(path.join(dir, 'inbox.db'));
-    t.after(() => db.close());
+    onCleanup(() => db.close());
     db.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000');
     return db;
   };
   const db = open();
   const local = inbox(db, config, blobs);
   const call = (name, args = {}) => local.tools['inbox_' + name].call(args);
-  return { dir, config, blobs, db, open, local, call };
+  return { dir, config, blobs, db, open, local, call, onCleanup };
 }
 const design = { name: '保存', collection: '导航', svg: '<svg width="80" height="28"><rect width="80" height="28" fill="red"/><text x="8" y="20">保存</text></svg>' };
 
 test('add, browse and preview preserve the original SVG up through 16 MiB without compiling', async t => {
-  const { call, dir, db, config, blobs } = workspace(t);
+  const { call, dir, db, config, blobs, onCleanup } = workspace(t);
   const capture = t.mock.method(require('../delivery/svg-capture.cjs'), 'captureSvg', () => assert.fail('unexpected conversion'));
   const pad = 16 * 1024 * 1024 - Buffer.byteLength(design.svg) - 7;
   const svg = '<!--' + 'x'.repeat(pad) + '-->' + design.svg;
@@ -142,7 +146,7 @@ test('add, browse and preview preserve the original SVG up through 16 MiB withou
   assert.equal(preview.png, undefined);
   assert.equal(call('list').items[0].id, id);
   const runner = createRunner(db, config, blobs);
-  t.after(() => runner.close());
+  onCleanup(() => runner.close());
   assert.equal((await runner.tools.list_components.call()).bundles[0].items[0].id, id);
   assert.equal((await runner.tools.search_brief_resources.call({ kind: 'design', projectOnly: true })).total, 1);
   assert.equal(capture.mock.callCount(), 0);
@@ -157,13 +161,13 @@ test('add, browse and preview preserve the original SVG up through 16 MiB withou
 });
 
 test('IR lookup and import share one lazy compiler across SQLite connections and retry after failure', async t => {
-  const { call, db, config, blobs, open } = workspace(t);
+  const { call, db, config, blobs, open, onCleanup } = workspace(t);
   const compiler = t.mock.method(require('../delivery/svg-capture.cjs'), 'captureSvg', captureSvg);
   compiler.mock.mockImplementationOnce(async () => { throw new Error('browser unavailable'); });
   const { id } = call('add', design);
   const parent = { bundleId: INBOX, itemId: id };
   const runner = createRunner(db, config, blobs);
-  t.after(() => runner.close());
+  onCleanup(() => runner.close());
   const other = inbox(open(), config, blobs);
   const load = () => runner.tools.import_component.call(parent);
   await assert.rejects(load(), /browser unavailable/);

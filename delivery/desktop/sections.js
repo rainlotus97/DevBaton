@@ -1,3 +1,5 @@
+import { bi, formatDate } from './ui/i18n.js';
+
 // Global views never operate on a paired conversation's selection.
 export function sections({$,element,request,refresh,choose,forget}){
   function action(name,fn,cls=''){
@@ -30,8 +32,8 @@ export function sections({$,element,request,refresh,choose,forget}){
     removing=p;
     $('deleteName').textContent=p.label;
     $('deleteError').textContent='';
-    $('deleteInfo').textContent='将从工作台和目录绑定中隐藏，可在回收站恢复。保留任务、设计稿和源文件。'+
-      (p.profile==='inbox'?'':'已启动的后台任务会继续运行。');
+    $('deleteInfo').textContent=bi('将从工作台和目录绑定中隐藏，可在回收站恢复。保留任务、设计稿和源文件。','Hidden from workspace and folder bindings; recoverable from Trash. Tasks, designs and source files stay intact.')+
+      (p.profile==='inbox'?'':bi(' 已启动的后台任务会继续运行。',' Running background jobs continue.'));
     $('removeProject').showModal();
   }
   $('confirmDelete').onclick=async()=>{
@@ -49,17 +51,17 @@ export function sections({$,element,request,refresh,choose,forget}){
   let generation=0;
   async function recycle(){
     const token=++generation;
-    $('binStatus').textContent='读取中…';
+    $('binStatus').textContent=bi('读取中…','Loading…');
     $('deletedList').replaceChildren();
     try{
       const {projects:rows}=await request('/projects/recycle',{action:'list'});
       if(token!==generation)return;
-      $('binStatus').textContent=rows.length?'':'回收站为空';
+      $('binStatus').textContent=rows.length?'':bi('回收站为空','Trash is empty');
       for(const p of rows){
         const row=element('div','','deletedRow');
         const label=element('div',p.label);
-        label.append(element('small',new Date(p.removed).toLocaleString('zh-CN')+(p.profile==='inbox'?' · 独立项目':' · 执行项目')));
-        const button=action('恢复',async()=>{
+        label.append(element('small',formatDate(p.removed)+(p.profile==='inbox'?bi(' · 独立项目',' · Standalone'):bi(' · 执行项目',' · Workflow'))));
+        const button=action(bi('恢复','Restore'),async()=>{
           button.disabled=true;
           try{
             await request('/projects/recycle',{action:'restore',projectId:p.id,confirm:p.label});
@@ -85,7 +87,7 @@ export function enableImport({$,request,active,reload}){
     $('svgInput').value=svg;
     $('svgGroup').value=owner.collection;
     $('uploadStatus').textContent='';
-    $('uploadHeading').textContent='导入 SVG · '+$('project').selectedOptions[0].text;
+    $('uploadHeading').textContent=bi('导入 SVG · ','Import SVG · ')+$('project').selectedOptions[0].text;
     $('upload').showModal();
     $('svgName').focus();
   }
@@ -101,7 +103,7 @@ export function enableImport({$,request,active,reload}){
   $('svgFile').onchange=async e=>{
     const file=e.target.files[0];
     if(!file)return;
-    if(file.size>16*1024*1024){$('uploadStatus').textContent='单张文件最多 16 MiB';return;}
+    if(file.size>16*1024*1024){$('uploadStatus').textContent=bi('单张文件最多 16 MiB','Max 16 MiB per SVG');return;}
     const text=await file.text();
     if(file!==e.target.files[0])return;
     $('svgInput').value=text;
@@ -117,8 +119,8 @@ export function enableImport({$,request,active,reload}){
       const projectId=owner.projectId;
       const res=await fetch('/inbox/projects',{headers:{'X-UIForge-Inbox':'1'}});
       const p=(await res.json()).projects.find(row=>row.id===projectId&&row.online);
-      if(!p?.binding)throw Error('项目未连接，请刷新后重试');
-      const collection=$('svgGroup').value.trim()||'未分组';
+      if(!p?.binding)throw Error(bi('项目未连接，请刷新后重试','Project disconnected. Please refresh and try again.'));
+      const collection=$('svgGroup').value.trim()||bi('未分组','Ungrouped');
       await request('/inbox/svg',{projectId,binding:p.binding,collection,name:$('svgName').value.trim(),svg:$('svgInput').value});
       $('upload').close();
       if(active()===owner){owner.collection=collection;$('query').value='';reload();}

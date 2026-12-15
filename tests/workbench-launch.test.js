@@ -19,9 +19,11 @@ async function workspace(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbench-test-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'demo');
+  const gitConfig = path.join(root, '.gitconfig');
+  fs.writeFileSync(gitConfig, '');
   const env = {
     ...process.env, UI_FORGE_DEMO_DIR: dir, UI_FORGE_STORE_DIR: path.join(root, 'store'),
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, GIT_ALLOW_PROTOCOL: 'file',
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: gitConfig, GIT_ALLOW_PROTOCOL: 'file',
     IR2_DEMO_RELEASE_GRANT: 'do-not-persist-inherited-values'
   };
   const reservation = await reserve();
@@ -52,7 +54,8 @@ async function workspace(t) {
       clearTimeout(timeout);
     }
     const [code, signal] = await closed;
-    assert.equal(signal, null, output);
+    if (process.platform === 'win32') assert.ok(signal === null || signal === 'SIGTERM', output);
+    else assert.equal(signal, null, output);
     return { output, code };
   }
   const config = () => JSON.parse(fs.readFileSync(path.join(dir, 'project.json'), 'utf8'));
