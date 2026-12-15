@@ -117,6 +117,11 @@ function stageResult(keys) {
 function showFlow() {
   const holder = $('pipeline');
   holder.replaceChildren();
+  if (!boardRow && !boardRun && !recentRuns.length) {
+    holder.hidden = true;
+    return;
+  }
+  holder.hidden = false;
   const candidate = project.profile === 'candidate' || boardRun?.testOnly;
   const active = boardRun?.phase;
   const end = active === 'complete';

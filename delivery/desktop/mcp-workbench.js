@@ -1,31 +1,26 @@
-const stages={standards:'代码规范',performance:'性能',memory:'内存',quality:'质量检查',implement:'开发',build:'构建',functional:'功能验证',visual:'视觉比对',qa:'独立测试',review:'代码评审',manual:'人工验收',preflight:'基线检查',awaiting_acceptance:'待人工验收',develop:'开发中',integrate:'集成中',test:'测试中',publish:'发布中',complete:'已交付'};
-const unitStates={PASS:'通过',FAIL:'失败',REVIEW:'待确认',NOT_RUN:'未执行',UNAVAILABLE:'不可用',CANCELED:'已停止',READY:'就绪',RUNNING:'运行中',HELD:'等待处理',STOPPING:'停止中',QUEUED:'待派发'};
-const DELIVERY_LABELS={DRAFTING:'规划中',PENDING:'待执行',SCHEDULED:'已预约',IN_PROGRESS:'执行中',PAUSED:'已暂停',AWAITING_ACCEPTANCE:'待验收',DONE:'已交付',ARCHIVED:'已归档'};
-const date=value=>value?new Date(value).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'';
-const stamp=(createdAt,updatedAt)=>[createdAt&&'创建 '+date(createdAt),updatedAt&&createdAt&&updatedAt!==createdAt&&'更新 '+date(updatedAt)].filter(Boolean).join(' · ');
-const fmtTokens=n=>n>=1000000?(n/1000000).toFixed(2)+'M':n>=1000?(n/1000).toFixed(1)+'K':String(n||0);
+import {
+  fmtTokens, formatStamp, labelDeliveryStatus, labelUnitState,
+  classifyDeliveryStatus, runDisplayStatus
+} from './ui/i18n.js';
+
+const stamp=(createdAt,updatedAt)=>formatStamp(createdAt,updatedAt);
+const DELIVERY_LABELS={
+  get DRAFTING(){return labelDeliveryStatus('DRAFTING');},
+  get PENDING(){return labelDeliveryStatus('PENDING');},
+  get SCHEDULED(){return labelDeliveryStatus('SCHEDULED');},
+  get IN_PROGRESS(){return labelDeliveryStatus('IN_PROGRESS');},
+  get PAUSED(){return labelDeliveryStatus('PAUSED');},
+  get AWAITING_ACCEPTANCE(){return labelDeliveryStatus('AWAITING_ACCEPTANCE');},
+  get DONE(){return labelDeliveryStatus('DONE');},
+  get ARCHIVED(){return labelDeliveryStatus('ARCHIVED');}
+};
 
 function classifyStatus(draft,run){
-  if(run&&(run.phase!=='complete'||!draft||run.draftVersion===draft.version)){
-    if(run.deliveryStatus&&DELIVERY_LABELS[run.deliveryStatus])return run.deliveryStatus;
-    if(run.phase==='complete')return (run.closed||run.manualAccepted)?'ARCHIVED':'DONE';
-    if(run.phase==='awaiting_acceptance'||run.phase==='manual')return 'AWAITING_ACCEPTANCE';
-    if(run.paused||run.reason||run.waiting?.manual?.length)return 'PAUSED';
-    if(run.waiting?.scheduled?.length)return 'SCHEDULED';
-    return 'IN_PROGRESS';
-  }
-  return draft?'PENDING':'DRAFTING';
+  return classifyDeliveryStatus(draft,run);
 }
 
 function phaseLabel(run){
-  if(!run)return '';
-  if(run.phase==='manual')return '人工验收中';
-  if(run.decision?.action==='closed'||run.closed)return '已终止归档';
-  if(run.decision?.manual||run.manualAccepted)return '已人工归档';
-  if(run.paused)return run.hold?.code==='QUOTA'||run.reason==='QUOTA'?'额度不足':run.testOnly&&run.canRetest?'检查未通过':'已暂停 · '+(stages[run.phase]||run.phase);
-  if(run.waiting?.manual?.length)return '等待放行';
-  if(run.waiting?.scheduled?.length)return '等待预约时间';
-  return stages[run.phase]||run.phase||'运行中';
+  return runDisplayStatus(run);
 }
 
 export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
@@ -178,7 +173,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
         const taskTitle=run.tasks?.find(t=>t.id===id)?.title;
         const unitTokens=ts?.byUnit?.[id]?.hasUsage?' · '+fmtTokens(ts.byUnit[id].total):'';
         const li=element('li','');
-        li.append(element('span',id+(taskTitle?' · '+taskTitle:'')),element('small',(unitStates[unit.state]||unit.state)+unitTokens));
+        li.append(element('span',id+(taskTitle?' · '+taskTitle:'')),element('small',labelUnitState(unit.state)+unitTokens));
         units.append(li);
       }
 

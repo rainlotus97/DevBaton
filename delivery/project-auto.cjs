@@ -238,10 +238,33 @@ async function onboardProject(registry, args = {}) {
   const configFile = path.join(dir, 'project.json');
   const stateDir = path.join(dir, 'state');
   const config = { ...detected.config, state: stateDir };
+  let previousInboxProjectId;
+  if (registry.bindings && typeof registry.isInbox === 'function') {
+    try {
+      const prior = registry.bindings.match(detected.directory);
+      if (prior?.projectId && registry.isInbox(prior.projectId)) previousInboxProjectId = prior.projectId;
+    } catch {}
+  }
   writeAtomic(configFile, JSON.stringify(config, null, 2) + '\n');
   const registered = registry.registerManaged({ id: detected.id, label: detected.label, file: configFile });
   if (registry.bindings) {
     try { registry.bindings.set({ directory: detected.directory, projectId: registered.id }); } catch {}
+  }
+
+  let retiredEmptyInbox = false;
+  if (args.retireEmptyInbox === true && previousInboxProjectId && typeof registry.resolve === 'function' && typeof registry.recycle === 'function') {
+    try {
+      const oldProj = await registry.resolve(previousInboxProjectId);
+      const [designs, briefs] = await Promise.all([
+        oldProj.call('inbox_list', { limit: 1 }),
+        oldProj.call('list_briefs')
+      ]);
+      const tasks = registry.tasks?.call ? registry.tasks.call(oldProj, { action: 'list', limit: 1 }) : { total: 0 };
+      if ((designs?.total || 0) === 0 && (briefs?.briefs?.length || 0) === 0 && (tasks?.total || 0) === 0) {
+        registry.recycle({ action: 'remove', projectId: previousInboxProjectId, confirm: oldProj.label });
+        retiredEmptyInbox = true;
+      }
+    } catch {}
   }
 
   let started = false;
@@ -257,6 +280,7 @@ async function onboardProject(registry, args = {}) {
     projectId: registered.id,
     label: registered.label,
     port: config.port,
+    ...(previousInboxProjectId && { previousInboxProjectId, retiredEmptyInbox }),
     configFile: path.basename(configFile),
     detected: { ...detected, config }
   };

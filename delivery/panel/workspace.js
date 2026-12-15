@@ -512,6 +512,8 @@ async function loadTestBrief() {
     tools.append(node('code', test.id),button('编辑用例', () => editTestCase(selection,test.id)));
     details.append(summary,outcome);
     if (steps.length) details.append(sequence);
+    details.append(tools);
+    row.append(details);
     if (desktopId) {
       const bar = node('div', undefined, 'case-verdict');
       const sel = document.createElement('select');
@@ -558,10 +560,8 @@ async function loadTestBrief() {
         }
       });
       bar.append(sel, remark, saveBtn, msg);
-      details.append(bar);
+      row.append(bar);
     }
-    details.append(tools);
-    row.append(details);
     list.append(row);
   }
   const testContainer = $('test-brief');

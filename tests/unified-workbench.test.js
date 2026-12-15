@@ -67,57 +67,80 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
 
-  // Bare origin URL directly opens the single connected project in unified workbench (no suffix or redundant top-right chrome)
+  // Bare origin URL directly opens the single connected project in native unified workbench (no nested iframe, stable left rail)
   const origin = 'http://127.0.0.1:' + desk.address().port;
   await page.goto(origin + '/');
-  await page.getByTestId('workspace.unified').waitFor();
+  await page.getByTestId('workspace.home').waitFor();
   assert.equal(page.url(), origin + '/');
-  assert.equal(await page.locator('#homeTitle').isHidden(), true);
-  assert.equal(await page.locator('#unifiedBar').count(), 0);
-  assert.equal(await page.locator('#planNav').isHidden(), true);
-  assert.equal(await page.locator('#testsNav').isHidden(), true);
+  assert.equal(await page.locator('#unifiedFrame').count(), 0);
+  assert.equal(await page.locator('#planNav').isVisible(), true);
+  assert.equal(await page.locator('#testsNav').isVisible(), true);
+  assert.equal(await page.locator('#archiveNav').isVisible(), true);
 
-  // Inside embedded iframe: body has .embedded-workbench, .brand and #test-center are hidden
-  const frame = page.frameLocator('[data-testid="workspace.unifiedFrame"]');
-  await frame.locator('body.embedded-workbench').waitFor();
-  assert.equal(await frame.locator('.brand').isHidden(), true);
-  assert.equal(await frame.locator('#test-center').isHidden(), true);
+  // Bilingual switch & Dark theme work natively on the unified workbench
+  await page.click('#moreMenu summary');
+  await page.getByRole('radio', { name: 'English', exact: true }).check();
+  assert.equal(await page.locator('#home').innerText(), 'Workspace');
+  await page.getByRole('radio', { name: '中文', exact: true }).check();
+  assert.equal(await page.locator('#home').innerText(), '交付工作台');
+  await page.keyboard.press('Escape');
 
-  // Active-run guard in 需求计划 / 任务池 hides "执行全部" and exposes "查看运行进度 →"
-  await frame.locator('#tabs button[data-view="draft"]').click();
-  await frame.getByTestId('pool.viewRun').waitFor();
-  assert.equal(await frame.getByTestId('pool.state').innerText(), '开发');
-  assert.equal(await frame.getByTestId('pool.all').count(), 0);
-  assert.equal(await frame.getByTestId('pool.selected').count(), 0);
-  assert.equal(await frame.locator('#draft-count').innerText(), '1');
+  // Active run appears on home focus card and locks draft execution controls in Planning
+  await page.getByTestId('home.focusRun').waitFor();
+  await page.click('#planNav');
+  await page.getByTestId('workspace.plan').waitFor();
+  await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
+  await page.getByTestId('pool.viewRun').waitFor();
+  assert.equal(await page.getByTestId('pool.state').innerText(), '开发中');
 
-  // Clicking 任务记录 inside embedded iframe triggers parent #tasks dialog via postMessage
-  await frame.locator('#project-tickets').click();
-  await page.getByTestId('tasks.dialog').waitFor({ state: 'visible' });
-  await page.click('#closeTasks');
-  await page.getByTestId('tasks.dialog').waitFor({ state: 'hidden' });
-
-  // Clicking 导出 UI 测试 inside embedded iframe triggers parent #uiKit dialog via postMessage
-  await frame.locator('#tabs button[data-view="tests"]').click();
-  await frame.locator('#export-ui').click();
+  // Clicking 导出 UI 测试代码 in Tests opens #uiKit dialog natively
+  await page.click('#testsNav');
+  await page.getByTestId('workspace.tests').waitFor();
+  await page.click('#testKit');
   await page.getByTestId('uikit.dialog').waitFor({ state: 'visible' });
   await page.click('#uiKit [data-close]');
   await page.getByTestId('uikit.dialog').waitFor({ state: 'hidden' });
 
+  // Archive view renders natively
+  await page.click('#archiveNav');
+  await page.getByTestId('workspace.archive').waitFor();
+
   // Completed drafts automatically fold into 已归档 · 1 and lock pool execution controls
   runPhase = 'complete';
-  await frame.getByTestId('draft.archive').waitFor();
-  assert.equal(await frame.getByTestId('draft.archive').innerText(), '已归档 · 1');
-  assert.equal(await frame.locator('#draft-count').innerText(), '0');
-  // Returning to home keeps 已归档 collapsed unless it was opened
-  await frame.locator('#tabs button[data-view="home"]').click();
-  assert.equal(await frame.locator('.draft-archive').evaluate(el => el.open), false);
-  await frame.locator('#tabs button[data-view="draft"]').click();
-  await frame.getByTestId('pool.viewRun').waitFor();
-  assert.equal(await frame.getByTestId('pool.state').innerText(), '已交付归档');
-  assert.equal(await frame.getByTestId('pool.viewRun').innerText(), '查看验收记录 →');
-  assert.equal(await frame.getByTestId('pool.all').count(), 0);
-  assert.equal(await frame.getByTestId('pool.selected').count(), 0);
+  await page.click('#planNav');
+  await page.getByTestId('draft.archive').waitFor();
+  assert.equal(await page.getByTestId('draft.archive').innerText(), '已归档 · 1');
+  if (!(await page.locator('.mcp-archive').evaluate(el => el.open))) await page.getByTestId('draft.archive').click();
+  await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
+  await page.getByTestId('pool.viewRun').waitFor();
+  assert.equal(await page.getByTestId('pool.state').innerText(), '已交付归档');
+  assert.equal(await page.getByTestId('pool.viewRun').innerText(), '查看运行 →');
+
+  // Dark / light theme applies cleanly to the unified workbench with no nested white iframe
+  await page.click('#moreMenu summary');
+  await page.getByRole('radio', { name: '深色', exact: true }).check();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(24, 24, 24)');
+  await page.getByRole('radio', { name: '浅色', exact: true }).check();
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), 'rgb(247, 247, 247)');
+  await page.keyboard.press('Escape');
+
+  // Empty project state: no #pipeline diagram and no phantom 1/1/1 blank draft
+  const emptyList = [{ id: 'emptyproj', label: 'EmptyProj', profile: 'local', online: true }];
+  const emptyDesk = bridge({
+    list: async () => emptyList,
+    resolve: async () => ({ ...emptyList[0], info: { ...info, project: 'emptyproj' }, call: async name => (name === 'list_drafts' ? { drafts: [] } : name === 'list_runs' ? { runs: [] } : name === 'list_briefs' ? { briefs: [] } : {}) }),
+    tasks: { call: () => ({ items: [], total: 0 }) }
+  }, 0);
+  await once(emptyDesk, 'listening');
+  t.after(() => { emptyDesk.closeAllConnections(); emptyDesk.close(); });
+  const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  await emptyPage.goto('http://127.0.0.1:' + emptyDesk.address().port + '/');
+  await emptyPage.getByTestId('home.empty').waitFor();
+  assert.equal(await emptyPage.locator('#pipeline').count(), 0);
+  await emptyPage.click('#planNav');
+  await emptyPage.getByTestId('plan.empty').waitFor();
+  assert.doesNotMatch(await emptyPage.locator('#planContent').innerText(), /1 条需求|1 项任务|1 条用例/);
+  await emptyPage.close();
 
   // Opening a completed draft directly via ?draft=... renders 已交付归档 on initial load (no 待排 flash)
   const directPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });

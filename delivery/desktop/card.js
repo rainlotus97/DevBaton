@@ -4,6 +4,7 @@ import {enableBindings} from './bindings.js';
 import {workbench} from './workbench.js';
 import {kinds,taskRecords,taskHandoff} from './task-records.js';
 import {createMcpWorkbench} from './mcp-workbench.js';
+import {getLang,setLang,applyStaticLabels,bi} from './ui/i18n.js';
 
 const $=id=>document.getElementById(id);
 const element=(tag,value,cls='')=>{
@@ -39,11 +40,12 @@ function route(){
   const url=new URLSearchParams(location.search);
   if(['tests','testui'].includes(url.get('view')))return 'tests';
   if(url.get('view')==='plan')return 'plan';
-  if(url.get('view')==='assets'||(!url.has('mode')&&url.has('projectId')&&!url.has('view')))return 'assets';
+  if(url.get('view')==='archive')return 'archive';
+  if(url.get('view')==='assets'||(!url.has('mode')&&url.has('projectId')&&url.has('collection')&&!url.has('view')))return 'assets';
   return url.has('mode')||['tasks','delivery'].includes(url.get('view'))?'':'home';
 }
 let view=route(),recentProject,allProjects=[],preferenceKey;
-const deliveryView=()=>view==='plan'||view==='tests';
+const deliveryView=()=>view==='plan'||view==='tests'||view==='archive';
 function remembered(){
   try{return localStorage.getItem(preferenceKey);}catch{return null;}
 }
@@ -65,7 +67,7 @@ function forget(id){
 }
 function go(screen,id=recentProject,record=true){
   if(busy||!standalone)return;
-  view=['home','plan','tests','assets'].includes(screen)?screen:'';
+  view=['home','plan','tests','assets','archive'].includes(screen)?screen:'';
   mode=validMode(screen);
   projects=allProjects.filter(p=>!p.example||p.id===id);
   if(!projects.some(p=>p.id===id))id='';
@@ -212,6 +214,11 @@ function selectProject(projectId,collection){
     $('welcome').hidden=true;
     if(view==='home'||deliveryView()||!projects.find(p=>p.id===projectId)?.online){
       $('board').hidden=true;
+      $('picks').replaceChildren();
+      $('grid').replaceChildren();
+      $('total').textContent='';
+      $('review').hidden=true;
+      $('reviewItems').replaceChildren();
       navigation(projectId);
       return;
     }
@@ -912,8 +919,32 @@ function setupTheme(){
     if(e.key===key||e.key===null)apply(e.newValue);
   });
 }
+function setupLang(){
+  const picker=$('langPicker');
+  if(!picker)return;
+  function apply(value){
+    const lang=setLang(value);
+    const radio=picker.querySelector('input[value="'+lang+'"]');
+    if(radio)radio.checked=true;
+    applyStaticLabels(document);
+    $('capture').textContent=bi('收集 SVG · ','Capture SVG · ')+captureKey;
+    $('caseInput').placeholder=bi('粘贴用例 JSON 或打开文件','Paste case JSON or open a file');
+    document.title=bi('DevBaton · 交付工作台','DevBaton · Delivery Workbench');
+  }
+  apply(getLang());
+  picker.onchange=e=>{
+    apply(e.target.value);
+    if(standalone&&recentProject!==undefined)desk.directory(view,projects.find(p=>p.id===recentProject));
+  };
+  window.addEventListener('storage',e=>{
+    if(e.key==='devbaton.lang'){
+      apply(e.newValue);
+      if(standalone&&recentProject!==undefined)desk.directory(view,projects.find(p=>p.id===recentProject));
+    }
+  });
+}
 async function init(){
-  if(!embedded)setupTheme();
+  if(!embedded){setupTheme();setupLang();}
   // Embedded MCP cards inherit the host's theme.
   const theme=ctx=>{
     if(!ctx)return;

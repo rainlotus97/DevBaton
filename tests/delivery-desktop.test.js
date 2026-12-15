@@ -85,9 +85,11 @@ async function workspace(t) {
     const config = { project: 'demo', platform: 'web', profile: 'candidate', caseLibrary: { path: 'cases.json' },
       repo: path.join(dir, id, 'repo'), state: path.join(dir, id, 'state') };
     fs.mkdirSync(config.repo, { recursive: true });
+    const gitConfig = path.join(dir, '.gitconfig');
+    if (!fs.existsSync(gitConfig)) fs.writeFileSync(gitConfig, '');
     const git = (...args) => execFileSync('git', args, { cwd: config.repo, env: {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: dir,
-      GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file'
+      GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file'
     } });
     git('init', '-q', '-b', 'main');
     fs.writeFileSync(path.join(config.repo, 'cases.json'), JSON.stringify({
