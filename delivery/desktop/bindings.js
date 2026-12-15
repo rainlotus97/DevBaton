@@ -109,16 +109,15 @@ export function enableBindings($,element,initial,mac){
         signal:AbortSignal.timeout(25000),
         headers:{'X-UIForge-Inbox':'1','Content-Type':'application/json'},
         method:'POST',
-        body:JSON.stringify({directory,apply:true,start:true})
+        body:JSON.stringify({directory,apply:true,start:true,retireEmptyInbox:true})
       });
       const data=await res.json();
       if(!res.ok||data.error)throw Error(data.error||'接入失败');
       field.value=directory;
       pending=dialog.inert=false;
       await refresh();
-      const next=new URL(location.href);
-      next.searchParams.delete('settings');
-      next.searchParams.delete('directory');
+      const next=new URL('/',location.origin);
+      next.searchParams.set('view','home');
       next.searchParams.set('projectId',data.projectId);
       location.assign(next.toString());
       return;

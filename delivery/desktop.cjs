@@ -133,7 +133,7 @@ function bridge(registry,port=address.port){
   const shared=require('./desktop/selection.cjs').selections(registry);
   const mcp=require('./desktop/http.cjs').mcpHttp(()=>session(registry,shared,'http://127.0.0.1:'+server.address().port));
   const tools=workspaceTools(registry);
-  const allowed=['open_workspace','design_catalog','design_preview','design_manage','compose_brief','find_reference','task'];
+  const allowed=['open_workspace','design_catalog','design_preview','design_manage','compose_brief','design_context','design_turn','find_reference','task'];
   const cardDispatcher=entries=>dispatcher('inbox',Object.fromEntries(allowed.map(k=>[k,entries[k]])));
   const call=cardDispatcher(tools);
   const server=http.createServer(async(req,res)=>{

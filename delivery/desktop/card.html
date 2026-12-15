@@ -2,11 +2,13 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="/favicon.ico"><title>DevBaton · 交付工作台</title>
 <script>
-// Apply the saved scheme before the first paint. Sandboxed MCP cards use host context.
+// Apply saved theme and language before the first paint. Sandboxed MCP cards use host context.
 if(window.parent===window){
   try{
     const theme=localStorage.getItem('devbaton.theme');
     if(theme==='light'||theme==='dark')document.documentElement.dataset.theme=theme;
+    const lang=localStorage.getItem('devbaton.lang');
+    if(lang==='en'||lang==='zh-CN')document.documentElement.lang=lang;
   }catch{}
 }
 </script>
@@ -243,24 +245,31 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <a href="/" target="_blank" rel="noopener" id="expand" hidden>完整工作台 ↗</a>
 <button id="switchProject" hidden aria-haspopup="dialog" title="切换或管理项目"><span id="projectInitial"></span><span id="projectName"></span><span aria-hidden="true">⌄</span></button>
 <div id="workspaceNav" role="navigation" aria-label="主导航" hidden>
-  <button id="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg>交付工作台</button>
-  <button id="planNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg>任务编排</button>
-  <button id="assets"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 .01 0"/></svg>设计资源</button>
-  <button id="archiveNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg>归档记录</button>
-  <button id="testsNav"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg>测试中心</button>
-  <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span>更多</span></summary><div class="navMore">
-    <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg>命令指南 <kbd>?</kbd></button>
-    <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg>Agent 与模型</button>
-    <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg>目录绑定</button>
-    <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg>跨设备交接</button>
-    <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg>回收站</button>
+  <button id="home" data-view="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg><span data-i18n="nav.home">交付工作台</span></button>
+  <button id="planNav" data-view="plan"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg><span data-i18n="nav.plan">任务编排</span></button>
+  <button id="testsNav" data-view="tests"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg><span data-i18n="nav.tests">测试中心</span></button>
+  <button id="assets" data-view="assets"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 .01 0"/></svg><span data-i18n="nav.assets">设计资源</span></button>
+  <button id="archiveNav" data-view="archive"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg><span data-i18n="nav.archive">归档记录</span></button>
+  <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span data-i18n="nav.more">更多</span></summary><div class="navMore">
+    <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg><span data-i18n="nav.help">命令指南</span> <kbd>?</kbd></button>
+    <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg><span data-i18n="nav.models">Agent 与模型</span></button>
+    <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
+    <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg><span data-i18n="nav.handoff">跨设备交接</span></button>
+    <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span data-i18n="nav.bin">回收站</span></button>
 
     <fieldset id="themePicker">
-      <legend>主题</legend>
+      <legend data-i18n="theme.title">主题</legend>
       <div>
-        <label title="跟随系统"><input type="radio" name="theme" value="auto" checked><span>自动</span></label>
-        <label><input type="radio" name="theme" value="dark"><span>深色</span></label>
-        <label><input type="radio" name="theme" value="light"><span>浅色</span></label>
+        <label title="跟随系统"><input type="radio" name="theme" value="auto" checked><span data-i18n="theme.auto">自动</span></label>
+        <label><input type="radio" name="theme" value="dark"><span data-i18n="theme.dark">深色</span></label>
+        <label><input type="radio" name="theme" value="light"><span data-i18n="theme.light">浅色</span></label>
+      </div>
+    </fieldset>
+    <fieldset id="langPicker">
+      <legend data-i18n="lang.title">语言</legend>
+      <div>
+        <label><input type="radio" name="lang" value="zh-CN" checked><span>中文</span></label>
+        <label><input type="radio" name="lang" value="en"><span>English</span></label>
       </div>
     </fieldset>
   </div></details>
@@ -281,31 +290,46 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </header>
 <section class="empty" id="welcome"><span id="welcomeText">连接中…</span><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
 <div id="firstPick" hidden>
-  <h1>选择工作项目</h1>
-  <p>下次打开时自动回到这个项目。</p>
+  <h1 data-i18n="project.pickTitle">选择工作项目</h1>
+  <p data-i18n="project.pickHint">下次打开时自动回到这个项目。</p>
   <div id="pickerPanel">
-    <input type="search" id="searchProjects" placeholder="搜索项目" aria-label="搜索项目">
-    <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" hidden>没有匹配的项目</p>
-    <button id="createLocal" class="subtle">＋ 新建项目</button>
+    <input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目">
+    <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" data-i18n="project.emptySearch" hidden>没有匹配的项目</p>
+    <button id="createLocal" class="subtle" data-i18n="project.new">＋ 新建项目</button>
   </div>
 </div>
-<div id="projectHome" hidden>
+<div id="projectHome" data-testid="workspace.home" hidden>
   <div class="pageTitle" id="homeTitle">
-    <h1>交付工作台</h1>
-    <details id="newAction"><summary class="primary">＋ 新建</summary>
-      <div><button id="startTask">新建任务</button><button id="startBrief">从需求开始</button></div>
-    </details>
+    <div class="row"><h1 data-i18n="home.title">交付工作台</h1><span id="homeScopeBadge" class="badge" hidden></span></div>
+    <div class="row">
+      <button id="homeConnectRepo" class="subtle" hidden data-i18n="home.connectRepo">接入本地仓库</button>
+      <details id="newAction"><summary class="primary" data-i18n="home.new">＋ 新建</summary>
+        <div><button id="startTask" data-i18n="home.newTask">新建任务</button><button id="startBrief" data-i18n="home.newBrief">从需求开始</button></div>
+      </details>
+    </div>
   </div>
+  <div id="homeContent"></div>
   <div id="liveRun" hidden></div>
-  <div class="pageTitle" id="taskHeadingRow"><h2>任务看板</h2><button class="subtle" id="homeRecords">全部记录 →</button></div>
-  <div id="homeLanes" aria-live="polite"></div>
-  <div id="unifiedWorkbench" data-testid="workspace.unified" hidden>
-    <iframe id="unifiedFrame" data-testid="workspace.unifiedFrame" title="项目交付工作台"></iframe>
-  </div>
+  <div class="pageTitle" id="taskHeadingRow" hidden><h2 data-i18n="home.tabTickets">单任务看板</h2><button class="subtle" id="homeRecords" data-i18n="home.allRecords">全部记录 →</button></div>
+  <div id="homeLanes" aria-live="polite" hidden></div>
   <div id="homeNotice" role="status"></div>
 </div>
-<div id="testsPage" hidden>
-  <div class="pageTitle"><h1 id="deliveryTitle"></h1><button id="testKit">导出测试代码</button>
+<div id="planPage" data-testid="workspace.plan" hidden>
+  <div class="pageTitle">
+    <div class="row"><h1 data-i18n="plan.title">任务编排</h1><span id="planScopeBadge" class="badge" hidden></span></div>
+    <div class="row" id="planTopActions"></div>
+  </div>
+  <div id="planContent" aria-live="polite"></div>
+</div>
+<div id="archivePage" data-testid="workspace.archive" hidden>
+  <div class="pageTitle">
+    <h1 data-i18n="archive.title">归档记录</h1>
+    <div class="row" id="archiveTopActions"></div>
+  </div>
+  <div id="archiveContent" aria-live="polite"></div>
+</div>
+<div id="testsPage" data-testid="workspace.tests" hidden>
+  <div class="pageTitle"><h1 id="deliveryTitle" data-i18n="tests.title">测试中心</h1><button id="testKit" data-i18n="tests.exportUi">导出 UI 测试代码</button>
   <div id="deliveryScope" class="deliveryScope"><span id="connection" class="badge"></span><button class="subtle" id="deliveryRefresh" aria-label="刷新项目状态">↻</button></div></div>
   <div id="deliveryContent" aria-live="polite"></div>
 </div>
