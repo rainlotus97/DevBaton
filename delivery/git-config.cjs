@@ -109,6 +109,9 @@ async function inspectGit(config, signal) {
       ...(localPath ? { local: true } : {})
     })),
     ...(upstreamRemote ? { upstreamRepository: upstreamRemote.repository, upstreamPrBaseUrl: upstreamRemote.prBaseUrl } : {}),
+    ...(upstreamRemote?.host === 'github.com' && upstreamRemote.repository === repository &&
+      /^(?:git@github\.com:|ssh:\/\/github\.com\/)/.test(upstreamRemote.sanitizedUrl)
+      ? { preferredPushProtocol: 'ssh' } : {}),
     repository,
     provider: config.release?.provider || config.github?.provider || activeRemote?.provider || upstreamRemote?.provider || 'github',
     target,

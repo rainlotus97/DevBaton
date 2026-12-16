@@ -16,13 +16,21 @@ function connectCodex(install=true, env=process.env, run){
   return {mcp,installed,total:names.length,preserved:result?.preserved.length||0};
 }
 
-// Only the local page can request one of three fixed actions. No arbitrary
+// Only the local page can request fixed setup actions. No arbitrary
 // executable, home, path, credentials or extra arguments from the browser.
 async function onboarding(registry,input){
-  requireThat(!registry.previewProject && input && ['inspect','connect','github'].includes(input.action),'接入操作不可用');
-  if(input.action==='github'){
+  requireThat(!registry.previewProject && input && ['inspect','connect','github','githubPush'].includes(input.action),'接入操作不可用');
+  if(input.action==='github'||input.action==='githubPush'){
     const project=await registry.resolve(input.projectId);
     requireThat(project.setupGithub && input.binding && project.info.workspaceKey===input.binding,'项目已变化，请刷新后配置');
+    if(input.action==='githubPush'){
+      const git=project.info.git;
+      requireThat(input.confirmed===true && project.setupGithubPush && git?.provider==='github' &&
+        git.repository===input.repository && git.remote===input.remote,'请重新核对项目、推送仓库和远程名称');
+      const status=await project.call('github_device_auth',{action:'status'});
+      requireThat(status.localPublisher && status.pushTarget==='local','推送地址已变化，请重新检测');
+      return project.setupGithubPush(input);
+    }
     return project.setupGithub(input.clientId);
   }
   const execute=promisify(execFile);

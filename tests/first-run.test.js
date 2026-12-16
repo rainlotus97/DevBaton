@@ -175,3 +175,66 @@ test('isolated workbench opens the guide and real read-only project standards fr
   }
   assert.deepEqual(onboarding,[]);
 });
+
+test('release settings explain all four choices and only confirmed repair sets the runner push URL',async t=>{
+  const dir=temporary(t),repo=path.join(dir,'runner'),source=path.join(dir,'source');
+  const exec=(...args)=>require('node:child_process').execFileSync('git',args,{encoding:'utf8',windowsHide:true}).trim();
+  for(const folder of [repo,source])exec('init','-q',folder);
+  exec('-C',source,'remote','add','origin','git@github.com:team/demo.git');
+  const git=(...args)=>exec('-C',repo,...args);
+  git('remote','add','origin',source);
+  const config={project:'example',repo,platform:'web',profile:'delivery',state:path.join(dir,'state'),
+    agents:{},requiredChecks:[],github:{repository:'team/demo',target:'dev',tokenEnv:'DEVBATON_FIXTURE_EMPTY'},
+    stages:{publish:'local:publish'}};
+  const {serve,tool,record}=require('../delivery/mcp.cjs');
+  const workspaceKey=require('../delivery/inbox.cjs').workspaceKey(config);
+  const info={...config,workspaceKey,agents:[],git:await require('../delivery/git-config.cjs').inspectGit(config)};
+  const handlers={
+    project_info:()=>info,list_runs:()=>({runs:[]}),list_drafts:()=>({drafts:[]}),
+    list_briefs:()=>({briefs:[]}),list_components:()=>({bundles:[]}),
+    github_device_auth:({action})=>deviceFlow(config,action,()=>assert.fail('No network expected'))
+  };
+  const tools=Object.fromEntries(Object.entries(handlers).map(([n,fn])=>[n,tool(n,record,fn)]));
+  const wf=serve('release-test',tools,{port:0,workspaceKey,panel:require('../delivery/panel.cjs').panel(config)});
+  await once(wf,'listening');
+  t.after(()=>{wf.closeAllConnections();wf.close();});
+  const file=path.join(dir,'projects.json');
+  fs.writeFileSync(file,JSON.stringify({projects:[{id:'example',label:'Example',config:'project.json'}]}));
+  fs.writeFileSync(path.join(dir,'project.json'),JSON.stringify({...config,port:wf.address().port}));
+  const registry=require('../delivery/desktop/projects.cjs').projects(file);
+  const desk=require('../delivery/desktop.cjs').bridge(registry,0);
+  await once(desk,'listening');
+  t.after(()=>{desk.closeAllConnections();desk.close();});
+  const input={projectId:'example',binding:workspaceKey,action:'githubPush',confirmed:true,protocol:'https',remote:'origin',repository:'team/demo'};
+  for(const change of [{binding:'wrong'},{repository:'someone/else'},{confirmed:false},{protocol:'file'}]){
+    await assert.rejects(onboarding(registry,{...input,...change}));
+  }
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1220,height:860}});
+  page.setDefaultTimeout(10000);
+  await page.goto('http://127.0.0.1:'+desk.address().port+'/?view=home&projectId=example&setup=release');
+  const modal=page.getByRole('dialog',{name:/Git 与发布策略配置|Git & Release Policy/});
+  const change=modal.getByRole('button',{name:/修改推送地址|Change push URL/});
+  await change.waitFor();
+  assert.equal(await modal.locator('input[name=release-mode]').count(),4);
+  await modal.locator('input[value=local_branch]').check();
+  assert.equal(await change.count(),0);
+  await modal.locator('input[value=push]').check();
+  await change.click();
+  await modal.getByRole('button',{name:/暂不修改|Keep current URL/}).click();
+  assert.equal(git('remote','get-url','--push','origin'),source);
+  await change.click();
+  assert.ok(await modal.locator('input[value=ssh]').isChecked());
+  await modal.locator('input[value=https]').check();
+  await modal.getByText('https://github.com/team/demo.git',{exact:true}).waitFor();
+  await modal.locator('input[value=ssh]').check();
+  await modal.getByText('git@github.com:team/demo.git',{exact:true}).waitFor();
+  await modal.getByRole('button',{name:/确认修改推送地址|Confirm push URL/}).click();
+  await modal.getByText(/推送地址已匹配|Push URL matches/).waitFor();
+  assert.equal(git('remote','get-url','origin'),source);
+  assert.equal(git('remote','get-url','--push','--all','origin'),'git@github.com:team/demo.git');
+  await assert.rejects(onboarding(registry,input),/推送地址已变化/);
+  await page.reload();
+  await modal.getByText(/推送地址已匹配|Push URL matches/).waitFor();
+});

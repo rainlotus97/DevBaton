@@ -1161,3 +1161,19 @@ dialog.db-replay[open] {
 .db-release-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .db-release-fields label { min-width: 0; }
 @media (max-width: 560px) { .db-release-fields { grid-template-columns: minmax(0, 1fr); } }
+.db-delivery-modes { border: 0; margin: 0; padding: 0; min-width: 0; }
+.db-delivery-modes legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
+.db-delivery-modes .db-release-fields label {
+  display: flex; gap: 9px; align-items: flex-start; margin: 0; padding: 11px 12px;
+  border: 1px solid var(--line); border-radius: 10px; cursor: pointer;
+}
+.db-delivery-modes .db-release-fields label[data-selected=true] {
+  background: var(--db-canvas-bg); border-color: var(--accent);
+}
+.db-delivery-modes small { display: block; margin-top: 4px; line-height: 1.5; }
+.db-push-fix { display: grid; gap: 8px; font-size: 13px; }
+.db-push-fix code { overflow-wrap: anywhere; }
+.db-push-fix label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.db-push-fix input[type=radio], .db-delivery-modes input[type=radio] {
+  flex: none; margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--accent);
+}

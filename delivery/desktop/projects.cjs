@@ -56,7 +56,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     const check=()=>requireThat(active(project.id)===generation,'项目状态已改变，请重新打开');
     check();
     handles.set(project,check);
-    for(const key of ['call','schema','setupGithub'])if(project[key]){
+    for(const key of ['call','schema','setupGithub','setupGithubPush'])if(project[key]){
       const invoke=project[key];
       project[key]=async(...args)=>{ check(); return invoke(...args); };
     }
@@ -90,6 +90,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     row.key=client.workspaceKey;
     return pin({id,label:row.label,info,base,call:client.call.bind(client),
       setupGithub:clientId=>require('../github-auth.cjs').configureClient(config,clientId),
+      setupGithubPush:input=>require('../github-auth.cjs').configurePush(config,input),
       async schema(action){
         const entry=(await client.request('tools/list',{})).tools.find(t=>t.name===action);
         requireThat(entry,'当前项目未提供此操作');

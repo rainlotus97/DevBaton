@@ -70,6 +70,7 @@ export interface ProjectInfo {
   hasPlanning?: boolean;
   simulatedPR?: boolean;
   git?: {
+    preferredPushProtocol?: 'ssh' | 'https';
     branch?: string;
     remote?: string;
     repository?: string;

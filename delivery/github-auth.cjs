@@ -40,6 +40,35 @@ function matchesPushUrl(url,repository){
   return ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/']
     .some(prefix=>url===prefix+repository+'.git') || url==='https://github.com/'+repository;
 }
+// Only opt in an inherited local remote. Existing push overrides, multiple
+// destinations and remotes belonging to other repositories are never replaced.
+async function configurePush(config,{repository,remote,protocol}){
+  const settings={...config.github,...config.release};
+  requireThat(config.repo && (settings.provider||'github')==='github' &&
+    (!settings.api || settings.api==='https://api.github.com') &&
+    repository===settings.repository && /^[\w-]+\/[\w.-]+$/.test(repository) &&
+    !['.','..'].includes(repository.split('/')[1]) &&
+    remote===(settings.remote||'origin') && /^[\w][\w.-]*$/.test(remote) &&
+    ['https','ssh'].includes(protocol),'请重新核对 GitHub 仓库与推送协议');
+  const url=(protocol==='ssh'?'git@github.com:':'https://github.com/')+repository+'.git';
+  const git=(...args)=>require('./git.cjs').git(config.repo,args);
+  const key='remote.'+remote+'.pushurl';
+  const pushUrl=()=>git('remote','get-url','--push','--all',remote);
+  const fetchUrl=await git('remote','get-url','--all',remote).catch(()=>'');
+  requireThat(!/[\r\n]/.test(fetchUrl) && (path.isAbsolute(fetchUrl)||fetchUrl.startsWith('file://')) &&
+    await pushUrl()===fetchUrl,'只支持修复单个本地来源，请重新检查执行仓库');
+  const current=await require('./jobs.cjs').runProcess('git',['config','--get-all',key],{cwd:config.repo});
+  requireThat(current.code===1,'已有独立推送地址，请在执行仓库核对，未覆盖原设置');
+  await git('config','--local','--add',key,url);
+  try{
+    requireThat(await pushUrl()===url && await git('remote','get-url','--all',remote)===fetchUrl,
+      '推送地址存在重写或冲突，无法应用');
+  }catch(error){
+    await git('config','--local','--fixed-value','--unset-all',key,url);
+    throw error;
+  }
+  return {pushTarget:'match',protocol};
+}
 async function localStatus(config,settings){
   if(!config.repo || config.stages?.publish!=='local:publish')return {};
   const url=await require('./git.cjs').git(config.repo,
@@ -112,4 +141,4 @@ async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   sessions.set(config,{clientId,login:user.login,token:result.access_token,repository:s.repository,expires:now+1000*(Number(result.expires_in)||28800)});
   return {status:'connected',login:user.login};
 }
-module.exports={configureClient,prepareLocal,signingKey,credential,deviceFlow,matchesPushUrl};
+module.exports={configureClient,configurePush,prepareLocal,signingKey,credential,deviceFlow,matchesPushUrl};
