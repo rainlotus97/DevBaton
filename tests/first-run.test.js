@@ -56,6 +56,27 @@ test('GitHub setup pins project, accepts only public client id and does not requ
   await onboarding(registry,input);
   assert.deepEqual(await deviceFlow(config,'status',()=>assert.fail()),{status:'disconnected',configured:true,editable:true,localPublisher:true});
 });
+test('GitHub status separates local credentials from the push destination without disclosing either',async t=>{
+  const repo=temporary(t);
+  const git=(...args)=>require('node:child_process').execFileSync('git',args,{cwd:repo,stdio:'ignore'});
+  git('init');
+  git('remote','add','origin',repo);
+  const config={repo,github:{repository:'team/demo',tokenEnv:'DEVBATON_TEST_CREDENTIAL'},stages:{publish:'local:publish'}};
+  process.env.DEVBATON_TEST_CREDENTIAL='fixture-only';
+  t.after(()=>{delete process.env.DEVBATON_TEST_CREDENTIAL;});
+  const status=()=>deviceFlow(config,'status',()=>assert.fail('Unexpected network request'));
+  const result=await status();
+  assert.equal(result.localCredential,'environment');
+  assert.equal(result.pushTarget,'local');
+  assert.ok(!JSON.stringify(result).includes(repo));
+  assert.ok(!JSON.stringify(result).includes('fixture-only'));
+  git('remote','set-url','--push','origin','git@github.com:team/demo.git');
+  assert.equal((await status()).pushTarget,'match');
+  git('remote','set-url','--push','--add','origin','git@github.com:team/other.git');
+  assert.equal((await status()).pushTarget,'mismatch');
+  delete process.env.DEVBATON_TEST_CREDENTIAL;
+  assert.equal((await status()).localCredential,'none');
+});
 test('design adapters preserve reference pixels, expose hits and flag disagreement without executing rules',async t=>{
   const {summary}=require('../packages/ir2-core/design-context');
   const cfg=require('yaml').parse(fs.readFileSync(path.resolve(__dirname,'../docs/examples/design-adapters.yaml'),'utf8'));
@@ -113,6 +134,12 @@ test('fresh workspace setup opens from More at phone width, offers a real Git bi
   await panel.getByText(/接入 Git 目录|Connect Git folder/).click();
   await page.locator('#bindings').waitFor();
   assert.equal(await page.locator('#onboardPublish').isChecked(),false);
+  await page.locator('#newBinding').click();
+  await page.locator('#saveBinding').waitFor();
+  assert.equal(await page.locator('#onboardPublish').isVisible(),false);
+  await page.locator('#newWorkflow').click();
+  await page.locator('#onboardPublish').waitFor();
+  assert.equal(await page.locator('#saveBinding').isVisible(),false);
   assert.deepEqual(errors,[]);
 });
 

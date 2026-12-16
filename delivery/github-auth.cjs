@@ -36,6 +36,31 @@ function credential(config,settings){
     s.repository!==settings.repository || Date.now()>=s.expires)return '';
   return s.token;
 }
+function matchesPushUrl(url,repository){
+  return ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/']
+    .some(prefix=>url===prefix+repository+'.git') || url==='https://github.com/'+repository;
+}
+async function localStatus(config,settings){
+  if(!config.repo || config.stages?.publish!=='local:publish')return {};
+  const url=await require('./git.cjs').git(config.repo,
+    ['remote','get-url','--push','--all',settings.remote||'origin']).catch(()=>'');
+  const pushTarget=!url?'missing':matchesPushUrl(url,settings.repository)?'match':
+    !url.includes('\n') && (path.isAbsolute(url)||url.startsWith('file://'))?'local':'mismatch';
+  const env=settings.tokenEnv||'DELIVERY_GITHUB_TOKEN';
+  let localCredential=process.env[env]?'environment':'none';
+  if(localCredential==='none' && !settings.tokenEnv){
+    // Use the same CLI fallback as publication. Discard all output, even on errors.
+    const found=await new Promise(resolve=>{
+      const child=require('node:child_process').spawn('gh',['auth','token'],{
+        stdio:'ignore',windowsHide:true,timeout:3000,env:{...process.env,GH_PROMPT_DISABLED:'1'}
+      });
+      child.once('error',()=>resolve(false));
+      child.once('close',code=>resolve(code===0));
+    });
+    if(found)localCredential='gh';
+  }
+  return {pushTarget,localCredential};
+}
 async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   const settings={...config.github,...config.release};
   if(action==='forget'){sessions.delete(config);return {status:'disconnected'};}
@@ -44,8 +69,9 @@ async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   requireThat((settings.provider||'github')==='github' && /^[\w.-]+\/[\w.-]+$/.test(settings.repository||'') &&
     !settings.repository.split('/').some(x=>x==='.'||x==='..'),'请先配置 GitHub 仓库');
   if(action==='status'){
+    const local=await localStatus(config,settings);
     const session=sessions.get(config);
-    return {configured:!!clientId,editable:!!config.state&&!config.githubDeviceClientId&&!process.env.DEVBATON_GITHUB_CLIENT_ID,localPublisher:config.stages?.publish==='local:publish',
+    return {...local,configured:!!clientId,editable:!!config.state&&!config.githubDeviceClientId&&!process.env.DEVBATON_GITHUB_CLIENT_ID,localPublisher:config.stages?.publish==='local:publish',
       ...(credential(config,settings)?{status:'connected',login:session.login}:{status:'disconnected'})};
   }
   requireThat(clientId && config.stages?.publish==='local:publish','请在本地发布服务配置启用设备流的 GitHub OAuth 应用 Client ID');
@@ -86,4 +112,4 @@ async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   sessions.set(config,{clientId,login:user.login,token:result.access_token,repository:s.repository,expires:now+1000*(Number(result.expires_in)||28800)});
   return {status:'connected',login:user.login};
 }
-module.exports={configureClient,prepareLocal,signingKey,credential,deviceFlow};
+module.exports={configureClient,prepareLocal,signingKey,credential,deviceFlow,matchesPushUrl};

@@ -1118,3 +1118,46 @@ dialog.db-preview[open] {display:flex;flex-direction:column}
   display:block;overflow-wrap:anywhere;white-space:normal;min-width:0;
   font-size:12px;line-height:1.45;color:var(--muted);margin-top:3px;
 }
+
+/* Keep the playback controls visible at every image scale. */
+dialog.db-replay[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 12px;
+  padding: clamp(10px, 1.4vw, 22px);
+  width: 96vw;
+  height: 95dvh;
+  max-width: 96vw;
+  max-height: 95dvh;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+}
+.db-replay::backdrop { background: rgb(10 16 24 / 60%); }
+.db-replay-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.db-replay-head strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.db-replay-head .wb-actions { flex: none; gap: 4px; }
+.db-replay-head .wb-actions button { min-width: 34px; min-height: 34px; padding: 4px 8px; }
+.db-replay-head .wb-actions button[aria-label] { font-size: 18px; }
+.db-replay-scroll[data-zoomed=true] { cursor: grab; user-select: none; }
+.db-replay-scroll[data-zoomed=true]:active { cursor: grabbing; }
+.db-replay-stage { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.db-replay-frame { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 5px; }
+.db-replay-scroll {
+  container-type: size;
+  display: flex;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--tint, #f4f5f7);
+}
+.db-replay-scroll > div { flex: none; }
+.db-replay-description { overflow: auto; max-height: 16dvh; overflow-wrap: anywhere; }
+.db-replay > .wb-actions { border-top: 1px solid var(--line); padding-top: 10px; }
+.db-replay input[type=range] { flex: 1 1 100px; min-width: 60px; height: 26px; padding: 0; accent-color: var(--accent); }
+@media (max-width: 580px), (max-height: 480px) {
+  dialog.db-replay[open] { gap: 6px; padding: 8px; }
+  .db-replay .wb-actions { gap: 3px; }
+  .db-replay .wb-actions button { padding: 5px 7px; font-size: 12px; }
+}
+.db-release-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.db-release-fields label { min-width: 0; }
+@media (max-width: 560px) { .db-release-fields { grid-template-columns: minmax(0, 1fr); } }

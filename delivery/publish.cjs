@@ -203,8 +203,6 @@ function gitHubPublisher(config) {
       const url = await runGit('remote', 'get-url', '--push', '--all', settings.remote || 'origin');
       const loopback = /^http:\/\/127\.0\.0\.1:\d+$/.test(settings.api);
       if (policy.provider === 'github') {
-        const allowed = ['https://github.com/', 'git@github.com:', 'ssh://git@github.com/']
-          .map(prefix => prefix + settings.repository + '.git').concat('https://github.com/' + settings.repository);
         let enterpriseAllowed = false;
         if (settings.api && settings.api !== 'https://api.github.com' && /^https:\/\/[^/]+/.test(settings.api)) {
           try {
@@ -213,7 +211,7 @@ function gitHubPublisher(config) {
           } catch {}
         }
         check(loopback ? path.isAbsolute(url) && url === settings.testRemote
-          : enterpriseAllowed || ((!settings.api || settings.api === 'https://api.github.com') && allowed.includes(url)),
+          : enterpriseAllowed || ((!settings.api || settings.api === 'https://api.github.com') && require('./github-auth.cjs').matchesPushUrl(url,settings.repository)),
           'REMOTE_MISMATCH', '请核对唯一的 Git 推送地址及 GitHub 仓库');
       } else {
         check(loopback ? path.isAbsolute(url) && url === settings.testRemote

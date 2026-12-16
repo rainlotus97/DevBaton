@@ -126,9 +126,16 @@ dialog footer{justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;
 #bindings{width:min(530px,95%);padding:clamp(14px,4vw,24px)}
 #bindings header{justify-content:space-between;margin-bottom:0}
 #bindings p{color:var(--muted);font-size:13px}
-#bindingForm{display:grid;gap:6px;margin:15px 0 6px}
+#bindingForm:not([hidden]){display:grid;gap:6px;margin:12px 0}
+#bindings [hidden]{display:none!important}
+#bindingChoices{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+#bindings #bindingChoices button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+#bindingList details{color:var(--muted);padding:8px 0;font-size:12px}
+#bindingList details p{margin:6px 0}
+#bindingList small{color:var(--muted);margin-top:3px}
+#bindingStatus:not(:empty){display:block;margin:8px 0}
 #directory{margin-bottom:5px}
-#bindingForm footer{margin-top:4px;flex-wrap:nowrap}
+#bindingForm footer{margin-top:4px;justify-content:flex-end}
 #saveBinding{background:var(--accent);color:var(--on-accent);flex:none}
 #bindingStatus{margin-right:auto;color:var(--green);overflow-wrap:anywhere;font-size:13px}
 #bindingStatus.danger{color:var(--red)}
@@ -532,16 +539,22 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <dialog id="bindings" aria-labelledby="bindingsTitle">
   <header><h3 id="bindingsTitle" data-i18n="dlg.bindings">目录绑定</h3><button type="button" id="closeBindings" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
   <p data-i18n="dlg.bindingsDesc">在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
-  <form id="bindingForm">
-    <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
-    <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
-    <label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
-    <select id="bindingProject" aria-label="绑定项目"></select>
-    <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
-    <footer><span id="bindingStatus" data-testid="bindings.status" role="status"></span><button type="button" id="onboardRepo" data-testid="bindings.onboard" class="subtle" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
-  </form>
   <div class="row"><b id="bindingCount" data-i18n="dlg.boundDirs">已绑定目录</b><button class="subtle" id="reloadBindings" data-i18n="common.refresh">刷新</button></div>
   <div id="bindingList"></div>
+  <div id="bindingChoices">
+    <button type="button" id="newBinding" class="subtle"></button>
+    <button type="button" id="newWorkflow" class="subtle"></button>
+  </div>
+  <form id="bindingForm" hidden>
+    <small id="bindingHint"></small>
+    <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
+    <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
+    <div id="bindingTarget"><label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
+    <select id="bindingProject" aria-label="绑定项目"></select></div>
+    <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
+    <footer><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
+  </form>
+  <span id="bindingStatus" data-testid="bindings.status" role="status"></span>
 </dialog>
 <dialog id="handoffDialog" data-testid="handoff.panel" aria-labelledby="handoffHeading">
   <header>

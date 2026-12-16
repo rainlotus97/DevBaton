@@ -23,22 +23,48 @@ export function enableBindings($,element,initial,mac){
     project.value=projectId||'';
     if(!project.value)project.value='';
   }
+  let mode='';
+  function showForm(next,directory='',projectId=''){
+    mode=next;
+    choose(directory,projectId);
+    const connect=mode==='connect';
+    $('bindingForm').hidden=!mode;
+    $('newBinding').setAttribute('aria-pressed',String(mode==='bind'));
+    $('newWorkflow').setAttribute('aria-pressed',String(connect));
+    $('bindingTarget').hidden=connect;
+    $('onboardPublish').checked=false;
+    $('onboardPublish').parentElement.hidden=!connect;
+    $('onboardRepo').hidden=!connect;
+    $('saveBinding').hidden=connect;
+    $('bindingHint').textContent=connect
+      ?bi('为新的 Git 仓库启动执行器，默认仅本地交付。','Start a runner for a new Git repository. Delivery stays local by default.')
+      :bi('把另一个目录指向已有项目，不会复制代码。','Link a folder to an existing project without copying files.');
+    message('');
+    if(mode)field.focus();
+  }
+  $('newBinding').textContent=bi('关联已有项目','Link existing project');
+  $('newWorkflow').textContent=bi('接入新仓库','Connect new repository');
+  $('newBinding').onclick=()=>showForm(mode==='bind'?'':'bind',field.value);
+  $('newWorkflow').onclick=()=>showForm(mode==='connect'?'':'connect',field.value);
   function render(confirming){
-    $('bindingCount').textContent=bi('已绑定目录 · ','Bound directories · ')+rows.length;
-    $('bindingList').replaceChildren(...rows.map(({directory,projectId,label,automatic})=>{
+    const manual=rows.filter(row=>!row.automatic);
+    const detected=rows.filter(row=>row.automatic);
+    $('bindingCount').textContent=bi('已关联项目 · ','Linked projects · ')+new Set(rows.map(r=>r.projectId)).size;
+    const item=({directory,projectId,label,automatic})=>{
       const matched=projectRows.find(p=>p.id===projectId);
       const kind=matched?.profile==='inbox'?bi('独立项目','Standalone'):bi('执行项目','Workflow');
       const row=element('div','','row'),info=element('div',(label||projectId)+' ('+kind+')');
-      if(automatic)info.append(element('span',bi('自动','Auto'),'automatic'));
+      if(automatic)info.append(element('span',bi('执行目录','Runner folder'),'automatic'));
       info.append(element('small',directory));
       const confirm=directory===confirming;
-      const edit=element('button',confirm?bi('取消','Cancel'):bi('修改','Edit'),'subtle');
-      const remove=element('button',confirm?bi('确认解除','Confirm Unbind'):bi('解除','Unbind'),'danger');
+      if(confirm)info.append(element('small',bi('仅解除目录关联，保留文件和项目。','Only the link is removed. Files and project are kept.')));
+      const edit=element('button',confirm?bi('取消','Cancel'):bi('更改项目','Change project'),'subtle');
+      const remove=element('button',confirm?bi('确认解除','Confirm Unbind'):bi('解除关联','Unlink'),'danger');
       edit.dataset.edit=remove.dataset.unbind=directory;
       edit.onclick=()=>{
         render();
         if(confirm)return;
-        choose(directory,projectId);
+        showForm('bind',directory,projectId);
         message(automatic?bi('保存后，此设置优先于自动匹配。','Saving overrides auto-matching for this directory.'):bi('选择新项目后保存，原绑定将更新。','Choose a project and save to update this binding.'));
         project.focus();
       };
@@ -46,7 +72,17 @@ export function enableBindings($,element,initial,mac){
       row.append(info,edit);
       if(!automatic)row.append(remove);
       return row;
-    }));
+    };
+    const list=$('bindingList');
+    list.replaceChildren(...manual.map(item));
+    if(detected.length){
+      const details=element('details','');
+      details.open=!manual.length;
+      details.append(element('summary',bi('执行器识别的目录','Runner folders')+' · '+detected.length),
+        element('p',bi('由执行器配置自动识别，无需重复绑定。手动关联仅覆盖目录匹配。','Detected from runner settings. Manual links override matching only.')),
+        ...detected.map(item));
+      list.append(details);
+    }
   }
   async function refresh(change){
     if(pending)return;
@@ -68,6 +104,7 @@ export function enableBindings($,element,initial,mac){
         p.label+' ('+(p.profile==='inbox'?bi('独立项目','Standalone'):bi('执行项目','Workflow'))+(p.online?'':bi(' · 离线',' · Offline'))+')',p.id)));
       choose(field.value,rows.find(r=>r.directory===field.value)?.projectId);
       $('saveBinding').disabled=!choices.length;
+      if(change)showForm('');
       render();
       message(saved||(!choices.length?bi('请先创建或接入项目。','Create or connect a project first.'):''));
     }catch(e){
@@ -85,6 +122,8 @@ export function enableBindings($,element,initial,mac){
   field.oninput=project.onchange=()=>message('');
   $('bindingForm').onsubmit=e=>{
     e.preventDefault();
+    if(mode==='connect')return $('onboardRepo').click();
+    if(mode!=='bind')return;
     const directory=field.value.trim();
     if(!/^(\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(directory)){
       message(bi('请输入本机目录的绝对路径。','Enter an absolute local directory path.'),true);
@@ -143,10 +182,11 @@ export function enableBindings($,element,initial,mac){
     }
   };
   const open=async directory=>{
-    field.value=directory;
+    showForm('',directory);
     dialog.showModal();
     await refresh();
-    if(directory)project.focus();else field.focus();
+    if(directory)showForm('bind',directory,project.value);
+    else if(!rows.length)showForm('connect');
   };
   $('openBindings').hidden=false;
   $('openBindings').onclick=()=>open('');
