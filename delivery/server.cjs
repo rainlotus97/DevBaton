@@ -45,9 +45,12 @@ function artifactReader(blobs) {
 }
 
 function stageTools(stage, config, database, blobs, state, cleanup = []) {
+  // Frozen model choices vary by run. Physical devices and configured Web
+  // ports are still owned by one service, even across model revisions.
+  const reserve = stage === 'test' ? require('./testing.cjs').resourceQueue() : undefined;
   const implementations = {
     implement: settings => require('./worker.cjs').worker(settings, state, blobs),
-    test: settings => require('./testing.cjs').testing(settings, state, blobs),
+    test: settings => require('./testing.cjs').testing(settings, state, blobs, reserve),
     review: settings => require('./review.cjs').review(settings, state, blobs),
     publish: () => require('./publish.cjs').gitHubPublisher(config)
   };

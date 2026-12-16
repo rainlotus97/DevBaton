@@ -192,3 +192,35 @@ test('read-only QA and review propagate quota exhaustion and accept a configured
   const uncertain = await audit('review-dispute', {...reviewData,agent:'uncertain'});
   assert.equal(uncertain.status,'REVIEW');
 });
+
+test('two concurrent model snapshots share the service resource queue', {timeout:20000}, async t=>{
+  const {DatabaseSync}=require('node:sqlite');
+  const {stageTools}=require('../delivery/server.cjs');
+  const {defaultRoles}=require('../delivery/model-policy.cjs');
+  const {config,state,store,request}=await project(t,{standards:{...standards,command:['node','-e',`
+    const fs=require('node:fs'),path=require('node:path');
+    const lock=path.join(process.cwd(),'..','exclusive');
+    fs.mkdirSync(lock);
+    setTimeout(()=>fs.rmdirSync(lock),400);
+  `]}});
+  const db=new DatabaseSync(':memory:'), cleanup=[];
+  const tools=stageTools('test',{...config,modelCenter:true},db,store,state,cleanup);
+  try{
+    const jobs=['first','second'].map(jobKey=>{
+      const modelRoles=defaultRoles();
+      modelRoles.qa.model=jobKey;
+      return tools.start.call({request:{...request,jobKey,modelRoles}});
+    });
+    for(const {jobId} of jobs){
+      let row;
+      do {
+        await new Promise(resolve=>setTimeout(resolve,25));
+        row=tools.status.call({jobId});
+      } while(row.state!=='FINISHED');
+      assert.equal(row.result.status,'PASS',JSON.stringify(row.result));
+    }
+  }finally{
+    await Promise.all(cleanup.map(stop=>stop()));
+    db.close();
+  }
+});

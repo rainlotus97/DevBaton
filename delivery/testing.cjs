@@ -423,8 +423,7 @@ function resourceQueue() {
   };
 }
 
-function testing(config, stateDir, artifacts) {
-  const reserve = resourceQueue();
+function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   return async (raw, { key, signal, onTool }) => {
     const request = executionRequest(raw, true);
     requireThat(request.project === config.project && request.platform === config.platform, 'Project/platform mismatch');
@@ -609,4 +608,4 @@ function testing(config, stateDir, artifacts) {
   };
 }
 
-module.exports = { testing, webCases };
+module.exports = { testing, webCases, resourceQueue };
