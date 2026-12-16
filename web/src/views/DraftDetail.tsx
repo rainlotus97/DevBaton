@@ -474,6 +474,8 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
             <span>
               {lockedRun.simulation ? bi('演练快照仅供查看。','Read-only simulation.') : lockedDone
                 ? bi('该版本已完成交付并归档，不再重复执行。如需继续迭代，请「另存为新草案」。', 'This revision is already settled. Fork a new draft for further changes.')
+                : lockedRun.waitingForCandidate
+                ? bi('开发已完成，等待提交绑定仓库中的候选版本。提交后才能开始验证，无需重复派发。', 'Development is complete. Submit a candidate from the bound repository to start verification. No new dispatch is needed.')
                 : bi(`当前草案已有进行中的运行（${runDisplayStatus(lockedRun)}），已锁定派发避免重复执行。`, 'Active run in progress; execution locked to prevent duplicates.')}
             </span>
             <button
