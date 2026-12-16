@@ -168,13 +168,18 @@
       y: isUserSpace && rawY2 !== null && !String(rawY2).endsWith('%') ? parseFloat(rawY2) : parseCoordValue(rawY2, 0, 1)
     };
 
+    // SVG stretches the entire gradient space, including its equal-color
+    // lines. CSS expects the normal to those lines in rendered coordinates.
+    let tangent = {x:p1.x - (p2.y - p1.y), y:p1.y + (p2.x - p1.x)};
     const gt = getChainAttr(chain, 'gradientTransform');
     if (gt) {
+      tangent = applyTransformStrToPoint(tangent, gt);
       p1 = applyTransformStrToPoint(p1, gt);
       p2 = applyTransformStrToPoint(p2, gt);
     }
 
     if (isUserSpace && targetBox) {
+      tangent = {x:(tangent.x - ox) / w, y:(tangent.y - oy) / h};
       p1 = { x: (p1.x - ox) / w, y: (p1.y - oy) / h };
       p2 = { x: (p2.x - ox) / w, y: (p2.y - oy) / h };
     }
@@ -182,7 +187,10 @@
     const dx = (p2.x - p1.x) * (targetBox?.width || 1);
     const dy = (p2.y - p1.y) * (targetBox?.height || 1);
 
-    let angle = round((Math.atan2(dy, dx) * 180) / Math.PI + 90);
+    const nx = (tangent.y - p1.y) * (targetBox?.height || 1);
+    const ny = (p1.x - tangent.x) * (targetBox?.width || 1);
+    const sign = nx * dx + ny * dy < 0 ? -1 : 1;
+    let angle = round((Math.atan2(sign * ny, sign * nx) * 180) / Math.PI + 90);
     if (angle < 0) angle += 360;
     angle = angle % 360;
 
@@ -217,17 +225,21 @@
     let cy = parseCoordValue(getChainAttr(chain, 'cy'), 0.5, 1);
     let r = parseCoordValue(getChainAttr(chain, 'r'), 0.5, 1);
 
+    const gt = getChainAttr(chain, 'gradientTransform');
+    const center = applyTransformStrToPoint({x:cx,y:cy}, gt);
+    const px = applyTransformStrToPoint({x:cx+r,y:cy}, gt);
+    const py = applyTransformStrToPoint({x:cx,y:cy+r}, gt);
+    // Axis-aligned radii in local space. CSS approximates rotated ellipses
+    // with their axis-aligned extents.
+    let rx = Math.hypot(px.x-center.x,py.x-center.x);
+    let ry = Math.hypot(px.y-center.y,py.y-center.y);
+    cx = center.x;
+    cy = center.y;
     if (isUserSpace && targetBox && targetBox.width > 0 && targetBox.height > 0) {
       cx = (cx - targetBox.x) / targetBox.width;
       cy = (cy - targetBox.y) / targetBox.height;
-      r = r / Math.max(targetBox.width, targetBox.height);
-    }
-
-    const gt = getChainAttr(chain, 'gradientTransform');
-    if (gt) {
-      const pt = applyTransformStrToPoint({ x: cx, y: cy }, gt);
-      cx = pt.x;
-      cy = pt.y;
+      rx /= targetBox.width;
+      ry /= targetBox.height;
     }
 
     const stops = getChainStops(chain).map(stop => {
@@ -244,8 +256,8 @@
       type: 'radialGradient',
       shape: 'circle',
       center: { x: round(cx, 3), y: round(cy, 3) },
-      radiusX: round(r, 3),
-      radiusY: round(r, 3),
+      radiusX: round(rx, 3),
+      radiusY: round(ry, 3),
       stops
     };
     if (fillOpacity < 0.995) paint.opacity = round(fillOpacity, 3);

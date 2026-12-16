@@ -183,7 +183,8 @@
           }).join(', ');
           const cxPct = `${Math.round((topFill.center?.x ?? 0.5) * 100)}%`;
           const cyPct = `${Math.round((topFill.center?.y ?? 0.5) * 100)}%`;
-          const rad = round((topFill.radiusX ?? 0.5) * Math.max(L.boundingBox?.width || 100, L.boundingBox?.height || 100));
+          const rad = round(Math.max((topFill.radiusX ?? 0.5) * (L.boundingBox?.width || 100),
+            (topFill.radiusY ?? topFill.radiusX ?? 0.5) * (L.boundingBox?.height || 100)));
           mods.push(`.radialGradient({ center: ['${cxPct}', '${cyPct}'], radius: ${rad}, colors: [${colors}] })`);
         }
       }

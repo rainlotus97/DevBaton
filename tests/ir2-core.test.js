@@ -1133,3 +1133,18 @@ test('Multi-line wrapped outlined text fits single-line fontSize without inflati
   assert.equal(L1Extractor.estimateOutlinedFontSize(null, null), 14);
   assert.doesNotThrow(() => L1Extractor.estimateOutlinedFontSize({ width: 100, height: 14 }, 'M10 10 L bad NaN'));
 });
+
+test('gradient normals and radii follow the SVG coordinate system across aspect ratios', () => {
+  const box = {x:10,y:20,width:200,height:100};
+  const linear = attrs => StyleParser.parseLinearGradient(makeMockEl('linearGradient',
+    {x1:0,y1:0,x2:1,y2:1,...attrs}),1,box);
+  assert.equal(linear({}).angle,153);
+  assert.equal(linear({gradientUnits:'userSpaceOnUse'}).angle,135);
+  assert.equal(linear({gradientTransform:'matrix(-1 0 0 1 1 0)'}).angle,207);
+  const radial = StyleParser.parseRadialGradient(makeMockEl('radialGradient',{
+    gradientUnits:'userSpaceOnUse',cx:55,cy:70,r:10,gradientTransform:'scale(2 1)'
+  }),1,box);
+  assert.deepEqual(radial.center,{x:0.5,y:0.5});
+  assert.equal(radial.radiusX,0.1);
+  assert.equal(radial.radiusY,0.1);
+});
