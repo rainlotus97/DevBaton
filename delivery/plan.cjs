@@ -1,3 +1,4 @@
+const {deviceProfile}=require('./verify/arkui-device.cjs');
 const fs = require('node:fs');
 const { requireThat, revisionFor, id, SHA, isRecord } = require('./protocol.cjs');
 const { validateBaseline } = require('./requirements.cjs');
@@ -18,6 +19,7 @@ function relativeFile(value, label) {
 function validateArkUI(config, needsDevice) {
   const spec = config.arkui;
   requireThat(config.platform === 'arkui' && isRecord(spec), 'Configure the ArkUI project and build');
+  deviceProfile(spec);
   command(spec.build, 'ArkUI build');
   relativeFile(spec.hap, 'ArkUI HAP');
   if (spec.buildReport !== undefined) {
@@ -33,17 +35,18 @@ function validateArkUI(config, needsDevice) {
 }
 
 async function deviceWarning(spec, signal) {
-  if (spec.device === 'unconfigured') return '尚未选择 OpenHarmony 设备。请指定 arkui.device，设备验收暂不可用。';
+  const {name}=deviceProfile(spec);
+  if (spec.device === 'unconfigured') return '尚未选择 ' + name + ' 设备。请指定 arkui.device，设备验收暂不可用。';
   let listed;
   try {
     listed = await require('./jobs.cjs').runProcess('hdc', ['list', 'targets'], { signal, timeout: 6000 });
     requireThat(listed.code === 0, listed.stderr || listed.stdout || 'hdc list targets failed');
   } catch (error) {
     if (signal?.aborted) throw error;
-    return '无法通过 hdc 查询 OpenHarmony 设备，请检查工具和连接。' + error.message;
+    return '无法通过 hdc 查询 ' + name + ' 设备，请检查工具和连接。' + error.message;
   }
   if (!listed.stdout.split(/\r?\n/).some(line => line.trim() === spec.device)) {
-    return '指定的 OpenHarmony 设备 ' + spec.device + ' 未连接。连接该设备后请重新测试。';
+    return '指定的 ' + name + ' 设备 ' + spec.device + ' 未连接。连接该设备后请重新测试。';
   }
 }
 

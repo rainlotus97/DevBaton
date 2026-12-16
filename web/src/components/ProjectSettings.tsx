@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {DetailModal} from './DetailModal';
+import {DetailModal,PageLoading} from './DetailModal';
 import type {Project,ProjectInfo,WorkbenchViewDeps} from '../types';
 import {bi} from '../lib/i18n';
 
@@ -51,7 +51,9 @@ export function ProjectSettings({project,deps,onClose}:Props){
     footer={<><span role="status" className="wb-sub">{message}</span>
       <button type="button" disabled={busy} onClick={onClose}>{saved?'完成':'取消'}</button>
       {!saved&&<button type="button" className="primary" disabled={busy||!data} onClick={()=>preview(undefined,text,true)}>保存更改</button>}</>}>
-    {!v?<p>{message||'正在读取项目设置…'}</p>:<fieldset className="db-settings" disabled={busy||saved}>
+    {!v?(message?<p>{message}</p>:<PageLoading/>):<fieldset className="db-settings" disabled={busy||saved}>
+      {deps.openModels&&<div className="db-setting-link"><span>{bi('开发、测试和审核执行器','Development, QA and review')}</span>
+        <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">
         <label>工作流预设<select data-testid="workflow.preset" value={v.preset} onChange={e=>preview({preset:e.target.value})}>
           <option value="light">轻量开发</option><option value="standard">标准交付</option>

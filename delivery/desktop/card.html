@@ -85,7 +85,7 @@ small,.empty{color:var(--muted);font-size:12px}
 #query{flex:1}button.uf-select[data-select="collection"]{max-width:45%}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(126px,43%),1fr));gap:10px;margin-top:12px;overflow:auto;max-height:360px;padding:2px}
 #grid.list{display:flex;flex-direction:column}
-.tile,.ref{position:relative;text-align:left;padding:6px;overflow:hidden;animation:fade .2s both}
+.tile,.ref{position:relative;text-align:left;padding:6px;overflow:hidden}
 .art{position:relative}
 .art .tile{width:100%}
 .enlarge{position:absolute;bottom:5px;right:5px;background:var(--tint);color:var(--green);border:0;border-radius:6px;padding:4px 7px;font-size:12px}
@@ -188,10 +188,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
 #handoff:hover,#copy:hover,#saveTask:hover,#updateTask:hover,#saveBinding:hover,#confirmChange:not(.danger):hover{background:var(--accent-hover)}
 #status{color:var(--red);overflow-wrap:anywhere;margin-top:8px}
 #status:empty{display:none}
-#receipt{animation:fade .28s both}
+#receipt{animation:fade .12s both}
 #receipt b{color:var(--green)}
 [hidden]{display:none!important}
-@keyframes fade{from{opacity:0;transform:translateY(4px)}}
+@keyframes fade{from{opacity:.85}}
 @media(min-width:740px){article{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;align-items:start}aside{margin-top:0}textarea{min-height:108px}#grid{max-height:460px}}
 @media(max-width:650px){
   #welcome.directory{padding:14px 14px 2px}
@@ -260,6 +260,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg><span data-i18n="nav.models">Agent 与模型</span></button>
     <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
     <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg><span data-i18n="nav.handoff">跨设备交接</span></button>
+    <button id="storageOpen" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>存储管理</span></button>
     <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span data-i18n="nav.bin">回收站</span></button>
 
     <fieldset id="themePicker">
@@ -370,6 +371,11 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </aside></article>
 <div id="status" role="alert"></div>
 </main>
+<dialog id="storageDialog" aria-labelledby="storageTitle">
+  <header><h3 id="storageTitle">存储管理</h3><button type="button" id="storageClose" aria-label="关闭">×</button></header>
+  <div id="storageBody"></div>
+  <p id="storageStatus" role="status"></p>
+</dialog>
 <dialog id="modelCenter" data-testid="models.panel" aria-labelledby="modelsHeading">
   <header>
     <div><h3 id="modelsHeading" data-i18n="dlg.models">Agent 与模型</h3><small id="modelsProject"></small></div>
@@ -382,7 +388,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </header>
   <div id="modelsBody" hidden>
     <div id="modelsProviders"></div>
-    <div class="modelTools"><button type="button" id="modelsDiscover" data-testid="models.discover" data-i18n="dlg.modelsDiscover">一键获取模型</button><small id="modelsCatalog" aria-live="polite" data-i18n="dlg.modelsCatalogHint">点击「一键获取模型」读取当前环境可用模型</small><small><span data-i18n="dlg.modelsCallLabel">模型调用</span> <span data-testid="models.callStatus" data-i18n="dlg.modelsUnverified">未验证</span></small></div>
+    <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
+      <p>Codex · <code>codex login</code>　 Claude · <code>claude auth login</code>　 AGY · <code>agy</code></p>
+      <p data-i18n="dlg.loginDetail">在本机终端完成授权。Codex 和 Claude 可读取对应 CLI 已配置的 API 地址和密钥。AGY 只使用官方 CLI。获取目录不会发起推理，调用结果以任务记录为准。</p>
+    </details>
     <small class="modelNote" data-testid="models.scope" data-i18n="dlg.modelsScope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
     <datalist id="catalog-agy-cli"></datalist>
     <datalist id="catalog-codex"></datalist>

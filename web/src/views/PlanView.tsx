@@ -16,7 +16,7 @@ import {
   t
 } from '../lib/i18n';
 import { formatCompactDate, SidebarItemCard } from '../components/CardPrimitives';
-import { LoadingBar } from '../components/DetailModal';
+import { LoadingBar, PageLoading } from '../components/DetailModal';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { BriefStudio } from './BriefStudio';
 import { DraftDetail } from './DraftDetail';
@@ -221,7 +221,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   if (!project || !project.online) return <div className="wb-empty db-fade-in">{t('home.offline')}</div>;
 
   const hasCurrentSnap = Boolean(snap && snap.projectId === project.id);
-  if (!hasCurrentSnap && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (!hasCurrentSnap && loading) return <PageLoading />;
   if (error && !hasCurrentSnap) return <div className="wb-empty">{error}</div>;
   if (!snap || snap.projectId !== project.id) return null;
 

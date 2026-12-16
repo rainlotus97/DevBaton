@@ -12,7 +12,7 @@ import type {
 import { bi, fmtTokens, formatDate, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
 import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips } from '../components/CardPrimitives';
-import { DetailModal, LoadingBar } from '../components/DetailModal';
+import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { TestEvidence,readAttachment } from '../components/TestEvidence';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
 
@@ -124,7 +124,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     };
   }, [project.id, runId, reloadNonce]);
 
-  if ((!run||run.id!==runId) && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if ((!run||run.id!==runId) && loading) return <PageLoading />;
   if ((error && !run) || !run) return <div className="wb-card"><p className="wb-sub">{error || 'Run not found'}</p></div>;
 
   const stages = buildPipelineStages(run);

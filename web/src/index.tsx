@@ -87,6 +87,7 @@ export function createPlanView(deps: WorkbenchViewDeps) {
       paint();
     },
     stopPoll() {
+      if (!pollEnabled) return;
       pollEnabled = false;
       if (currentProject) paint();
     }

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { BadgeTone, Project, RunDetail, RunSummary, TaskRecord, WorkbenchViewDeps } from '../types';
 import { bi, fmtTokens, formatDate, formatStamp, labelProgress, runDisplayStatus, t } from '../lib/i18n';
 import { formatCompactDate, SidebarItemCard } from '../components/CardPrimitives';
-import { LoadingBar } from '../components/DetailModal';
+import { LoadingBar, PageLoading } from '../components/DetailModal';
 
 interface ArchiveViewProps {
   project: Project | null;
@@ -164,7 +164,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
   }, [project?.id, activeEntry?.type, activeEntry?.id, reloadNonce]);
 
   if (!project || !project.online) return <div className="wb-empty db-fade-in">{t('home.offline')}</div>;
-  if (loadedProjectId !== project.id && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (loadedProjectId !== project.id && loading) return <PageLoading />;
   if (error && loadedProjectId !== project.id) return <div className="wb-empty">{error}</div>;
 
   const inbox = project.profile === 'inbox';
@@ -312,7 +312,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
             {!activeEntry ? (
               <p className="wb-sub">{t('archive.selectPrompt')}</p>
             ) : detailLoading && !ticketDetail && !runDetail ? (
-              <p className="wb-sub">{t('common.loading')}</p>
+              <PageLoading />
             ) : detailError ? (
               <p className="wb-sub">{detailError}</p>
             ) : runDetail ? (

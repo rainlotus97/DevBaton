@@ -195,6 +195,9 @@ function bridge(registry,port=address.port){
       }
       if(route==='/inbox/projects'&&req.method==='GET')return send(res,200,{projects:await registry.list()});
       if(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json')){
+        if(own&&route==='/storage'){
+          return send(res,200,await require('./desktop/storage.cjs').manage(registry,await body(req)));
+        }
         if(own&&route==='/model-center'){
           return send(res,200,await require('./model-store.cjs').modelCenter(registry,await body(req)));
         }

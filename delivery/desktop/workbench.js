@@ -1,3 +1,4 @@
+import { storagePanel } from './storage.js';
 import { sections, enableImport } from './sections.js';
 import { modelCenter } from './model-center.js';
 import { handoffCenter } from './handoff-ui.js';
@@ -22,7 +23,7 @@ async function request(path, data) {
   const res = await fetch(path, {
     method: 'POST',
     headers: { 'X-UIForge-Inbox': '1', 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(path === '/storage' ? 120000 : data?.catalog ? 35000 : 15000),
     body: JSON.stringify(data)
   });
   const body = await res.json();
@@ -40,6 +41,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
 
   let selected;
   let openModels = new URLSearchParams(location.search).get('models') === '1';
+  const storage = standalone && storagePanel({$,element,request});
   const models = standalone && modelCenter({ $, element, request });
   const handoffs = standalone && handoffCenter({ $, element, request, refresh });
 
@@ -51,7 +53,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     openModels: openModelsModal,
     openBindings: openBindingsModal
   });
-  const planView = createPlanView({ $, element, call, wf, go, store, tasks });
+  const planView = createPlanView({ $, element, call, wf, go, store, tasks, openModels:standalone ? openModelsModal : undefined });
   const testsView = createTestsView({ $, element, call, wf, go, store });
   const archiveView = createArchiveView({ $, element, call, wf, go, store });
 
@@ -185,7 +187,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     selected = project;
     store.setProject(project);
     store.state.view = view || 'home';
-    planView.stopPoll();
+    if (view !== 'plan' || !project?.online) planView.stopPoll();
 
     if (models) models(project);
     if (handoffs) handoffs(project);
@@ -194,6 +196,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
       $('modelsOpen').click();
     }
 
+    if(storage)storage(project);
     const ready = !!project?.online, first = !project;
     const showingHome = !first && (view === 'home' || !ready);
     const showingPlan = !first && ready && view === 'plan';

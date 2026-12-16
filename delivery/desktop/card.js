@@ -428,7 +428,16 @@ async function browse(start=0){
   const query=$('query').value;
   offset=Math.max(0,start);
   report();
-  $('grid').replaceChildren(element('div','读取中…','empty'));
+  const container=$('grid');
+  const scope=JSON.stringify([projectId,kind]);
+  if(container.dataset.scope!==scope||!container.childElementCount){
+    const placeholder=element('div',document.documentElement.lang==='en'?'Loading…':'读取中…','empty db-page-loading');
+    placeholder.prepend(element('div','','db-loading-bar active'));
+    container.replaceChildren(placeholder);
+    container.dataset.scope=scope;
+  }
+  container.inert=true;
+  container.setAttribute('aria-busy','true');
   $('total').textContent='';
   for(const id of ['all','prev','next'])$(id).hidden=true;
   try{
@@ -452,6 +461,8 @@ async function browse(start=0){
     $('prev').hidden=!start;
     $('next').hidden=!design||start+limit>=data.total;
     const grid=$('grid');
+    grid.inert=false;
+    grid.removeAttribute('aria-busy');
     grid.classList.toggle('list',!design);
     grid.replaceChildren();
     if(!data.items.length){
@@ -510,7 +521,7 @@ async function browse(start=0){
     render();
     async function worker(){while(previews.length&&epoch===token)await previews.shift()();}
     await Promise.all([worker(),worker(),worker()]);
-  }catch(e){if(token===epoch){$('grid').replaceChildren();report(e);}}
+  }catch(e){if(token===epoch){container.inert=false;container.removeAttribute('aria-busy');container.replaceChildren();report(e);}}
 }
 function imageURL({png,svg}){
   if(png)return 'data:image/png;base64,'+png;

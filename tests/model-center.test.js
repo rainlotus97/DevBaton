@@ -152,12 +152,20 @@ test('M-CONFLICT: invalid or stale edits cannot replace another window’s saved
 
 test('B01–B04: discovered choices, custom IDs, duplicate rejection and ordered backups survive a reopen',async t=>{
   const page=await (await fixture(t))();
+  const queried=[];
   await page.route('**/model-center',async route=>{
-    if(!route.request().postDataJSON().catalog)return route.continue();
+    const body=route.request().postDataJSON();
+    if(!body.catalog)return route.continue();
+    queried.push(body.provider);
     await route.fulfill({json:{codex:{loggedIn:true,models:[{id:'discovered',efforts:['low','medium']}]},
       claude:{loggedIn:false,aliases:true,models:[{id:'opus'},{id:'sonnet'},{id:'haiku'}]}}});
   });
   await ui(page,'discover').click();
+  await page.locator('[data-cli="codex"]').filter({hasText:/1 个模型|1 models/}).waitFor();
+  assert.deepEqual(queried,['codex']);
+  await ui(page,'discover.claude').click();
+  await page.locator('[data-cli="claude"]').filter({hasText:/3 个模型|3 models/}).waitFor();
+  assert.deepEqual(queried,['codex','claude']);
   await ui(page,'developer.model').click();
   await page.locator('.uf-options [data-value="discovered"]').click();
   assert.match(await ui(page,'developer.options').innerText(),/低 \/ 中/);

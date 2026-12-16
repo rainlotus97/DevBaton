@@ -161,18 +161,24 @@
 
 /* Smooth transitions & zero-flash loading bar */
 @keyframes db-fade-in {
-  from { opacity: 0; }
+  from { opacity: .85; }
   to { opacity: 1; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .db-fade-in {
-    animation: db-fade-in 0.14s ease-out;
+    animation: db-fade-in 0.12s ease-out;
   }
 }
-.db-revalidating {
-  opacity: 0.78;
-  transition: opacity 0.12s ease;
+.db-page-loading {
+  display:grid; gap:12px; width:100%; align-content:start;
 }
+.db-setting-link { display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center; }
+@media (prefers-reduced-motion: no-preference) {
+  .db-page-loading,.db-loading-bar.active {
+    animation: db-wait .12s ease .14s backwards;
+  }
+}
+@keyframes db-wait { from {opacity:0} to {opacity:1} }
 .db-loading-bar {
   position: relative;
   height: 2px;

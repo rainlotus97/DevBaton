@@ -276,6 +276,16 @@ async function annotateOutlines(page, ir) {
 // Cache only immutable derived bytes, never project references or mutable IR.
 // Content-addressed manifests are written anew to the requesting project.
 const renders = new Map();
+let idle;
+function expireRenders() {
+  if (idle) return idle.refresh();
+  idle = setTimeout(() => {
+    renders.clear();
+    cacheBytes = 0;
+    idle = undefined;
+  }, 10 * 60 * 1000);
+  idle.unref();
+}
 let cacheBytes = 0;
 const CACHE_BYTES = 24 * 1024 * 1024;
 async function captureOnce(svg, source, preprocess) {
@@ -284,6 +294,7 @@ async function captureOnce(svg, source, preprocess) {
   if (hit) {
     renders.delete(key);
     renders.set(key, hit);
+    expireRenders();
     return { ...hit, ir: JSON.parse(hit.document), cacheHit: true };
   }
   const { chromium } = require('playwright-core');
@@ -305,6 +316,7 @@ async function captureOnce(svg, source, preprocess) {
       }
       renders.set(key, { size, document, preview, baseline });
       cacheBytes += size;
+      expireRenders();
     }
     return { ...result, cacheHit: false };
   } finally {

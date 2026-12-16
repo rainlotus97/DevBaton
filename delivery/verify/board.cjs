@@ -1,6 +1,6 @@
 'use strict';
 
-// Local verification for an already installed, signed OpenHarmony entry HAP.
+// Local verification for an already installed, signed ArkUI entry HAP.
 // No install, permission changes, upload or writes to the workflow database.
 const fs = require('node:fs');
 const os = require('node:os');
@@ -10,7 +10,9 @@ const { hash, artifacts, requireThat } = require('../protocol.cjs');
 const { runCases, validateNative } = require('../uitest.cjs');
 const { checkedTrace } = require('../blackbox.cjs');
 
+const {deviceProfile} = require('./arkui-device.cjs');
 function validate(config) {
+  deviceProfile(config);
   const { bundle, ability, hap, cases, module = 'entry', screenshots = 'checkpoints' } = config;
   requireThat([bundle,ability,module].every(s => typeof s === 'string' && /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*$/.test(s)), '应用、模块或 Ability 标识无效');
   requireThat(typeof hap === 'string' && hap.endsWith('.hap'), '请指定本地签名 HAP');
@@ -28,7 +30,7 @@ function validate(config) {
 function pickTarget(list, requested) {
   const targets = list.trim().split(/\s+/).filter(t=>/^[a-z0-9][a-z0-9.:_-]*$/i.test(t));
   const target = requested || (targets.length === 1 && targets[0]);
-  requireThat(target && targets.includes(target), '未连接指定开发板或存在多个设备，请用 HDC_TARGET 指定');
+  requireThat(target && targets.includes(target), '未连接指定设备或存在多个设备，请用 HDC_TARGET 指定');
   return target;
 }
 
@@ -40,7 +42,8 @@ function verifyInstalled(target, config, expected, tmp) {
   const remote = '/data/app/el1/bundle/public/' + config.bundle + '/' + (config.module || 'entry') + '.hap';
   const local = path.join(tmp, 'installed.hap');
   try {
-    hdc('-t',target,'file','recv',remote,local);
+    try { hdc('-t',target,'file','recv',remote,local); }
+    catch { throw Error(deviceProfile(config).name + ' 无法读回安装包，请使用受信构建安装流程核验用户签名的 HAP'); }
     requireThat(fs.existsSync(local), '无法核对已安装 HAP，请通过受信构建安装流程验证候选');
     requireThat(hash(fs.readFileSync(local)) === expected, '设备 HAP 与本地签名包不一致');
   } finally { fs.rmSync(local,{force:true}); }
@@ -56,7 +59,7 @@ async function run(file, execute = false) {
   catch (e) { if (e.code === 'EEXIST') throw Error('已有验收进程持有设备锁'); throw e; }
   try {
     verifyInstalled(target,config,candidateSha,lock);
-    const base = { candidateSha, bundle:config.bundle, ability:config.ability,
+    const base = { system:deviceProfile(config).system, verification:"installed_sha256", candidateSha, bundle:config.bundle, ability:config.ability,
       caseCount:config.cases.length, suiteSha:hash(JSON.stringify(config.cases)) };
     if (!execute) return {...base, status:'NOT_RUN', preflight:'PASS'};
     const root = path.resolve('output','board');

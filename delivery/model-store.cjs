@@ -65,10 +65,10 @@ function installed(){
 }
 async function modelCenter(registry,input){
   const {projectId,version,roles}=input;
-  if(input.catalog===true&&typeof projectId==='string'&&Object.keys(input).length===2){
+  if(input.catalog===true&&typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','catalog','provider'].includes(k))){
     const project=await registry.resolve(projectId);
     requireThat(project.info.modelPolicyFile,'当前项目未开启模型管理');
-    return require('./model-catalog.cjs').catalog();
+    return require('./model-catalog.cjs').catalog(input.provider);
   }
   requireThat(typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','version','roles'].includes(k)),'请检查项目和模型参数');
   const project=await registry.resolve(projectId);

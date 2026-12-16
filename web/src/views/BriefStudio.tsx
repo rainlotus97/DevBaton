@@ -1,7 +1,8 @@
+import { DesignSummary, type DesignUsage } from '../components/DesignSummary';
 import React, { useEffect, useState } from 'react';
 import type { BriefDetail, Project, ProjectInfo, WorkbenchViewDeps } from '../types';
 import { bi, t } from '../lib/i18n';
-import { LoadingBar } from '../components/DetailModal';
+import { LoadingBar, PageLoading } from '../components/DetailModal';
 import { IconSparkle, IconUpload } from '../components/Icons';
 
 interface BriefStudioProps {
@@ -52,7 +53,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
 
   const [loading, setLoading] = useState(Boolean(briefId));
   const [brief, setBrief] = useState<BriefDetail | null>(null);
-  const [usage,setUsage]=useState<{sources:number;svgBytes:number;irBytes:number;textBytes:number;imageBytes:number;cacheHits:number;reads:Record<string,number>}>();
+  const [usage,setUsage]=useState<DesignUsage>();
   const [reply, setReply] = useState('');
   const [activeTab, setActiveTab] = useState<'chat' | 'plan'>('chat');
   const [sseLive, setSseLive] = useState(false);
@@ -263,7 +264,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     );
   }
 
-  if (!brief && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (!brief && loading) return <PageLoading />;
   if (!brief) return <div className="wb-card"><p className="wb-sub">{status || bi('未找到需求记录', 'Brief not found')}</p></div>;
 
   const noteText = typeof brief.note === 'string' ? brief.note : brief.original?.note;
@@ -348,12 +349,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               ))}
             </div>
           )}
-          {usage&&<details data-testid="design.summary" className="wb-details" open>
-            <summary>设计读取 · {usage.sources} 份</summary>
-            <p className="wb-sub">SVG {Math.round(usage.svgBytes/1024)} KB · IR {Math.round(usage.irBytes/1024)} KB</p>
-            <p>已读文本 {usage.textBytes.toLocaleString()} B · 图片 {usage.imageBytes.toLocaleString()} B</p>
-            <small>摘要 {usage.reads.summary||0} · 局部 {usage.reads.region||0} · 裁剪 {usage.reads.crop||0} · 缓存命中 {usage.cacheHits}</small>
-          </details>}
+          {usage&&<DesignSummary usage={usage}/>}
           {brief.decisions && brief.decisions.length > 0 && (
             <details className="wb-details" open>
               <summary>{`${bi('已确认决策 · ', 'Confirmed Decisions · ')}${brief.decisions.length}`}</summary>

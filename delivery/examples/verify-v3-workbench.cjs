@@ -21,7 +21,8 @@ const {strict:assert}=require('node:assert');
  }
  const button=name=>page.getByRole('button',{name,exact:true}).first();
  await page.goto(address('plan'));
- await button('校验并预览').waitFor();
+ await button('项目设置').waitFor();
+ if(await button('校验并预览').isVisible()){
  await button('校验并预览').click();
  await page.getByText(/校验通过/).first().waitFor();
  await shot('plan');
@@ -29,7 +30,26 @@ const {strict:assert}=require('node:assert');
  await page.getByText('任务阶段',{exact:false}).first().waitFor();
  await shot('editor');
  await page.keyboard.press('Escape');
+ }else await shot('plan');
  await button('项目设置').click();
+ if(process.env.DEVBATON_VERIFY_MODELS==='1'){
+   await page.locator('.db-setting-link button').click();
+   const requests=[];
+   page.on('request',r=>{if(r.url().endsWith('/model-center')&&r.postDataJSON()?.catalog)requests.push(r.postDataJSON().provider)});
+   for(const [id,key] of [['codex','models.discover'],['claude','models.discover.claude'],['agy-cli','models.discover.agy-cli']]){
+     const fetch=page.getByTestId(key);
+     await fetch.click();
+     await page.locator('[data-cli="'+id+'"]').filter({hasText:/个模型| models/}).waitFor({timeout:40000});
+     console.log(id,(await page.locator('[data-cli="'+id+'"]').textContent()).split(' · ')[0]);
+   }
+   assert.deepEqual(requests,['codex','claude','agy-cli']);
+   await shot('models');
+   await page.setViewportSize({width:360,height:740});
+   await shot('models-narrow');
+   await page.setViewportSize({width:1380,height:850});
+   await page.keyboard.press('Escape');
+   await page.locator('.db-setting-link').waitFor();
+ }
  await page.getByRole('combobox').filter({hasText:'标准交付'}).click();await page.getByRole('option',{name:'设备交付'}).click();
  await page.getByText(/已校验/).first().waitFor();
  await shot('settings');
@@ -37,6 +57,11 @@ const {strict:assert}=require('node:assert');
  await shot('settings-narrow');
  await page.setViewportSize({width:1380,height:850});
  await button('取消').click();
+ await page.getByTestId('workspace.more').click();
+ await page.locator('#storageOpen').click();
+ await page.locator('#storageBody section').first().waitFor();
+ await shot('storage');
+ await page.locator('#storageClose').click();
  await button('＋ 新需求讨论').click();
  await shot('brief');
  await page.setViewportSize({width:390,height:820});

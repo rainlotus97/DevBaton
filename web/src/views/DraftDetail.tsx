@@ -13,7 +13,7 @@ import { platformBadge } from '../types';
 import { requestJson } from '../lib/api';
 import { bi, labelCheck, labelPhase, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
 import { FileChips, shortDepLabel } from '../components/CardPrimitives';
-import { DetailModal, LoadingBar } from '../components/DetailModal';
+import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 
 interface DraftDetailProps {
   project: Project;
@@ -226,7 +226,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
     return map;
   }, [draft.tasks]);
 
-  if (!loadedId && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (!loadedId && loading) return <PageLoading />;
 
   const badgeLabel = creating
     ? bi('新建', 'New')

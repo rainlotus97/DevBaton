@@ -327,10 +327,13 @@ async function installArkUI(spec, context, hapRef) {
   requireThat(createHash('sha256').update(fs.readFileSync(hap)).digest('hex') === hapRef.sha256,
     '待安装 HAP 与归档的构建产物不同');
   const installed = await execute(['hdc', '-t', spec.device, 'install', '-r', hap], context);
-  requireThat(installed.code === 0 && /success/i.test(installed.stdout), `HAP install failed: ${installed.stdout} ${installed.stderr}`);
+  const profile = require('./verify/arkui-device.cjs').deviceProfile(spec);
+  const hint = profile.system === 'harmonyos' ? '请核对签名、调试授权及设备兼容性。' : '';
+  requireThat(installed.code === 0 && /\bsuccess(?:ful(?:ly)?)?\b/i.test(installed.stdout) && !/\b(?:fail(?:ed|ure)?|unsuccessful)\b/i.test(installed.stdout),
+    profile.name + ' HAP install failed: ' + hint + installed.stdout + ' ' + installed.stderr);
   const launched = await execute(['hdc', '-t', spec.device, 'shell', 'aa', 'start', '-a', spec.ability, '-b', spec.bundle], context);
   requireThat(launched.code === 0 && /success/i.test(launched.stdout), `Ability start failed: ${launched.stdout} ${launched.stderr}`);
-  return { hap: hapRef, device: spec.device };
+  return { hap: hapRef, device: spec.device, system:profile.system };
 }
 
 function withCaseReport(result, approved, rows) {

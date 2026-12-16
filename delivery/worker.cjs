@@ -123,7 +123,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     input = prompt;
   } else if (options.provider === 'agy-cli') {
     requireThat(role === 'developer' && !readOnly, 'AGY 仅可用于独立开发任务');
-    commandArgs = ['--print','--input-format','stream-json','--output-format','stream-json',
+    commandArgs = ['--input-format','stream-json','--output-format','stream-json',
       '--sandbox','--mode','accept-edits','--disable-slash-commands','--effort', options.effort ?? 'medium',
       ...(model ? ['--model',model] : []), ...(sessionId ? ['--conversation',sessionId] : [])];
     input = JSON.stringify({event:'user',message:{content:prompt}})+'\n';

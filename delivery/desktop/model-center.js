@@ -164,7 +164,7 @@ export function modelCenter({$,element,request}){
     reload.disabled=busy;
     cancel.disabled=saving;
     reset.disabled=disabled;
-    $('modelsDiscover').disabled=disabled;
+    for(const button of $('modelsProviders').querySelectorAll('button')) button.disabled=disabled||button.getAttribute('aria-busy')==='true';
     save.disabled=disabled||!dirty();
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
@@ -215,9 +215,19 @@ export function modelCenter({$,element,request}){
       list.replaceChildren();
       for(const item of result.providers){
         if(!Object.hasOwn(providers,item.id))continue;
-        const chip=element('span','',item.installed?'installed':'');
-        chip.append(element('b',providers[item.id]),element('small',item.installed?bi('已安装 ','Installed ')+(item.version||''):bi('未安装','Not installed')));
-        chip.lastElementChild.dataset.cli=item.id;
+        const chip=element('article','','provider-card');
+        const title=element('div','','provider-title');
+        title.append(element('b',providers[item.id]),element('small',item.installed?(item.version||bi('已安装','Installed')):bi('未找到 CLI','CLI unavailable')));
+        const status=element('small','','provider-result');
+        status.dataset.cli=item.id;
+        status.setAttribute('aria-live','polite');
+        const button=element('button',bi('获取模型','Discover'));
+        button.type='button';
+        button.dataset.testid=item.id==='codex'?'models.discover':'models.discover.'+item.id;
+        button.setAttribute('aria-label',providers[item.id]+' · '+button.textContent);
+        button.onclick=()=>inspect(item.id,button,status);
+        chip.append(title,button,status);
+        describe(item.id,status);
         list.append(chip);
       }
       body.hidden=false;
@@ -236,38 +246,37 @@ export function modelCenter({$,element,request}){
       if(ticket===serial){saving=false;lock(false);}
     }
   }
-  $('modelsDiscover').onclick=async()=>{
-    const ticket=serial;
-    const output=$('modelsCatalog');
-    const button=$('modelsDiscover');
+  function describe(id,output){
+    const row=catalogState.get()[id];
+    if(!row){output.textContent=bi('尚未获取','Not checked');return;}
+    const source=row.source==='settings'?bi('本地配置，未验证','Local settings, unverified'):
+      row.aliases?bi('登录账号别名','Account aliases'):
+      row.authSource==='api'?'API':row.authSource==='chatgpt'?'ChatGPT':'CLI';
+    output.textContent=[row.models.length+bi(' 个模型',' models'),source,row.endpointHost,row.diagnostic?.message].filter(Boolean).join(' · ');
+    output.classList.toggle('danger',!!row.diagnostic);
+  }
+  async function inspect(id,button,output){
+    const ticket=serial,projectId=project.id;
     button.disabled=true;
-    output.textContent=bi('检测中…','Inspecting…');
+    button.setAttribute('aria-busy','true');
+    output.textContent=bi('正在检测…','Checking…');
     try{
-      const data=await request('/model-center',{projectId:project.id,catalog:true});
-      if(ticket!==serial||!panel.open)return;
-      catalogState.set(data);
-      for(const id of Object.keys(providers)){
-        const provider=data[id] || {models:[]};
-        const list=$('catalog-'+id);
-        list.replaceChildren(...provider.models.map(row=>new Option(row.id,row.id)));
-        const chip=$('modelsProviders').querySelector('[data-cli="'+id+'"]');
-        if(chip){
-          const diag=provider.diagnostic?.code;
-          chip.textContent=diag==='AUTH'?(provider.authSource==='none'?bi('未登录','Signed out'):bi('凭据失效','Invalid auth'))
-            :diag==='QUOTA'?bi('额度不足','Quota exceeded')
-            :diag==='RATE_LIMIT'?bi('限流中','Rate limited')
-            :diag==='NETWORK'?bi('连接失败','Network error')
-            :provider.loggedIn===true?(bi('已登录','Signed in')+(provider.endpointHost?' · '+provider.endpointHost:provider.authSource==='api'?' · API':provider.authSource==='chatgpt'?' · ChatGPT':''))
-            :provider.loggedIn===false?bi('未登录','Signed out'):bi('状态未知','Unknown');
-        }
-      }
-      const summary=(name,row)=>name+' '+row.models.length+bi(' 个模型',' models')+(row.diagnostic?.message?' ('+row.diagnostic.message+')':'');
-      output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude)+(data['agy-cli']?' · '+summary('AGY CLI',data['agy-cli']):'');
+      const data=await request('/model-center',{projectId,catalog:true,provider:id});
+      if(ticket!==serial||!panel.open||projectId!==project?.id)return;
+      const row=data[id];
+      if(!Array.isArray(row?.models))throw Error('Missing catalog');
+      catalogState.set({...catalogState.get(),[id]:row});
+      $('catalog-'+id).replaceChildren(...row.models.map(m=>new Option(m.id,m.id)));
+      describe(id,output);
       window.UIForgeSelect.refresh();
       change();
-    }catch(e){if(ticket===serial)output.textContent=bi('检测失败，可手动填写','Inspection failed; type a model ID');}
-    finally{if(ticket===serial)button.disabled=false;}
-  };
+    }catch{
+      if(ticket===serial)output.textContent=bi('连接失败，保留当前选项，可手动填写','Could not connect. Existing options retained.');
+    }finally{
+      button.removeAttribute('aria-busy');
+      button.disabled=!snapshot?.editable||saving;
+    }
+  }
   reload.onclick=()=>sync();
   save.onclick=()=>{
     if(controls.some(field=>!field.detail.hidden&&[field,...field.entries].some(item=>item.invalid)))
@@ -281,7 +290,6 @@ export function modelCenter({$,element,request}){
       for(const id of Object.keys(providers)){
         $('catalog-'+id).replaceChildren();
       }
-    $('modelsCatalog').textContent=bi('点击「一键获取模型」读取当前环境可用模型','Click "Discover Models" to inspect locally available CLI models');
     body.hidden=true;
     $('modelsProject').textContent=project.label||project.id;
     panel.showModal();

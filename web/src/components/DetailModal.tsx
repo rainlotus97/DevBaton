@@ -23,7 +23,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) {
         e.preventDefault();
         onClose();
       }
@@ -71,4 +71,11 @@ export const DetailModal: React.FC<DetailModalProps> = ({
 
 export const LoadingBar: React.FC<{ active: boolean }> = ({ active }) => (
   <div className={`db-loading-bar ${active ? 'active' : ''}`} aria-hidden="true" />
+);
+
+export const PageLoading = () => (
+  <div className="db-page-loading wb-sub" role="status" aria-busy="true">
+    <LoadingBar active />
+    {bi('读取中…', 'Loading…')}
+  </div>
 );

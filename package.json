@@ -27,6 +27,7 @@
     "stop": "node delivery/examples/run-demo.cjs --workspace --stop",
     "start:ohos": "node delivery/examples/openharmony.cjs",
     "stop:ohos": "node delivery/examples/openharmony.cjs --stop",
+    "verify:headless": "node delivery/examples/verify-headless.cjs",
     "verify:board": "node delivery/verify/board.cjs",
     "verify:ohos": "node delivery/examples/verify-openharmony.cjs",
     "verify:cases": "node delivery/page-ci.cjs",

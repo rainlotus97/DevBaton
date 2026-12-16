@@ -13,7 +13,7 @@ import type {
 import { platformBadge } from '../types';
 import { downloadBase64File, requestJson } from '../lib/api';
 import { bi, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
-import { LoadingBar } from '../components/DetailModal';
+import { LoadingBar, PageLoading } from '../components/DetailModal';
 import { TestEvidence } from '../components/TestEvidence';
 
 interface TestsViewProps {
@@ -227,7 +227,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   if (!project.online) return <div className="wb-empty db-fade-in">{t('home.offline')}</div>;
 
   const hasCurrentSnap = Boolean(snapshot && snapshot.projectId === project.id);
-  if (!hasCurrentSnap && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (!hasCurrentSnap && loading) return <PageLoading />;
   if (error && !hasCurrentSnap) return <div className="wb-empty">{error}</div>;
   if (!snapshot || snapshot.projectId !== project.id) return null;
 
@@ -257,7 +257,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
     );
   }
 
-  if(loadedDraft!==selection)return <p role="status" className="wb-sub">{t('common.loading')}</p>;
+  if(loadedDraft!==selection)return <PageLoading />;
   const latestRun = runs.find((r) => r.draftId === selectedDraftId && r.draftVersion === draftVersion);
   const relatedRuns = runs.filter((r) => r.draftId === selectedDraftId || r.testOnly);
   const plat = platformBadge(draftDoc?.platform || info?.platform);

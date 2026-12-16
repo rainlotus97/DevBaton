@@ -170,7 +170,7 @@ console.log(JSON.stringify({event:'result',result:{conversation_id:'new-1',statu
   assert.ok(!r.log.includes('private'));
   const {input,args}=JSON.parse(fs.readFileSync(path.join(cwd,'invocation')));
   assert.deepEqual(input,{event:'user',message:{content:'example\nsecond line'}});
-  assert.deepEqual(args,['--print','--input-format','stream-json','--output-format','stream-json','--sandbox','--mode','accept-edits','--disable-slash-commands','--effort','high','--model','example']);
+  assert.deepEqual(args,['--input-format','stream-json','--output-format','stream-json','--sandbox','--mode','accept-edits','--disable-slash-commands','--effort','high','--model','example']);
   for(const extra of [{command:'wrapper'},{args:['--other']},{resumeArgs:['{session}']},{readOnly:true}])
     assert.throws(()=>assertAgentRole({agents:{dev:{provider:'agy-cli',...extra}}},'dev','developer'));
   assert.throws(()=>validateRoles({...modelRoles,qa:modelRoles.developer}));

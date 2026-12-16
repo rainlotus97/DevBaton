@@ -28,7 +28,7 @@ import {
 import { AgentRosterCard } from '../components/AgentRosterCard';
 import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips, formatCompactDate, shortDepLabel } from '../components/CardPrimitives';
-import { DetailModal, LoadingBar } from '../components/DetailModal';
+import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { ReleaseConfigModal } from '../components/ReleaseConfigModal';
 import { IconChevron, IconCode, IconDraft } from '../components/Icons';
@@ -275,7 +275,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   }
 
   if (!computed && loading) {
-    return <p className="wb-sub">{t('common.loading')}</p>;
+    return <PageLoading />;
   }
 
   if (error && !computed) {
