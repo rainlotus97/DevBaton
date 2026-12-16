@@ -5,6 +5,44 @@ const {requireThat,json}=require('./protocol.cjs');
 const {settingsFor}=require('./plan.cjs');
 const {object,string,tool}=require('./mcp.cjs');
 
+// A local record can never submit a PR. Keep repository, target, test policy,
+// agent settings and every other input pinned, including the full run hash
+// used by ordinary acceptance and publication.
+function localSettings(config){
+  function withoutPublication(value){
+    if(!value)return value;
+    const {prMode,mergeMethod,branchTemplate,autoDraftPR,autoMerge,...rest}=value;
+    return rest;
+  }
+  return settingsFor({...config,github:withoutPublication(config.github),release:withoutPublication(config.release)});
+}
+
+function settingsMatch(config,run){
+  if(run.settings===settingsFor(config))return true;
+  if(!run.manual || run.pr || run.decision ||
+    !(run.profile==='local'||(run.sessionMode && run.manual.localOnly)))return false;
+  if(run.manual.localSettings)return run.manual.localSettings===localSettings(config);
+  // Old records contain only a whole-config digest. The first save of the
+  // release form also materialized two implicit defaults. Reconstruct only
+  // those known forms and require an exact match with the original digest.
+  function prior(value,mode,implicit){
+    if(!value)return value;
+    const copy={...value};
+    if(mode)copy.prMode=mode;
+    else delete copy.prMode;
+    if(implicit && copy.mergeMethod==='merge')delete copy.mergeMethod;
+    if(implicit && copy.branchTemplate==='codex/{runId}')delete copy.branchTemplate;
+    return copy;
+  }
+  for(const implicit of [true,false]){
+    for(const mode of [undefined,'draft_pr','ready_pr','push','local_branch']){
+      if(run.settings===settingsFor({...config,github:prior(config.github,mode,implicit),
+        release:prior(config.release,mode,implicit)}))return true;
+    }
+  }
+  return false;
+}
+
 function eligible(config,run) {
   return !!(config.repo && run.profile==='local' && !run.testOnly && !run.autoDraftPR &&
     !run.pr && !run.decision && run.paused && run.candidateSha && ['review','test'].includes(run.phase) &&
@@ -20,8 +58,9 @@ async function choice(config,run,sha) {
 }
 function verify(config,run,args) {
   requireThat(run.phase==='manual' && run.paused && (run.profile==='local'||(run.sessionMode&&run.manual?.localOnly)) && !run.pr && !run.decision &&
-    !Object.keys(run.jobs).length && run.settings===settingsFor(config) && run.manual?.key===args.acceptanceKey &&
+    !Object.keys(run.jobs).length && run.manual?.key===args.acceptanceKey &&
     run.candidateSha===args.candidateSha,'人工验收记录已变化，请刷新并核对提交');
+  requireThat(settingsMatch(config,run),'项目配置与核验时不一致，请核对仓库、目标分支和检查规则，恢复原配置或重新验证候选');
 }
 function tools({config,load,save,preview,display,startLocalChecks,localGaps}) {
   const key={runId:string,candidateSha:string,acceptanceKey:string};
@@ -45,7 +84,7 @@ function tools({config,load,save,preview,display,startLocalChecks,localGaps}) {
         await git(config.repo,['update-ref',ref,sha]);
         requireThat(json(r)===json(load(r.id)),'运行已变化');
         r.manualPrevious={phase:r.phase,round:r.round,paused:r.paused,evidence:r.evidence,hold:r.hold,deadline:r.deadline,candidateSha:null,candidateRef:null};
-        r.manual={localOnly:true,key:randomUUID(),previous:r.baseline.baseSha,files:[],checked:[],note:'',
+        r.manual={localOnly:true,localSettings:localSettings(config),key:randomUUID(),previous:r.baseline.baseSha,files:[],checked:[],note:'',
           verification:args.note.trim(),blockers:['仅本地核验，未完成自动审核，禁止发布'],
           steps:r.baseline.behaviors.map(b=>({id:b.id,requirement:b.requirement,flow:b.flow,cases:b.cases}))};
         r.candidateSha=sha;r.candidateRef=ref;
@@ -89,7 +128,7 @@ function tools({config,load,save,preview,display,startLocalChecks,localGaps}) {
         requireThat(json(r)===json(load(r.id)),'运行状态已变化');
         const {phase,hold,jobs,evidence,candidateSha,candidateRef,round}=r;
         r.manualPrevious={phase,hold,jobs,evidence,candidateSha,candidateRef,round};
-        r.manual={key:randomUUID(),previous:candidateSha,files:info.files,checked:[],note:'',
+        r.manual={key:randomUUID(),localSettings:localSettings(config),previous:candidateSha,files:info.files,checked:[],note:'',
           blockers:(hold?.result?.findings||[]).filter(f=>f.severity==='blocking').map(f=>f.summary),
           steps:r.baseline.behaviors.map(b=>({id:b.id,requirement:b.requirement,flow:b.flow,cases:b.cases}))};
         r.phase='manual'; r.round++; r.jobs={}; r.evidence=[]; r.hold=null;
@@ -130,4 +169,4 @@ function tools({config,load,save,preview,display,startLocalChecks,localGaps}) {
       })
   };
 }
-module.exports={eligible,verify,tools};
+module.exports={eligible,verify,tools,settingsMatch};

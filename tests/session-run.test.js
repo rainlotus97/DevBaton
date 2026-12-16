@@ -107,7 +107,7 @@ function makeRunnerFixture(t, v3) {
   ]);
 
   const runner = createRunner(db, config, artifacts(path.join(stateDir, 'artifacts')), clients);
-  return { runner, dir, baseSha, clients };
+  return { runner, dir, baseSha, clients, config };
 }
 
 test('session run supports start -> task PASS -> PASS+BLOCK candidate -> acceptance_packet -> accept_candidate', async (t) => {
@@ -208,7 +208,8 @@ test('desktop v3 records only claimed in-scope work and distinguishes pending ca
 });
 
 test('legacy local checkpoint pins a recorded commit without conferring test or review approval',async t=>{
-  const {runner,dir,baseSha,clients}=makeRunnerFixture(t);
+  const {runner,dir,baseSha,clients,config}=makeRunnerFixture(t);
+  config.release={prMode:'draft_pr'};
   const tools=runner.tools;
   const {id:runId}=await tools.start_session_run.call({draftId:'d1',version:1});
   const note='已在本地验证，待人工核验';
@@ -237,6 +238,7 @@ test('legacy local checkpoint pins a recorded commit without conferring test or 
   const key={runId,candidateSha,acceptanceKey:incomplete.manual.key};
   assert.throws(()=>tools.manual_record.call({...key,action:'accept',confirmed:true,checked:['b1'],note}),/自动检查/);
   pass=true;
+  config.release.prMode='ready_pr';
   await tools.check_session_local.call(key);
   assert.throws(()=>tools.check_session_local.call(key),/已变化/);
   await runner.tick();
@@ -248,7 +250,46 @@ test('legacy local checkpoint pins a recorded commit without conferring test or 
   assert.deepEqual(r.manual.checked,[]);
   assert.equal(Object.keys(r.jobs).length,0);
   assert.ok(!r.decision);
-  const exited=await tools.manual_record.call({runId,candidateSha,acceptanceKey:r.manual.key,action:'exit'});
+  const save={runId,candidateSha,acceptanceKey:r.manual.key,action:'save',checked:['b1'],note};
+  const original=config.checks.build.command;
+  config.checks.build.command=['node','--help'];
+  assert.throws(()=>tools.manual_record.call(save),/项目配置/);
+  config.checks.build.command=original;
+  assert.throws(()=>tools.manual_record.call({...save,candidateSha:baseSha}),/记录已变化/);
+  const saved=tools.manual_record.call(save);
+  assert.equal(saved.manual.note,note);
+  assert.throws(()=>tools.manual_record.call(save),/记录已变化/);
+  config.release.prMode='draft_pr';
+  const exited=await tools.manual_record.call({runId,candidateSha,acceptanceKey:saved.manual.key,action:'exit'});
   assert.equal(exited.phase,'develop');
   assert.equal(exited.candidateSha,null);
+});
+
+test('a pre-upgrade local-only record accepts a PR mode change without relaxing publish or test checks',t=>{
+  const {settingsFor}=require('../delivery/plan.cjs');
+  const {tools,settingsMatch}=require('../delivery/manual-acceptance.cjs');
+  const {config}=makeRunnerFixture(t);
+  config.profile='delivery';
+  config.target='dev';
+  config.github={repository:'team/example',target:'dev',autoMerge:true,autoDraftPR:false};
+  config.release={...config.github};
+  const settings=settingsFor(config);
+  const run={settings,profile:'delivery',phase:'manual',sessionMode:true,paused:true,jobs:{},decisions:[],
+    candidateSha:'a'.repeat(40),manual:{localOnly:true,checkStatus:'PASS',key:'key',steps:[{id:'b1'}]}};
+  for(const part of [config.github,config.release])Object.assign(part,{
+    prMode:'ready_pr',mergeMethod:'merge',branchTemplate:'codex/{runId}'
+  });
+  assert.notEqual(settingsFor(config),settings);
+  assert.equal(settingsMatch(config,{...run,manual:undefined}),false);
+  assert.equal(settingsMatch(config,{...run,pr:{number:1}}),false);
+  assert.equal(settingsMatch({...config,target:'main'},run),false);
+  assert.equal(settingsMatch({...config,checks:{}},run),false);
+  const api=tools({config,load:()=>structuredClone(run),save(){},preview:{stop(){}},display:r=>r,localGaps:()=>[]});
+  const result=api.manual_record.call({action:'accept',candidateSha:run.candidateSha,acceptanceKey:'key',
+    checked:['b1'],note:'verified fixture',confirmed:true});
+  assert.equal(result.phase,'complete');
+  assert.equal(result.settings,settings);
+  assert.equal(result.decision.action,'local');
+  assert.equal(result.pr,undefined);
+  assert.equal(config.release.prMode,'ready_pr');
 });

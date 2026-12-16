@@ -788,7 +788,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   async function progress(id) {
     const initial = load(id);
     if (['complete', 'manual', 'awaiting_acceptance'].includes(initial.phase)) return;
-    if (!initial.policy || initial.settings !== settingsFor(config) ||
+    const localCheck = initial.phase==='test' && initial.sessionMode && initial.manual?.localOnly &&
+      Object.values(initial.jobs).every(job=>job.stage==='test' && job.request.includeQA===false);
+    const matches = localCheck ? manual.settingsMatch(config,initial) : initial.settings===settingsFor(config);
+    if (!initial.policy || !matches ||
       (initial.phase === 'publish' && (initial.decision?.action !== 'draft_pr' || initial.decision.acceptanceKey !== acceptanceKey(initial)))) {
       if (initial.hold?.code !== 'PLAN_CHANGED') {
         initial.paused = true;
