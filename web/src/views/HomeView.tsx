@@ -1,3 +1,4 @@
+import {useRoleModels} from '../lib/roleModels';
 import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
@@ -78,6 +79,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [data, setData] = useState<HomeData | null>(null);
+  const modelLabel=useRoleModels(project.profile==='inbox'?'':project.id,deps,data?.info);
   const [activeTab, setActiveTab] = useState<HomeTab>('drafts');
   const [selectedStage, setSelectedStage] = useState<PipelineStageKey>('develop');
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
@@ -578,6 +580,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
           project={project}
           info={info}
           focusRun={focusRun}
+          modelLabel={modelLabel}
           onOpenModels={deps.openModels}
           onOpenBindings={deps.openBindings}
           onOpenRelease={!inbox ? () => setReleaseModalOpen(true) : undefined}

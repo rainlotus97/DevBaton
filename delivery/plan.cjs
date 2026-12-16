@@ -68,7 +68,7 @@ function validateAgent(config, name, readOnly) {
   id(name, 'agent');
   const options = config.agents?.[name];
   requireThat(isRecord(options), 'Missing agent profile ' + name);
-  const builtIn = ['codex', 'claude'].includes(options.provider);
+  const builtIn = require('./model-policy.cjs').providers.includes(options.provider);
   const exe = options.command || options.provider;
   requireThat(typeof exe === 'string' && exe.trim(), 'Missing agent command ' + name);
   requireThat(!readOnly || builtIn || options.readOnly === true, name + ': read-only profile required');

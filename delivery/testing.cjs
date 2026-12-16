@@ -549,7 +549,7 @@ function testing(config, stateDir, artifacts) {
       if (includeQA && qaAgent && !verifyGate(request, checks, requested).length) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
         const functional=checks.find(c=>c.check==='functional')?.cases||[];
-        const perCase=functional.length>0 && require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider==='codex'
+        const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
         const instructions = [
@@ -566,7 +566,8 @@ function testing(config, stateDir, artifacts) {
           signal.throwIfAborted();
           return { code: 1, context: error.context, log: error.message, message: '' };
         });
-        const unchanged = beforeQA === await git(directory, ['status', '--porcelain', '-z'], signal, true);
+        const unchanged = request.candidateSha === await git(directory, ['rev-parse', 'HEAD'], signal) &&
+          beforeQA === await git(directory, ['status', '--porcelain', '-z'], signal, true);
         let report;
         try { report = JSON.parse(qa.message); } catch { report = {}; }
         const linked = report?.caseId && cases.some(test => test.id === report.caseId);

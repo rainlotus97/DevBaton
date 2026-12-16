@@ -8,6 +8,7 @@ export interface AgentRosterCardProps {
   project: Project;
   info?: ProjectInfo | null;
   focusRun?: RunSummary | null;
+  modelLabel?: (role:'planner'|'developer'|'qa'|'review',run?:RunSummary|null)=>string;
   onOpenModels?: () => void;
   onOpenBindings?: () => void;
   onOpenRelease?: () => void;
@@ -21,6 +22,7 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
   project,
   info,
   focusRun,
+  modelLabel=()=>'',
   onOpenModels,
   onOpenBindings,
   onOpenRelease,
@@ -35,7 +37,11 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
   const qaName = info?.qaAgent || info?.qaAgents?.[0] || 'desktop-qa';
   const testDevName = info?.testDevAgent;
   const reviewName = info?.reviewAgent || info?.reviewAgents?.[0] || 'desktop-review';
-  const plannerName = info?.plannerAgent;
+  const plannerName = info?.plannerAgent || (modelLabel('planner') ? bi('需求讨论','Brief') : '');
+  const selection=(role:'planner'|'developer'|'qa'|'review')=>{
+    const label=modelLabel(role,role==='planner'?null:focusRun);
+    return label && <small className="db-model-note" data-testid={'roster.'+role} title={label}>{label}</small>;
+  };
 
   const isOfflineWarn = Boolean(
     focusRun?.hold?.code === 'DESKTOP_OFFLINE' ||
@@ -117,7 +123,7 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
               <span className="db-crew-icon blue"><IconDraft size={16} /></span>
               <div className="db-crew-info">
                 <strong>{bi('规划', 'Planner')}</strong>
-                <small>{plannerName}</small>
+                <small>{plannerName}</small>{selection('planner')}
               </div>
               <span className="db-crew-tag">{bi('按需讨论', 'On Demand')}</span>
             </div>
@@ -128,7 +134,7 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
               <span className="db-crew-icon purple"><IconCode size={16} /></span>
               <div className="db-crew-info">
                 <strong>{bi('开发', 'Developer')}</strong>
-                <small>{devName}</small>
+                <small>{devName}</small>{selection('developer')}
               </div>
               <span className="db-crew-tag">
                 {focusRun?.sessionMode ? bi('当前会话', 'Current Session') : bi('按任务续接', 'Task Resume')}
@@ -140,7 +146,7 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
             <span className="db-crew-icon teal"><IconScreen size={16} /></span>
             <div className="db-crew-info">
               <strong>{bi('测试', 'QA / Test')}</strong>
-              <small>{qaName}</small>
+              <small>{qaName}</small>{selection('qa')}
             </div>
             <span className="db-crew-tag">{bi('独立会话', 'Isolated')}</span>
           </div>
@@ -160,7 +166,7 @@ export const AgentRosterCard: React.FC<AgentRosterCardProps> = ({
             <span className="db-crew-icon amber"><IconEye size={16} /></span>
             <div className="db-crew-info">
               <strong>{bi('评审', 'Reviewer')}</strong>
-              <small>{reviewName}</small>
+              <small>{reviewName}</small>{selection('review')}
             </div>
             <span className="db-crew-tag">{bi('独立只读', 'Read-only')}</span>
           </div>

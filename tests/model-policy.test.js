@@ -8,6 +8,11 @@ const { assertAgentRole } = require('../delivery/agents.cjs');
 const { defaultRoles, validateRoles, resolveAgent, classifyModelError } = require('../delivery/model-policy.cjs');
 
 test('four effort defaults are independent and malformed policies cannot reach dispatch', () => {
+  const initial = require('../delivery/model-store.cjs').initialRoles({
+    reviewAgent:'audit', agents:{audit:{provider:'agy-cli',model:'example-low'}}
+  });
+  assert.equal(initial.review.effort,'low');
+  assert.equal(initial.modes.review,'cli');
   const roles = defaultRoles();
   assert.deepEqual(Object.values(roles).map(r => r.effort), ['high', 'medium', 'high', 'high']);
   roles.developer.model = '  gpt-example  ';
@@ -157,7 +162,9 @@ test('official AGY adapter sends exactly one stdin task and reads only terminal 
 const fs=require('fs'), input=fs.readFileSync(0,'utf8');
 fs.writeFileSync('invocation',JSON.stringify({input:JSON.parse(input),args:process.argv.slice(2)}));
 console.log(JSON.stringify({event:'user',message:{content:'private'}}));
-console.log(JSON.stringify({event:'result',result:{conversation_id:'new-1',status:'SUCCESS',response:'done',usage:{input_tokens:1100,output_tokens:150,cache_read_tokens:500}}}));`,{mode:0o700});
+const structured_output=process.argv.includes('--json-schema')?{message:'completed',plan:{detail:'hidden'}}:undefined;
+console.log(JSON.stringify({event:'step',message:'private'}));
+console.log(JSON.stringify({event:'result',result:{conversation_id:'new-1',status:'SUCCESS',response:'done',structured_output,usage:{input_tokens:1100,output_tokens:150,cache_read_tokens:500}}}));`,{mode:0o700});
   process.env.PATH=cwd+path.delimiter+old;
   const modelRoles=defaultRoles();
   modelRoles.developer={provider:'agy-cli',model:'example',effort:'high'};
@@ -173,7 +180,23 @@ console.log(JSON.stringify({event:'result',result:{conversation_id:'new-1',statu
   assert.deepEqual(args,['--input-format','stream-json','--output-format','stream-json','--sandbox','--mode','accept-edits','--disable-slash-commands','--effort','high','--model','example']);
   for(const extra of [{command:'wrapper'},{args:['--other']},{resumeArgs:['{session}']},{readOnly:true}])
     assert.throws(()=>assertAgentRole({agents:{dev:{provider:'agy-cli',...extra}}},'dev','developer'));
-  assert.throws(()=>validateRoles({...modelRoles,qa:modelRoles.developer}));
+  for(const role of ['planner','qa','review']){
+    const roles=validateRoles({...modelRoles,[role]:{provider:'agy-cli',model:'model-low',effort:'high',binding:'cli'}});
+    const cfg={modelRoles:roles,agents:{role:{role,readOnly:true,command:'old-relay'}}};
+    const events=[];
+    const report=await invokeAgent(cfg,'role','audit',{cwd,role,readOnly:true,schema:'schema.json',onEvent:e=>events.push(e)});
+    const invocation=JSON.parse(fs.readFileSync(path.join(cwd,'invocation')));
+    assert.equal(JSON.parse(report.message).message,'completed');
+    assert.deepEqual(events,[{type:'text',text:'completed'}]);
+    assert.equal(report.sessionId,undefined);
+    assert.equal(report.context.mode,'fresh');
+    assert.equal(report.context.provider,'agy-cli');
+    assert.equal(invocation.args[invocation.args.indexOf('--mode')+1],'plan');
+    assert.equal(invocation.args[invocation.args.indexOf('--effort')+1],'low');
+    assert.ok(invocation.args.includes('--json-schema') && invocation.args.includes('--sandbox'));
+    assert.ok(!invocation.args.some(a=>['--conversation','--disable-slash-commands','accept-edits','--dangerously-skip-permissions'].includes(a)));
+    await assert.rejects(invokeAgent(cfg,'role','audit',{cwd,role,readOnly:true,sessionId:'new-1'}),/Only development/);
+  }
   const info=await require('../delivery/model-catalog.cjs').discoverAgy(async()=>({code:0,stdout:'Fetching available models...\nalpha-1\tAlpha\n--unsafe\tbad\nalpha-1\tAlpha'}));
   assert.deepEqual(info.models,[{id:'alpha-1'}]);
 });

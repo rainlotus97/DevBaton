@@ -52,7 +52,12 @@ export interface ProjectPolicy {
   fallbackAgents?: string[];
 }
 
+export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
+  provider:string; model:string; effort:string; binding?:'cli';
+}>>;
 export interface ProjectInfo {
+  modelRoles?: RoleModels;
+  modelModes?: Record<string,string>;
   execution?: string;
   workflowVersion?: number;
   supportsSession?: boolean;
@@ -300,6 +305,7 @@ export interface RunDigest {
 }
 
 export interface RunSummary {
+  modelRoles?: RoleModels;
   simulation?: boolean;
   tokens?: {input:number;output:number;cacheRead:number;total:number};
   id: string;

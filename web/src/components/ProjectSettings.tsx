@@ -1,3 +1,4 @@
+import {useRoleModels} from '../lib/roleModels';
 import React,{useEffect,useState} from 'react';
 import {DetailModal,PageLoading} from './DetailModal';
 import type {Project,ProjectInfo,WorkbenchViewDeps} from '../types';
@@ -16,6 +17,7 @@ type Props={project:Project;deps:WorkbenchViewDeps;onClose:()=>void};
 export function ProjectSettings({project,deps,onClose}:Props){
   const [data,setData]=useState<Settings>();
   const [info,setInfo]=useState<ProjectInfo>();
+  const modelLabel=useRoleModels(project.id,deps,info);
   const [text,setText]=useState('');
   const [rules,setRules]=useState('');
   const [busy,setBusy]=useState(false);
@@ -52,7 +54,9 @@ export function ProjectSettings({project,deps,onClose}:Props){
       <button type="button" disabled={busy} onClick={onClose}>{saved?'完成':'取消'}</button>
       {!saved&&<button type="button" className="primary" disabled={busy||!data} onClick={()=>preview(undefined,text,true)}>保存更改</button>}</>}>
     {!v?(message?<p>{message}</p>:<PageLoading/>):<fieldset className="db-settings" disabled={busy||saved}>
-      {deps.openModels&&<div className="db-setting-link"><span>{bi('开发、测试和审核执行器','Development, QA and review')}</span>
+      {deps.openModels&&<div className="db-setting-link"><span>{bi('角色模型 · 下次 CLI 运行生效','Role models · next CLI run')}
+          {(['planner','developer','qa','review'] as const).map((role,i)=>modelLabel(role) &&
+            <small key={role} className="db-model-note">{bi(['规划','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}</span>
         <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">
         <label>工作流预设<select data-testid="workflow.preset" value={v.preset} onChange={e=>preview({preset:e.target.value})}>
@@ -65,7 +69,8 @@ export function ProjectSettings({project,deps,onClose}:Props){
         {(['developer','reviewer'] as const).map(k=><label key={k}>{k==='developer'?'开发 Agent':'审核 Agent'}
           <select value={v.workflow[k]||(k==='developer'?info?.defaultAgent:info?.reviewAgent)||''}
             onChange={e=>preview({workflow:{[k]:e.target.value}})}>
-            {(k==='developer'?info?.developmentAgents:info?.reviewAgents)?.map(a=><option key={a}>{a}</option>)}
+            {(k==='developer'?info?.developmentAgents:info?.reviewAgents)?.map(a=><option key={a} value={a}>{[a,
+              a===(k==='developer'?info?.defaultAgent:info?.reviewAgent) && modelLabel(k==='developer'?'developer':'review')].filter(Boolean).join(' · ')}</option>)}
           </select></label>)}
         <label>最大并发<select value={v.workflow.concurrency} onChange={e=>preview({workflow:{concurrency:Number(e.target.value)}})}>
           {Array.from({length:16},(_,i)=><option key={i}>{i+1}</option>)}</select></label>

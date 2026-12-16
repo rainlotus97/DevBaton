@@ -39,8 +39,10 @@ const {strict:assert}=require('node:assert');
    for(const [id,key] of [['codex','models.discover'],['claude','models.discover.claude'],['agy-cli','models.discover.agy-cli']]){
      const fetch=page.getByTestId(key);
      await fetch.click();
-     await page.locator('[data-cli="'+id+'"]').filter({hasText:/个模型| models/}).waitFor({timeout:40000});
-     console.log(id,(await page.locator('[data-cli="'+id+'"]').textContent()).split(' · ')[0]);
+     await fetch.locator('xpath=self::*[not(@aria-busy)]').waitFor({timeout:40000});
+     const text=await page.locator('[data-cli="'+id+'"]').textContent();
+     console.log(id,text.split(' · ')[0],/未验证|unverified|获取失败|Discovery failed/.test(text)?'unverified':'');
+     assert.match(text,/^[1-9]\d* (个模型|models)/,id+' returned no selectable models');
    }
    assert.deepEqual(requests,['codex','claude','agy-cli']);
    await shot('models');

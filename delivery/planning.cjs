@@ -387,7 +387,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       // profile once, including its role and CLI argument checks.
       const turn = profile && agent===profile ? { ...config, modelRoles } : {
         modelRoles, agents:{ [agent]:{ provider:agent, role:'planner',
-          args:agent==='codex' ? ['--skip-git-repo-check'] : [] } }
+          ...(agent==='codex' && {args:['--skip-git-repo-check']}) } }
       };
       dir = fs.mkdtempSync(path.join(os.tmpdir(),'uiforge-planning-'));
       const card = await context(item,dir);

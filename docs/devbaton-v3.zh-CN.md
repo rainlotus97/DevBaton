@@ -122,9 +122,13 @@ regions:
 
 ## 官方 AGY CLI
 
-在本机完成官方 CLI 的交互登录。在模型设置里显式选择开发角色的 AGY CLI，或在受信运行器配置独立开发 profile，例如 `{"provider":"agy-cli","role":"developer","effort":"medium"}`。模型检测调用 `agy models`。未选用该执行器时不会向其发送开发任务。自动注册 MCP 的安装命令仍面向 Codex。
+在本机终端运行 `agy` 完成交互登录。打开「更多 → Agent 与模型」，单独获取 AGY CLI 目录。规划、开发、QA、评审都可选作主执行器或备用执行器。使用桌面接力的角色需要勾选「使用 CLI 替代项目接力」。保留桌面接力时，对话模型由客户端决定。自动注册 MCP 的安装命令仍面向 Codex。
 
-适配器仅通过官方 [Headless CLI](https://antigravity.google/docs/cli/headless/) 发送一条开发任务，使用沙箱、受限的编辑模式和标准输入。只读取终态结果、会话号和用量，缺失终态或多条终态按错误处理。自定义命令转发、代取凭据和直接模型反代均不受支持。只读角色不能选择此执行器。请依据 [Antigravity 服务条款第 6 节](https://antigravity.google/terms/) 和所在组织的数据要求选择是否启用。离线或内网项目可继续使用原有本地执行方式。
+切换执行器会分别保留本次编辑的模型。成功查询的型号和推理选项按项目暂存于当前标签页，同一标签页在 30 分钟内刷新可恢复。缓存中不存账号、密钥或接口信息。查询失败会保留已有选项并注明来源。选择以 `-low`、`-medium`、`-high` 结尾的 AGY 型号时，推理强度跟随型号。保存后同一项目的工作台会同步更新。已有未保存编辑的窗口会提示冲突。新配置影响后续 CLI 规划轮次和新运行，已经开工的任务保留原设置。分工区展示配置，实际调用及备用切换以任务记录为准。
+
+适配器使用[官方无头模式](https://antigravity.google/docs/cli/headless/)和[命令行参数](https://antigravity.google/docs/cli/reference/)，每轮发送一条标准输入。开发使用沙箱和 `accept-edits`。规划、QA、评审使用独立的 `plan` 会话，不传开发会话号。计划模式本身不能保证文件系统只读。QA 和评审还会核对候选提交及工作区。仅接收一次成功终态，结构化输出优先。AGY 1.1.22 中 `--disable-slash-commands` 与 `--mode plan` 冲突，该开关仅用于开发。
+
+不支持转发自定义 AGY 命令、代取凭据或直接模型反代。请按 [Antigravity 服务条款](https://antigravity.google/terms/) 和所在组织的数据要求决定是否启用。官方 CLI 仍可能向外部服务发送任务内容，内网项目应选择获准的执行器。
 
 ## 项目维护
 

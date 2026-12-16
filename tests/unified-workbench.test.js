@@ -14,6 +14,11 @@ const { receipt } = require('./delivery-agent-fixture.cjs');
 
 test('unified workbench embeds panel cleanly, hides duplicate nav/brand and active execution buttons, opens modals and fits 320px width', { timeout: 60000 }, async t => {
   const workspaceKey = 'a'.repeat(64);
+  const fs = require('node:fs'), path = require('node:path');
+  const modelsDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'db-role-sync-'));
+  t.after(() => fs.rmSync(modelsDir, {recursive:true, force:true}));
+  const modelPolicyFile = path.join(modelsDir,'roles.json');
+  const frozen = {developer:{provider:'codex',model:'frozen-dev',effort:'high'}};
   const { original: sampleDraft } = drafts('b'.repeat(40));
   const poolDraft = { ...sampleDraft, origin: { briefId: 'brief-active' } };
   const activeRunId = 'run-' + 'c'.repeat(24);
@@ -45,7 +50,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     accept_candidate: input=>{decisions.push(input);return {ok:true};},
     project_info: () => info,
     list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
-    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: checks, qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
+    run_status: ({ runId }) => ({ id: runId, modelRoles:frozen, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: checks, qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
       ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{previewAvailable:true,acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
     list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: draftVersion, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
     get_draft: () => ({ draftId: 'draft-active', draftVersion, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
@@ -63,7 +68,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     list: async () => projectList,
     resolve: async id => {
       assert.equal(id, 'devbaton');
-      return { ...projectList[0], base: wfBase, info, call: (name, args) => handlers[name](args || {}) };
+      return { ...projectList[0], base: wfBase, info:{...info,modelPolicyFile}, call: (name, args) => handlers[name](args || {}) };
     },
     tasks: { call: () => ({ items: [{ taskId: 'T-1234567890', title: '统一工作台验证', kind: 'task', status: 'open', version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], total: 1 }) }
   }, 0);
@@ -75,7 +80,8 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
 
   const browser = await launchBrowser(require('playwright-core').chromium);
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -89,6 +95,34 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   assert.equal(await page.locator('#planNav').isVisible(), true);
   assert.equal(await page.locator('#testsNav').isVisible(), true);
   assert.equal(await page.locator('#archiveNav').isVisible(), true);
+
+  // Saving edits in one tab refreshes the project across tabs, without
+  // relabelling an already approved run or persisting settings in the browser.
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(8000);
+  await other.goto(origin + '/');
+  await other.getByTestId('roster.planner').filter({hasText:'Codex'}).waitFor();
+  await other.getByTestId('workspace.more').click();
+  await other.getByTestId('models.open').click();
+  await other.getByTestId('models.planner.model').waitFor();
+  await page.getByTestId('workspace.more').click();
+  await page.getByTestId('models.open').click();
+  for(const role of ['planner','developer']){
+    await page.getByTestId('models.'+role+'.provider').click();
+    await page.locator('.uf-options [data-value="agy-cli"]').click();
+    await page.getByTestId('models.'+role+'.model').fill('example-low');
+  }
+  await page.getByTestId('models.save').click();
+  await page.getByTestId('models.status').filter({hasText:'已保存'}).waitFor();
+  await page.getByTestId('models.cancel').click();
+  await other.getByTestId('models.planner.provider').filter({hasText:'AGY CLI'}).waitFor();
+  assert.equal(await other.getByTestId('models.planner.model').inputValue(),'example-low');
+  await other.getByTestId('models.cancel').click();
+  for(const tab of [page,other]){
+    await tab.getByTestId('roster.planner').filter({hasText:'AGY CLI · example-low · low'}).waitFor();
+    assert.match(await tab.getByTestId('roster.developer').innerText(), /frozen-dev/);
+  }
+  await other.close();
 
   // Bilingual switch & Dark theme work natively on the unified workbench
   await page.click('#moreMenu summary');

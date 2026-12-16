@@ -84,7 +84,7 @@ test('M-DEFAULTS / M-CANCEL: independent role settings fit a narrow panel and ca
   assert.deepEqual(providers.sort(), ['agy-cli', 'claude', 'codex']);
   await page.keyboard.press('Escape');
   await ui(page, 'review.provider').click();
-  assert.deepEqual((await page.locator('.uf-options [data-value]').evaluateAll(rows => rows.map(row => row.dataset.value))).sort(), ['claude','codex']);
+  assert.deepEqual((await page.locator('.uf-options [data-value]').evaluateAll(rows => rows.map(row => row.dataset.value))).sort(), ['agy-cli','claude','codex']);
   await page.keyboard.press('Escape');
   await choose(page, 'review.effort', 'medium');
   assert.equal(await ui(page, 'review.effort').innerText(), '中');
@@ -183,4 +183,65 @@ test('B01–B04: discovered choices, custom IDs, duplicate rejection and ordered
   await ui(page,'cancel').click();
   await openCenter(page);
   assert.equal(await ui(page,'developer.fallbackOrder').textContent(),'C → B');
+});
+
+test('AGY syncs all four roles and fallback rows without leaking another provider’s model or effort',async t=>{
+  const page=await (await fixture(t))();
+  let offline=false;
+  await page.route('**/model-center',route=>route.request().postDataJSON().catalog?
+    route.fulfill({json:{'agy-cli':offline?{models:[],diagnostic:{message:'检测超时'}}:
+      {source:'cli',models:[{id:'example-low'},{id:'example-high'}]}}}):route.continue());
+  await ui(page,'discover.agy-cli').click();
+  await page.locator('[data-cli="agy-cli"]').filter({hasText:'2 个模型'}).waitFor();
+  const roles=['planner','developer','qa','review'];
+  for(const role of roles){
+    await ui(page,role+'.model').fill('codex-only');
+    await choose(page,role+'.provider','agy-cli');
+    assert.equal(await ui(page,role+'.model').inputValue(),'');
+    await choose(page,role+'.model','example-low');
+    assert.equal(await ui(page,role+'.effort').innerText(),'低');
+    await choose(page,role+'.provider','codex');
+    assert.equal(await ui(page,role+'.model').inputValue(),'codex-only');
+    await choose(page,role+'.provider','agy-cli');
+    assert.equal(await ui(page,role+'.model').inputValue(),'example-low');
+  }
+  await page.locator('#modelsFields details').last().locator('summary').click();
+  await ui(page,'review.add').click();
+  await choose(page,'review.backup.0.model','example-high');
+  const sent=page.waitForRequest(r=>r.url().endsWith('/model-center')&&!!r.postDataJSON().roles);
+  await ui(page,'save').click();
+  const savedRoles=(await sent).postDataJSON().roles;
+  for(const role of roles)assert.equal(savedRoles[role].provider,'agy-cli');
+  assert.deepEqual(savedRoles.review.fallbacks,[{provider:'agy-cli',model:'example-high',effort:'high'}]);
+  await status(page,saved);
+  await ui(page,'cancel').click();
+  await page.reload();
+  await openCenter(page);
+  const agy=page.locator('[data-cli="agy-cli"]');
+  assert.match(await agy.innerText(),/2 个模型.*上次获取/);
+  offline=true;
+  await ui(page,'discover.agy-cli').click();
+  await agy.filter({hasText:'检测超时'}).waitFor();
+  assert.match(await agy.innerText(),/2 个模型.*上次获取/);
+  for(const role of roles){
+    assert.equal(await ui(page,role+'.provider').innerText(),'AGY CLI');
+    assert.equal(await ui(page,role+'.effort').innerText(),'低');
+    assert.equal(await ui(page,role+'.model').inputValue(),'example-low');
+  }
+});
+
+test('concurrent model labels share project info and a late read cannot restore stale labels', async () => {
+  const {createWorkflowClient} = await import('../delivery/desktop/ui/api.js');
+  const requests=[];
+  const wf=createWorkflowClient({standalone:false,call:()=>new Promise(resolve=>requests.push(resolve))});
+  const stale=wf.projectInfo('demo'), parallel=wf.projectInfo('demo');
+  assert.equal(requests.length,1);
+  wf.clearCache('demo');
+  const fresh=wf.projectInfo('demo');
+  requests[1]({provider:'agy-cli'});
+  assert.equal((await fresh).provider,'agy-cli');
+  requests[0]({provider:'codex'});
+  await Promise.all([stale,parallel]);
+  assert.equal((await wf.projectInfo('demo')).provider,'agy-cli');
+  assert.equal(requests.length,2);
 });

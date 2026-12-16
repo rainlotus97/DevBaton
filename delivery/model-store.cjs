@@ -21,8 +21,8 @@ function initialRoles(config){
       if(agent.provider==='agy-cli')Object.assign(roles[role],{model:agent.model||'',effort:agent.effort||'medium'});
     }
   }
-  Object.defineProperty(roles,'modes',{value:modes});
-  return roles;
+  // Project defaults need the same effort normalization as saved overrides.
+  return Object.defineProperty(validateRoles(roles),'modes',{value:modes});
 }
 function read(file,defaults){
   if(!file||!fs.existsSync(file))return {version:'initial',roles:defaults||defaultRoles()};

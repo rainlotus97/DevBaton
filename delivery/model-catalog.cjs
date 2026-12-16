@@ -232,7 +232,10 @@ async function discoverAgy(run = probe) {
     if (result.code !== 0) return { models:[], diagnostic:probeError(result) };
     const ids = new Set(result.stdout.split(/\r?\n/).filter(s=>s.includes('\t'))
       .map(s=>s.split('\t')[0].trim()).filter(validModel));
-    return {models:[...ids].map(id=>({id})), source:'cli', ...(ids.size?{}:{diagnostic:{code:'EMPTY',message:'CLI 未返回可用模型，请在终端核对 agy models'}})};
+    return {models:[...ids].map(id=>{
+      const effort=id.match(/-(low|medium|high)$/i)?.[1]?.toLowerCase();
+      return effort?{id,efforts:[effort]}:{id};
+    }), source:'cli', ...(ids.size?{}:{diagnostic:{code:'EMPTY',message:'CLI 未返回可用模型，请在终端核对 agy models'}})};
   } catch (error) { return { models:[], diagnostic:probeError({code:1,stderr:error.message}) }; }
 }
 

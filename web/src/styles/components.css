@@ -1114,3 +1114,7 @@ dialog.db-preview[open] {display:flex;flex-direction:column}
   .db-station {grid-area:auto!important}
   .db-pipeline-wires {display:none}
 }
+.db-crew-info .db-model-note,.db-setting-link .db-model-note,.db-model-note {
+  display:block;overflow-wrap:anywhere;white-space:normal;min-width:0;
+  font-size:12px;line-height:1.45;color:var(--muted);margin-top:3px;
+}

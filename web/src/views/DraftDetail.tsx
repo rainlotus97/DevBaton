@@ -1,3 +1,4 @@
+import {useRoleModels} from '../lib/roleModels';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
   BriefSummary,
@@ -105,6 +106,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
   const [rawJson, setRawJson] = useState('');
   const [dirty, setDirty] = useState(creating);
   const [validated, setValidated] = useState<any>(null);
+  const modelLabel=useRoleModels(project.id,deps,info,()=>setValidated(null));
   const [showHistory, setShowHistory] = useState(false);
   const [flowFallback, setFlowFallback] = useState<any>(null);
   const [statusLine, setStatusLine] = useState('');
@@ -558,6 +560,8 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
                             </span>
                           )}
                           {agentName && <span className="db-badge neutral">{agentName}</span>}
+                          {!lockedRun && agentName===info?.defaultAgent && modelLabel('developer') &&
+                            <small className="db-model-note">CLI · {modelLabel('developer')}</small>}
                         </div>
                         {!lockedRun && project.profile !== 'candidate' && (
                           <select

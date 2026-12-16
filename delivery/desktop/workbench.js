@@ -44,6 +44,14 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
 
   const store = createStore();
   const wf = createWorkflowClient({ standalone, call });
+  if(standalone){
+    window.addEventListener('devbaton-models-saved',e=>wf.clearCache(e.detail.projectId));
+    window.addEventListener('storage',e=>{
+      const prefix='devbaton.models.';
+      if(e.key?.startsWith(prefix))window.dispatchEvent(new CustomEvent('devbaton-models-saved',
+        {detail:{projectId:e.key.slice(prefix.length)}}));
+    });
+  }
 
   let selected;
   let openModels = new URLSearchParams(location.search).get('models') === '1';

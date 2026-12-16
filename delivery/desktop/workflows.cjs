@@ -104,6 +104,15 @@ async function workflowRoute(req, res, registry, origin) {
     if (path === '/project' && upstream.ok) {
       const data = await upstream.json();
       data.binding = key;
+      // Expose display labels only. CLI settings and file paths stay local.
+      const { modelPolicyFile, modelDefaults } = project.info;
+      if (modelPolicyFile) {
+        const { roles } = require('../model-store.cjs').read(modelPolicyFile, modelDefaults);
+        const modes = modelDefaults?.modes || {};
+        data.modelModes = modes;
+        data.modelRoles = Object.fromEntries(Object.entries(roles).map(([role,row]) =>
+          [role,{provider:row.provider,model:row.model,effort:row.effort,...(row.binding && {binding:row.binding})}]));
+      }
       if(project.label)data.label=project.label;
       data.linkedPilot = await peerLink(registry, project, data.linkedPilot, origin);
       return send(res, 200, data);
