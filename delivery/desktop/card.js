@@ -49,12 +49,12 @@ const deliveryView=()=>view==='plan'||view==='tests'||view==='archive';
 function remembered(){
   try{return localStorage.getItem(preferenceKey);}catch{return null;}
 }
-function choose(id){
+function choose(id,screen){
   const p=projects.find(p=>p.id===id);
   if(!p||p.example||busy)return;
   try{localStorage.setItem(preferenceKey,id);}catch{}
   $('pickProject').close();
-  go(p.online?(view||mode||'home'):'home',id);
+  go(p.online?(screen||view||mode||'home'):'home',id);
 }
 function forget(id){
   selections.delete(id);
@@ -333,7 +333,7 @@ function setup(data){
   document.body.classList.toggle('full',standalone&&!focused);
   $('expand').hidden=!(focused&&(!embedded||data.workflowUrl));
   $('project').hidden=focused||standalone;
-  $('openBindings').hidden=embedded||pairedKey!==null;
+  $('openBindings').hidden=embedded||pairedKey!==null||projects.some(p=>p.preview);
   const active=projects.find(p=>p.id===scoped)||(projects.length===1?projects[0]:null);
   if(!mode&&canWorkbench(active))mode='workbench';
   if(focused&&embedded&&data.workflowUrl){

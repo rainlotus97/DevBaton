@@ -241,7 +241,10 @@ function bridge(registry,port=address.port){
           const payload=await body(req);
           return send(res,200,await require('./project-auto.cjs').onboardProject(registry,payload));
         }
-        if(route==='/inbox/project')return send(res,200,registry.manage(await body(req)));
+        if(route==='/inbox/project'){
+          if(typeof registry.manage!=='function')return send(res,409,{error:'当前工作区不支持项目管理，请在完整工作台中创建项目。'});
+          return send(res,200,registry.manage(await body(req)));
+        }
         if(route==='/inbox/svg'){
           const {projectId,collection,name,svg,binding}=await body(req);
           const project=await registry.resolve(projectId);

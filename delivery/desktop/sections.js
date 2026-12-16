@@ -9,24 +9,38 @@ export function sections({$,element,request,refresh,choose,forget}){
   }
   let removing;
   function create(){
+    if($('newProject').open)return;
+    const preview=$('pickerPanel').dataset.preview==='true';
+    $('newDescription').textContent=preview?bi('这是临时项目，关闭预览服务后数据会清除。','This project will be removed when the preview server stops.'):bi('先在本地整理需求和设计稿，稍后可接入代码仓库。','Start locally with briefs and designs. Connect a repository later.');
+    $('newName').removeAttribute('aria-invalid');
     $('newName').value='';
     $('newError').textContent='';
     $('newProject').showModal();
     $('newName').focus();
   }
-  $('createLocal').onclick=()=>create();
+  $('newProjectEntry').onclick=$('createLocal').onclick=create;
+  $('newProject').oncancel=e=>{if($('newLocal').inert)e.preventDefault();};
+  $('newName').oninput=()=>{$('newError').textContent='';$('newName').removeAttribute('aria-invalid');};
   $('newLocal').onsubmit=async e=>{
     e.preventDefault();
     const form=e.currentTarget;
     if(form.inert)return;
+    const label=$('newName').value.trim();
+    if(!label){
+      $('newName').setAttribute('aria-invalid','true');
+      $('newError').textContent=bi('请输入项目名称。','Enter a project name.');
+      $('newName').focus();
+      return;
+    }
     form.inert=true;
+    form.setAttribute('aria-busy','true');
     try{
-      const {project}=await request('/inbox/project',{action:'create',label:$('newName').value});
+      const {project}=await request('/inbox/project',{action:'create',label});
       await refresh();
       $('newProject').close();
-      choose(project.id);
+      choose(project.id,'home');
     }catch(e){$('newError').textContent=e.message;}
-    finally{form.inert=false;}
+    finally{form.inert=false;form.removeAttribute('aria-busy');}
   };
   function remove(p){
     removing=p;

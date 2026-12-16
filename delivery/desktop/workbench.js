@@ -13,7 +13,13 @@ const commands = [
   ['task', '新建任务', 'New task · UI, bug, technical change'],
   ['brief', '需求规划', 'Plan from a brief'], ['tasks', '任务记录', 'Task history'], ['assets', '设计资源', 'Design assets'],
   ['workflow', '项目交付', 'Project delivery'], ['status', '交付状态', 'Progress'],
-  ['test', '功能黑盒测试', 'Black-box tests'], ['testui', '导出 UI 测试', 'Export UI tests'],
+  ['test', '测试中心', 'Test center'],
+  ['verify', '跨平台功能验收', 'Select platform and verify evidence'],
+  ['web', 'Web 页面与组件验收', 'Browser and component tests'],
+  ['board', '鸿蒙设备验收', 'OpenHarmony and HarmonyOS'],
+  ['mobile', '移动端验收', 'Android and iOS'],
+  ['qt', 'Qt 桌面验收', 'Qt Widgets and QML'],
+  ['testui', '导出 UI 测试', 'Export UI tests'],
   ['review', '评审', 'Review'], ['pr', '合并请求', 'Pull requests'], ['read', '读取交接', 'Read handoff'],
   ['settings', '目录绑定', 'Folder bindings'], ['plan', '任务编排', 'Plan tasks and assign agents'], ['help', '命令帮助', 'Command guide']
 ];
@@ -65,6 +71,13 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     const query = $('searchProjects').value.trim().toLowerCase();
     const rows = available();
     list.replaceChildren();
+    const empty=!rows.length;
+    $('firstPick').classList.toggle('no-projects',empty);
+    for(const [tag,key] of [['h1',empty?'project.start':'project.pickTitle'],['p',empty?'project.startHint':'project.pickHint']]){
+      const item=$('firstPick').querySelector(tag);
+      item.dataset.i18n=key;
+      item.textContent=t(key);
+    }
     $('searchProjects').hidden = rows.length < 6;
     for (const p of rows) {
       if ((p.label + ' ' + p.id).toLowerCase().indexOf(query) < 0) continue;
@@ -78,7 +91,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
       const remove = element('button', t('common.delete'), 'removeProject');
       remove.setAttribute('aria-label', bi('删除项目 ', 'Remove ') + p.label);
       remove.onclick = () => pages.remove(p);
-      row.append(link, remove);
+      row.append(link);
+      if(!p.preview||p.profile==='inbox')row.append(remove);
       list.append(row);
     }
     $('emptyResults').hidden = !!list.childElementCount || !rows.length;
@@ -197,6 +211,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     }
 
     if(storage)storage(project);
+    $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));
+    $('newProjectEntry').hidden=!standalone||!project;
     const ready = !!project?.online, first = !project;
     const showingHome = !first && (view === 'home' || !ready);
     const showingPlan = !first && ready && view === 'plan';
@@ -209,6 +225,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('testsPage').hidden = !showingTests;
     $('archivePage').hidden = !showingArchive;
     $('firstPick').hidden = !first;
+    document.body.classList.toggle('picking-project',first);
     $('welcome').hidden = true;
     $('switchProject').hidden = first;
     $('projectName').textContent = project?.label || '';
@@ -268,7 +285,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     const q = $('commandSearch').value.trim().toLowerCase().replace(/^\$?devbaton\s*/, '').replace(/^--?/, '');
     const matches = commands.filter(item => item.join(' ').toLowerCase().includes(q));
     $('commandRows').replaceChildren(...matches.map(([id, cn, en]) => {
-      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'test', 'assets', 'read', 'help'].includes(id) ? '-' : ' -') + id;
+      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'test', 'assets', 'read', 'help', 'verify', 'web', 'board', 'mobile', 'qt'].includes(id) ? '-' : ' -') + id;
       const button = element('button', '');
       button.append(element('code', cmd), element('span', cn), element('small', en));
       button.onclick = async () => {
@@ -306,6 +323,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     directory,
     board,
     deepLink() {
+      if (initial.get('view') === 'new-project') pages.create();
+      if (initial.get('view') === 'storage' && !$('storageOpen').hidden) $('storageOpen').click();
       if (initial.get('view') === 'help') $('helpEntry').click();
       if (initial.get('view') === 'testui') {
         try {

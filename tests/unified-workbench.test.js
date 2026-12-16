@@ -18,6 +18,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   const poolDraft = { ...sampleDraft, origin: { briefId: 'brief-active' } };
   const activeRunId = 'run-' + 'c'.repeat(24);
   let runPhase = 'develop';
+  const decisions=[];
   const config = {
     project: 'devbaton', platform: 'web', profile: 'local',
     agents: { dev: {}, qa: {}, review: {} },
@@ -31,9 +32,11 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     policy: { concurrency: 2, maxAttempts: 32, maxRepairs: 3, maxMinutes: 90, fallbackAgents: [] }
   };
   const handlers = {
+    accept_candidate: input=>{decisions.push(input);return {ok:true};},
     project_info: () => info,
     list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
-    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: ['build', 'functional', 'qa', 'review'], qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [] }),
+    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: ['build', 'functional', 'qa', 'review'], qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
+      ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
     list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: 1, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
     get_draft: () => ({ draftId: 'draft-active', draftVersion: 1, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
     validate_draft: () => ({ revision: revisionFor(poolDraft), planHash: 'p'.repeat(64), order: poolDraft.tasks.map(t => t.id), policy: info.policy, requiredChecks: info.requiredChecks, qualityChecks: [], defaultAgent: 'dev', reviewAgent: 'review', dispatch: [] }),
@@ -104,6 +107,34 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   // Archive view renders natively
   await page.click('#archiveNav');
   await page.getByTestId('workspace.archive').waitFor();
+
+  // The fixture has no storage API. Its read-only status must not leak exceptions.
+  await page.click('#moreMenu summary');
+  await page.click('#storageOpen');
+  await page.waitForSelector('#storageBody .storage-empty');
+  assert.equal(await page.locator('#storageBody button').count(),0);
+  await page.keyboard.press('Escape');
+
+  // An app-level confirmation must be cancellable without spending an acceptance key.
+  runPhase='awaiting_acceptance';
+  await page.click('#planNav');
+  await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
+  await page.getByTestId('pool.viewRun').click();
+  const accept=page.getByRole('button',{name:'验收通过，保留本地'});
+  page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+  await accept.click();
+  await page.getByTestId('run.confirm').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(decisions.length,0);
+  await accept.click();
+  const accepted=page.waitForResponse(r=>r.url().endsWith('/mcp')&&r.request().postDataJSON()?.params?.name==='accept_candidate');
+  await page.getByTestId('run.approve').click();
+  await accepted;
+  await page.getByTestId('run.confirm').waitFor({state:'hidden'});
+  assert.equal(decisions.length,1);
+  assert.equal(decisions[0].action,'local');
+  assert.equal(decisions[0].candidateSha,'e'.repeat(40));
+  await page.click('#archiveNav');
 
   // Completed drafts automatically fold into 已归档 · 1 and lock pool execution controls
   runPhase = 'complete';

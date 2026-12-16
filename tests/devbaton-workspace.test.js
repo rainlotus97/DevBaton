@@ -39,9 +39,23 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
+  page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
   await page.click('#createLocal');
+  await page.fill('#newName','  ');
+  await page.click('#newLocal .primary');
+  assert.equal(await page.getAttribute('#newName','aria-invalid'),'true');
+  assert.equal((await registry.list()).length,0);
   await page.fill('#newName','Inbox');
   await page.click('#newLocal .primary');
+  await page.getByTestId('home.empty').waitFor();
+  await page.click('#moreMenu summary');
+  await page.click('#storageOpen');
+  await page.waitForSelector('.storage-metrics strong');
+  await page.keyboard.press('Escape');
+  await page.click('#moreMenu summary');
+  await page.click('#newProjectEntry');
+  await page.keyboard.press('Escape');
+  assert.equal((await registry.list()).length,1);
   await page.click('#newAction summary');
   await page.click('#startTask');
   await page.fill('#note','One change');
@@ -106,11 +120,19 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   await page.click('#recycle [data-close]');
   await page.click('.chooseProject');
   await page.locator('#homeContent .wb-list-item').nth(1).waitFor();
+  await page.goto(url+'?view=new-project');
+  await page.locator('#newProject[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.goto(url+'?view=storage');
+  await page.locator('.storage-metrics').waitFor();
+  await page.keyboard.press('Escape');
   await page.goto(url+'?view=help');
   await page.fill('#commandSearch','导出');
   assert.match(await page.locator('#commandRows').innerText(),/testui/);
   await page.fill('#commandSearch','technical');
   assert.match(await page.locator('#commandRows').innerText(),/devbaton-task/);
+  await page.fill('#commandSearch','$devbaton-mobile');
+  assert.match(await page.locator('#commandRows').innerText(),/\$devbaton-mobile/);
   await page.keyboard.press('Escape');
   await page.click('#planNav');
   await page.locator('#planContent .wb-list-item').filter({hasText:'Plan a change'}).click();
@@ -269,7 +291,7 @@ test('More and New stay clickable across rail breakpoints, including before proj
   await page.click('.chooseProject');
   await page.waitForSelector('#newAction');
   for(const width of [320,602,920,921,1220]){
-    await checkMenu('moreMenu',menu,width);
+    await checkMenu('moreMenu',['newProjectEntry','storageOpen',...menu,'langPicker'],width);
     await checkMenu('newAction',['startTask','startBrief'],width);
   }
   for(const colorScheme of ['dark','light','dark']){

@@ -107,7 +107,7 @@ async function manage(registry,input){
   requireThat(input && Object.keys(input).every(k=>['projectId','action','revision'].includes(k)),'无效存储参数');
   const {projectId,action,revision}=input;
   const p=await registry.resolve(projectId,{identityOnly:true});
-  const configs=registry.registeredConfigs();
+  const configs=typeof registry.registeredConfigs==='function'?registry.registeredConfigs():[];
   const cfg=configs.find(c=>c.id===projectId);
   let root,files,shared=false;
   if(cfg){
@@ -115,10 +115,14 @@ async function manage(registry,input){
     shared=!!cfg.artifacts||configs.some(c=>c!==cfg&&path.resolve(c.artifacts||path.join(c.state,'artifacts'))===path.resolve(root));
     files=['workflow','requirements','implement','test','review','publish'].map(s=>path.join(cfg.state,s,'delivery.sqlite')).filter(f=>fs.existsSync(f));
     requireThat(files.includes(path.join(cfg.state,'workflow','delivery.sqlite')),'未找到工作流存储');
-  }else{
-    requireThat(p.info.profile==='inbox'&&/^(?:svg|proj)-[a-f0-9]{16}$/.test(projectId),'未知项目');
+  }else if(p.info.profile==='inbox'&&registry.root&&/^(?:svg|proj)-[a-f0-9]{16}$/.test(projectId)){
     root=path.join(registry.root,projectId,'artifacts');
     files=[path.join(registry.root,'projects.sqlite')];
+  }else{
+    // Embedded and preview registries may not own the project's files.
+    // Never assume a filesystem location or show a fabricated zero balance.
+    requireThat(action===undefined||action==='inspect','此项目未开放存储维护');
+    return {available:false,reason:p.preview?'preview':'unmanaged'};
   }
   const args={root,files,owner:p.info.workspaceKey,shared,action,revision};
   // Collapse simultaneous scans from tabs and never queue competing deletes.

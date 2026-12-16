@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import type {
   ArtifactRef,
   DraftSummary,
@@ -15,6 +15,37 @@ import { FileChips } from '../components/CardPrimitives';
 import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { TestEvidence,readAttachment } from '../components/TestEvidence';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
+
+type Decision = 'archive' | 'publish' | 'close' | 'retest';
+
+function RunConfirmation({decision, subject, onCancel, onApprove}:{
+  decision:Decision; subject:string; onCancel:()=>void; onApprove:()=>void;
+}) {
+  const panel=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    const node=panel.current!;
+    node.showModal();
+    node.querySelector<HTMLButtonElement>('[data-cancel]')?.focus();
+    return ()=>node.close();
+  },[]);
+  const [title,description,action]={
+    archive:[bi('验收并归档到本地','Accept and archive locally'),
+      bi('本轮运行将结束。提交和验收记录仅保留在本机。','Ends this run and keeps the commit and evidence locally. No remote push.'),
+      bi('确认归档','Archive locally')],
+    publish:[bi('确认交付','Confirm delivery'),bi('请核对候选提交和目标分支，此操作会按项目设置交付代码。','Check the candidate and destination before delivering.'),bi('确认交付','Deliver')],
+    retest:[bi('补测当前提交','Retest candidate'),bi('重新运行测试和审核，本轮终验记录将归入历史。','Rerun tests and review. The current acceptance record will move to history.'),bi('开始补测','Retest')],
+    close:[bi('终止运行并归档','Close and archive run'),bi('将停止后续派发，保留已有记录和仓库提交。','Stops dispatch and retains history and commits.'),bi('确认终止','Close run')]
+  }[decision];
+  return <dialog ref={panel} className="db-sheet" data-testid="run.confirm" aria-labelledby="actionTitle" aria-describedby="actionSubject actionDetail"
+    onCancel={e=>{e.preventDefault();onCancel();}} onClick={e=>{if(e.target===panel.current)onCancel();}}>
+    <div className="db-sheet-inner">
+      <header><h3 id="actionTitle">{title}</h3><button type="button" className="dlg-close" onClick={onCancel} aria-label={bi('关闭','Close')}>×</button></header>
+      <p id="actionSubject" className="db-subject">{subject}</p><p id="actionDetail">{description}</p>
+      <footer><button type="button" data-cancel onClick={onCancel}>{bi('取消','Cancel')}</button>
+        <button type="button" className="primary" data-testid="run.approve" onClick={onApprove}>{action}</button></footer>
+    </div>
+  </dialog>;
+}
 
 interface RunDetailProps {
   project: Project;
@@ -54,6 +85,9 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   const [ctrlMsg, setCtrlMsg] = useState('');
   const [accMsg, setAccMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const [decision,setDecision]=useState<{action:Decision;key:string}>();
+  const decisionKey=JSON.stringify([project.id,runId,run?.candidateSha,run?.phase,run?.acceptance?.acceptanceKey]);
+  useEffect(()=>setDecision(undefined),[decisionKey]);
   const [returnCaseId, setReturnCaseId] = useState('');
   const [waivedKey,setWaivedKey]=useState('');
   const [returnFeedback, setReturnFeedback] = useState('');
@@ -157,7 +191,6 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   };
 
   const handleCloseRun = async () => {
-    if (!confirm(bi('确认终止此运行并归档？不会修改仓库提交。', 'Close and archive this run?'))) return;
     setBusy(true);
     setCtrlMsg('');
     try {
@@ -200,11 +233,39 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   if (acc && run.phase === 'awaiting_acceptance') {
     tabs.push({ key: 'acceptance', label: bi('候选验收与发布', 'Acceptance') });
   }
+  const ask=(action:Decision)=>setDecision({action,key:decisionKey});
+  async function approve(){
+    if(busy||!decision||decision.key!==decisionKey)return;
+    const {action}=decision;
+    setDecision(undefined);
+    if(action==='close')return handleCloseRun();
+    if(action==='retest'){
+      if(!run?.canRetest||!run.candidateSha)return;
+      setBusy(true);
+      try{await deps.wf.invoke(project.id,'retest_candidate',accKey||{runId:run.id,candidateSha:run.candidateSha});setReloadNonce(n=>n+1);}
+      catch(e){setCtrlMsg(String(e));}finally{setBusy(false);}
+      return;
+    }
+    if(!accKey || (needsWaiver&&!waiveBlocks))return;
+    setBusy(true);
+    try {
+      await deps.wf.invoke(project.id,'accept_candidate',{...accKey,waiveBlocks,action:action==='archive'?'local':'draft_pr'});
+      onReload();
+    } catch(e){
+      setAccMsg(e instanceof Error?e.message:bi('交付失败','Delivery failed'));
+      setBusy(false);
+    }
+  }
   const currentTab: RunTab = tabs.some((item) => item.key === activeTab) ? activeTab : tabs[0].key;
 
   return (
     <div className="db-page-fill db-fade-in">
       <LoadingBar active={loading} />
+      {decision?.key===decisionKey&&<RunConfirmation decision={decision.action}
+        subject={[run.title||run.id,run.candidateSha?.slice(0,10),
+          decision.action==='publish'&&[deliveryLabel,acc?.repository,acc?.target].filter(Boolean).join(' → '),
+          (decision.action==='publish'||decision.action==='archive')&&waiveBlocks&&bi('含环境豁免','Includes waiver')].filter(Boolean).join(' · ')}
+        onCancel={()=>setDecision(undefined)} onApprove={approve}/>}
 
       <PipelineGraph
         title={run.title || run.id}
@@ -236,19 +297,14 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                 {`${bi('时间线', 'Timeline')} · ${run.events.length}`}
               </button>
             )}
-            {run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={async()=>{
-              if(!confirm('对当前提交重新运行测试及审核？本轮终验记录将归入历史。'))return;
-              setBusy(true);
-              try{await deps.wf.invoke(project.id,'retest_candidate',accKey||{runId:run.id,candidateSha:run.candidateSha});setReloadNonce(n=>n+1);}
-              catch(e){setCtrlMsg(String(e));}finally{setBusy(false);}
-            }}>补测当前提交</button>}
+            {run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>补测当前提交</button>}
             {run.phase !== 'complete' && !run.sessionMode && (
               <button type="button" disabled={busy} onClick={handleTogglePause}>
                 {run.paused ? bi('恢复派发', 'Resume') : bi('暂停派发', 'Pause')}
               </button>
             )}
             {run.phase !== 'complete' && (
-              <button type="button" className="danger" disabled={busy} onClick={handleCloseRun}>
+              <button type="button" className="danger" disabled={busy} onClick={()=>ask('close')}>
                 {bi('终止并归档', 'Close Run')}
               </button>
             )}
@@ -402,39 +458,20 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                     {bi('打开在线预览', 'Start Preview')}
                   </button>
                 )}
-                <button
+                {acc.actions?.length===0&&<span className="wb-sub">{bi('此记录仅供查看，请在原工作台完成验收。','Read-only record. Accept in the original workspace.')}</span>}
+                {acc.actions?.includes('local')!==false&&<button
                   type="button"
                   className="primary"
                   disabled={busy || (needsWaiver&&!waiveBlocks)}
-                  onClick={async () => {
-                    if (!confirm(bi('确认验收通过并归档到本地？', 'Accept candidate and archive locally?'))) return;
-                    setBusy(true);
-                    try {
-                      await deps.wf.invoke(project.id, 'accept_candidate', { ...accKey, waiveBlocks, action: 'local' });
-                      onReload();
-                    } catch (e) {
-                      setAccMsg(e instanceof Error ? e.message : 'Accept failed');
-                      setBusy(false);
-                    }
-                  }}
+                  onClick={()=>ask('archive')}
                 >
                   {bi('验收通过，保留本地', 'Accept Locally')}
-                </button>
+                </button>}
                 {run.profile === 'delivery' && acc.repository && acc.target && acc.actions?.includes('draft_pr')!==false && (
                   <button
                     type="button"
                     disabled={busy || (needsWaiver&&!waiveBlocks)}
-                    onClick={async () => {
-                      if (!confirm('确认'+deliveryLabel+'？')) return;
-                      setBusy(true);
-                      try {
-                        await deps.wf.invoke(project.id, 'accept_candidate', { ...accKey, waiveBlocks, action: 'draft_pr' });
-                        onReload();
-                      } catch (e) {
-                        setAccMsg(e instanceof Error ? e.message : 'PR failed');
-                        setBusy(false);
-                      }
-                    }}
+                    onClick={()=>ask('publish')}
                   >
                     {deliveryLabel}
                   </button>
@@ -442,7 +479,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
               </div>
               {accMsg && <small className="wb-sub">{accMsg}</small>}
 
-              <details className="wb-details">
+              {acc.actions?.length!==0&&!!acc.cases?.length&&<details className="wb-details">
                 <summary>{bi('按用例退回修复', 'Request Changes')}</summary>
                 <div className="wb-form" style={{ marginTop: 8 }}>
                   <select value={returnCaseId} onChange={(e) => setReturnCaseId(e.target.value)}>
@@ -480,7 +517,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                     {bi('提交退回', 'Send Changes')}
                   </button>
                 </div>
-              </details>
+              </details>}
             </div>
           )}
         </div>

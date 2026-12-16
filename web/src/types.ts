@@ -37,6 +37,7 @@ export interface Project {
   profile: 'inbox' | 'local' | 'delivery' | 'candidate' | string;
   online: boolean;
   example?: boolean;
+  preview?: boolean;
   platform?: string;
 }
 

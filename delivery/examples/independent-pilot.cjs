@@ -2,6 +2,7 @@
 // Local acceptance target. The actual panel and desktop talk to isolated projects.
 // Historical evidence is read-only. This host has no access to a publishing account.
 const {once}=require('node:events');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {serve,tool,record}=require('../mcp.cjs');
 const {panel}=require('../panel.cjs');
 const {bridge}=require('../desktop.cjs');
@@ -39,13 +40,26 @@ async function start(port,selection='ab,cf,e'){
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
   const projects=[project,'order'].map(id=>({id,label:id,profile:'local',online:true}));
-  const desktop=bridge({list:async()=>projects,async resolve(id){
-    const item=projects.find(p=>p.id===id);if(!item)throw Error('未知验收项目');
-    return {...item,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>handlers[name](args||{})};
-  },tasks:{call:()=>({items:[],total:0})}},port);
+  // Preview-created projects have their own lifetime and cannot see the
+  // user's registry. The two fixture projects remain read-only for storage.
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-pilot-'));
+  const file=path.join(temp,'projects.json');
+  fs.writeFileSync(file,'{"projects":[]}');
+  const local=require('../desktop/projects.cjs').projects(file);
+  const desktop=bridge({
+    root:local.root,scope:local.scope,manage:local.manage,recycle:local.recycle,isInbox:local.isInbox,
+    list:async only=>[...projects.filter(p=>!only||p.id===only),...await local.list(only)].map(p=>({...p,preview:true})),
+    async resolve(id){
+      const item=projects.find(p=>p.id===id);
+      if(!item)return local.resolve(id);
+      return {...item,preview:true,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>handlers[name](args||{})};
+    },
+    tasks:{call:(p,args)=>p.info.profile==='inbox'?local.tasks.call(p,args):{items:[],total:0}}
+  },port);
   await once(desktop,'listening');
   return async()=>{for(const s of [desktop,server]){s.close();s.closeAllConnections()}
-    for(const f of Object.values(loaded))await f.close?.()};
+    for(const f of Object.values(loaded))await f.close?.();
+    fs.rmSync(temp,{recursive:true,force:true});};
 }
 if(require.main===module)start(Number(process.argv[2]),process.env.DB_SCENARIOS).then(close=>{
   process.once('SIGINT',close);process.once('SIGTERM',close);

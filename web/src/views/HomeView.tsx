@@ -31,7 +31,7 @@ import { FileChips, formatCompactDate, shortDepLabel } from '../components/CardP
 import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { ReleaseConfigModal } from '../components/ReleaseConfigModal';
-import { IconChevron, IconCode, IconDraft } from '../components/Icons';
+import { IconChevron, IconCode, IconDraft, IconUpload } from '../components/Icons';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
 
 interface HomeViewProps {
@@ -104,7 +104,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
       badge.hidden = false;
     }
     if (connectBtn) {
-      connectBtn.hidden = project.profile !== 'inbox';
+      connectBtn.hidden = project.profile !== 'inbox' || !!project.preview;
       connectBtn.onclick = () => openBindings?.();
     }
     if (newAction) newAction.hidden = !project.online;
@@ -295,25 +295,21 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   const projectMenu=actions?createPortal(workflowSettings,actions):workflowSettings;
   if (isEmpty) {
     return (
-      <div className="wb-empty db-fade-in" data-testid="home.empty">
-        <h2>{t('home.emptyTitle')}</h2>
-        <p>{inbox ? t('home.emptyInbox') : t('home.emptyRepo')}</p>
-        <div className="wb-actions">
-          <button type="button" className="primary" onClick={() => deps.go('brief', project.id)}>
-            {t('home.newBrief')}
+      <div className="db-welcome db-fade-in" data-testid="home.empty">
+        {projectMenu}
+        <h2>{bi('从哪里开始？','Where would you like to start?')}</h2>
+        <p>{project.preview?bi('预览中的临时项目将在服务停止后清除。','Temporary preview projects expire when the server stops.'):
+          inbox?bi('任务、设计和验收记录保存在本机。','Tasks, designs and evidence stay on this computer.'):t('home.emptyRepo')}</p>
+        <div className="db-start-actions">
+          <button type="button" onClick={()=>deps.go('brief',project.id)}>
+            <IconDraft size={22}/><b>{t('home.newBrief')}</b><span>{bi('整理文档、设计稿和验收标准','Gather documents, designs and acceptance criteria')}</span>
           </button>
-          <button type="button" onClick={() => deps.go('task', project.id)}>
-            {t('home.newTask')}
+          <button type="button" onClick={()=>deps.go('task',project.id)}>
+            <IconCode size={22}/><b>{t('home.newTask')}</b><span>{bi('交接一个功能或修复项','Hand off a feature or fix')}</span>
           </button>
-          <button type="button" className="subtle" onClick={() => deps.go('assets', project.id)}>
-            {t('home.importSvg')}
+          <button type="button" onClick={()=>deps.go('assets',project.id)}>
+            <IconUpload size={22}/><b>{t('home.importSvg')}</b><span>{bi('收集页面和组件，按需引用','Collect screens and components for reuse')}</span>
           </button>
-          {projectMenu}
-          {inbox && deps.openBindings && (
-            <button type="button" className="subtle" onClick={() => deps.openBindings?.()}>
-              {t('home.connectRepo')}
-            </button>
-          )}
         </div>
         {!inbox && info?.baseSha && (
           <small className="wb-sub">

@@ -1,8 +1,23 @@
 # DevBaton 3.0 工作流与验证
 
+## 多平台验收
+
+输入 `$devbaton-verify` 并说明要验证的项目、功能和平台，或在工作台「更多 → 命令指南」中复制专用入口。`$devbaton-test` 仍只打开测试中心。运行命令前确认目标构建与测试数据。
+
+| 入口 | 验证范围 |
+|---|---|
+| [devbaton-web](../skills/devbaton-web/SKILL.md) | 浏览器操作、状态断言和视觉对比。用例执行目录由 reports/page-cases/results.json 的 evidenceDirectory 指定，包含每例步骤、日志和帧。 |
+| [devbaton-board](../skills/devbaton-board/SKILL.md) | OpenHarmony 及 HarmonyOS 的设备操作、签名包核对与截图降级 |
+| [devbaton-mobile](../skills/devbaton-mobile/SKILL.md) | Android、iOS 用例导出和项目原生测试接入，需在目标设备或模拟器执行后判定 |
+| [devbaton-qt](../skills/devbaton-qt/SKILL.md) | Qt Widgets、QML 项目已有测试宿主的执行与证据核验 |
+
+测试记录按候选版本、用例和平台分开。独立验证不会替代工作台的人工验收。
+
 ## 本地开始
 
-1. 在仓库根目录运行 `npm ci` 和 `npm run desktop`，打开[工作台](http://127.0.0.1:47653/)。已有注册可用 `npm run mcp:doctor` 检查。需要配置 Codex 时运行 `npm run mcp:install`。它注册本地 MCP，并为 Codex 安装 [7 个阶段技能](../skills/)，保留同名自定义版本。已有需求、规划、测试等快捷入口在 [.agents/skills](../.agents/skills/)。
+在完整工作台中用「更多 → 新建项目」或[直接打开新建项目](http://127.0.0.1:47653/?view=new-project)。选择项目后可[查看存储管理](http://127.0.0.1:47653/?view=storage)。候选预览中的示例记录与真实项目隔离，预览期间创建的临时项目将在服务停止后清除。
+
+1. 在仓库根目录运行 `npm ci` 和 `npm run desktop`，打开[工作台](http://127.0.0.1:47653/)。已有注册可用 `npm run mcp:doctor` 检查。需要配置 Codex 时运行 `npm run mcp:install`。它注册本地 MCP，并为 Codex 安装 [阶段及验收技能](../skills/)，保留同名自定义版本。已有需求、规划、测试等快捷入口在 [.agents/skills](../.agents/skills/)。
 2. 在[连接项目](guide.zh-CN.md#接入业务仓库)时核对绑定路径、分支和提交。运行器只会验证其绑定仓库内的候选提交。同名副本、工作区未提交改动和运行中的服务代码可能各不相同。
 3. 自动接入的新项目使用 v3。旧项目先在「任务编排 → 项目设置」预览预设、规则及差异。保存到绑定仓库后，等运行器空闲再重启项目服务，重新校验草案。仅刷新页面不会重新加载执行器配置。已有运行持有配置快照，设置变化会阻止沿用旧批准。
 4. 在桌面 Agent 讨论需求，在「新需求讨论」上传文档并搜索勾选设计稿，选择页面、组件或复用用途。用户确认组合后再采纳计划。工作台负责选资料、排期、查看证据和终验。排期可选自动、等我放行或跳过，不能跳过已选任务的必要依赖。

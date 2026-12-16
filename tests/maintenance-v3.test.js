@@ -56,6 +56,14 @@ test('cleanup requires a current preview, respects active runs and follows neste
   if(process.platform!=='win32')assert.ok(fs.lstatSync(link).isSymbolicLink());
 });
 
+test('preview registries without project storage cannot inspect or delete real artifacts',async()=>{
+  const registry={resolve:async()=>({info:{profile:'local'},preview:true})};
+  assert.deepEqual(await manage(registry,{projectId:'preview'}),{available:false,reason:'preview'});
+  for(const action of ['cache','orphans']){
+    await assert.rejects(manage(registry,{projectId:'preview',action}),/未开放/);
+  }
+});
+
 test('single-provider discovery avoids unrelated CLI probes and reports unverified local settings',async()=>{
   const calls=[];
   const probeImpl=async cmd=>{calls.push(cmd);return {code:0,stdout:'one\tName\ntwo\tName'};};
