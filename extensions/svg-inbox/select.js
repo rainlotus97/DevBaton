@@ -261,6 +261,14 @@
   window.addEventListener('blur', () => close());
   document.addEventListener('close', () => close(), true);
   const observer = new MutationObserver(records => {
+    // React only unmounts the select it owns, not the sibling button we
+    // inserted. Keep the WeakMap entry so a reinserted field reuses it.
+    for (const record of records) {
+      for (const node of record.removedNodes) {
+        const trigger = triggers.get(node);
+        if (trigger && !node.isConnected) trigger.remove();
+      }
+    }
     if (records.every(r => r.target.nodeType === 1 && r.target.closest('.uf-menu,.uf-select'))) return;
     refresh();
     if (menu && records.some(r => menu.source.contains(r.target))) {

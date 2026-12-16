@@ -238,12 +238,15 @@ export function StepTimeline({ runId, cases, loadArtifact, replay }: { replay?: 
   const row = rows.find(item => item.id === selected) || rows[0];
   if (!row) return null;
   return <details ref={panel} className="wb-details" data-testid="steps.timeline" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{bi('步骤与截图回放','Steps and screenshot replay')} · {rows.length}</summary>
+    <summary>{bi('步骤与截图回放','Steps and screenshot replay')} · {rows.length === 1 ? <>
+        <span style={{overflowWrap:'anywhere'}}>{row.id}</span>{' '}
+        <span className={`db-badge ${row.status === 'PASS' ? 'green' : row.status === 'FAIL' ? 'red' : 'amber'}`}>{row.status}</span>
+      </> : rows.length}</summary>
     {open && <>
-      <select style={{ marginTop: 10, maxWidth: '100%' }} aria-label={bi('选择用例','Select case')}
+      {rows.length > 1 && <select style={{ marginTop: 10, maxWidth: '100%' }} aria-label={bi('选择用例','Select case')}
         value={row.id} onChange={event => select(event.target.value)}>
         {rows.map(item => <option key={item.id} value={item.id}>{item.id} · {item.status}</option>)}
-      </select>
+      </select>}
       <Playback key={runId + ':' + row.id + ':' + row.trace?.sha256} row={row} load={loadArtifact} />
     </>}
   </details>;

@@ -218,7 +218,7 @@ test('timeline in Chromium lazily reads traces, preserves original screenshots a
       import {StepTimeline} from './web/src/components/StepTimeline.tsx';
       const root=createRoot(document.getElementById('root'));
       const cases=${JSON.stringify([row,{...row,id:'other'}])};
-      window.showCase=id=>root.render(<StepTimeline runId="fixture" cases={cases} replay={id?{id}:undefined} loadArtifact={window.readStep}/>);
+      window.showCase=(id,count=cases.length)=>root.render(<StepTimeline runId="fixture" cases={cases.slice(0,count)} replay={id?{id}:undefined} loadArtifact={window.readStep}/>);
       window.showCase();
     ` } });
   await page.addScriptTag({content:bundle.outputFiles[0].text});
@@ -254,6 +254,30 @@ test('timeline in Chromium lazily reads traces, preserves original screenshots a
   await page.evaluate(()=>window.showCase('other'));
   await scope.locator('svg circle').waitFor();
   assert.equal(await scope.getByRole('combobox',{name:/选择用例|Select case/}).inputValue(),'other');
+
+  // Include the actual workbench enhancer. A native-only test cannot see
+  // stale sibling buttons left behind by unmounting a conditional select.
+  await page.addStyleTag({path:path.resolve(__dirname,'../extensions/svg-inbox/select.css')});
+  await page.addScriptTag({path:path.resolve(__dirname,'../extensions/svg-inbox/select.js')});
+  const picker=scope.getByRole('combobox',{name:/选择用例|Select case/});
+  const header=scope.locator(':scope > summary');
+  for(let i=0;i<5;i++){
+    await header.click();
+    await scope.getByTestId('steps.expand').waitFor({state:'detached'});
+    assert.equal(await scope.locator('button.uf-select').count(),0);
+    await header.click();
+    await picker.waitFor();
+    assert.equal(await picker.count(),1);
+    assert.match(await picker.innerText(),/other/);
+  }
+  await picker.click();
+  await page.getByRole('option').first().click();
+  await scope.locator('svg circle').waitFor();
+  assert.ok((await picker.innerText()).includes(row.id));
+  await page.evaluate(()=>window.showCase(undefined,1));
+  await scope.getByText(row.id,{exact:true}).waitFor();
+  assert.equal(await picker.count(),0);
+  assert.equal(await scope.getByRole('combobox',{name:/跳转步骤|Jump to step/}).count(),1);
 });
 
 test('API 18 synthetic root can have empty opacity, explicit zero still hides children', () => {

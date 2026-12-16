@@ -440,7 +440,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                       </span>
                     </div>
                     {latest?.summary && <p className="wb-sub" style={{ margin: '6px 0 0' }}>{latest.summary}</p>}
-                    {latest?.cases?.map((c) => (
+                    {latest?.cases?.map((c, _, cases) => cases.length === 1 && c.trace && !c.summary ? null : (
                       <div key={c.id} className="wb-sub" style={{ marginTop: 4 }}>
                         {`[${c.status}] ${c.id}${c.summary ? ` · ${c.summary}` : ''}`}
                       </div>
