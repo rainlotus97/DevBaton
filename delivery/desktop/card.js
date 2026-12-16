@@ -358,7 +358,7 @@ function setup(data){
   const online=options.filter(o=>!o.disabled);
   if(standalone){
     preferenceKey='devbaton.current.'+(data.scope||'local');
-    const desired=requested||recentProject||remembered();
+    const desired=requested||recentProject||remembered()||projects.find(p=>p.preview&&p.defaultPreview)?.id;
     const real=projects.filter(p=>!p.example);
     const auto=real.length===1&&real[0].online&&real[0].profile!=='inbox'?real[0]:null;
     const choice=projects.find(p=>p.id===desired)||(!desired?auto:null);

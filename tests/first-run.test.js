@@ -115,3 +115,36 @@ test('fresh workspace setup opens from More at phone width, offers a real Git bi
   assert.equal(await page.locator('#onboardPublish').isChecked(),false);
   assert.deepEqual(errors,[]);
 });
+
+test('isolated workbench opens the guide and real read-only project standards from More', {timeout:45000},async t=>{
+  const port=await new Promise(resolve=>{
+    const server=require('node:net').createServer().listen(0,'127.0.0.1',()=>{
+      const port=server.address().port;
+      server.close(()=>resolve(port));
+    });
+  });
+  const close=await require('../delivery/examples/independent-pilot.cjs').start(port,'');
+  t.after(close);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(6000);
+  const onboarding=[];
+  page.on('request',r=>{if(r.url().endsWith('/onboarding'))onboarding.push(r.url());});
+  await page.goto('http://127.0.0.1:'+port+'/');
+  for(const name of ['setup','standards']){
+    await page.getByTestId('workspace.more').click();
+    await page.getByTestId(name+'.open').click();
+    await page.getByTestId(name+'.panel').waitFor();
+    if(name==='setup'){
+      await page.getByText('桌面客户端与技能',{exact:true}).waitFor();
+      assert.equal(await page.locator('#setupSteps button').count(),0);
+    }else{
+      await page.locator('#standardsBody').waitFor();
+      assert.equal(await page.getByTestId('standards.save').isDisabled(),true);
+      assert.equal(await page.getByTestId('standards.story').inputValue(),'off');
+    }
+    await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(onboarding,[]);
+});

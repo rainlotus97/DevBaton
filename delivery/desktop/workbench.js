@@ -223,7 +223,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     }
 
     if(storage)storage(project);
-    $('setupOpen').hidden=!standalone||!!project?.preview||projects().some(p=>p.preview);
+    $('setupOpen').hidden=!standalone;
     $('standardsOpen').hidden=$('setupOpen').hidden||!project?.online||project.profile==='inbox';
     $('setupLabel').textContent=document.documentElement.lang==='en'?'Setup':'安装与接入';
     $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));

@@ -2,6 +2,7 @@ const bi=(zh,en)=>document.documentElement.lang==='en'?en:zh;
 
 export function onboardingPanel({$,element,request,create,active}){
   const panel=$('setupPanel'),open=$('setupOpen'),list=$('setupSteps'),status=$('setupStatus');
+  const preview=document.body.hasAttribute('data-standalone-preview');
   let ticket=0;
   const button=(label,fn,style='subtle')=>{
     const b=element('button',label,style);b.type='button';b.onclick=fn;return b;
@@ -17,13 +18,13 @@ export function onboardingPanel({$,element,request,create,active}){
       const mark=element('span',ready?'✓':String(list.children.length+1),'setup-index');
       row.dataset.ready=String(!!ready);
       text.append(element('strong',title),element('small',detail));
-      if(actions.length){
+      if(!preview&&actions.length){
         const buttons=element('div','','setup-options');
         buttons.append(...actions);text.append(buttons);
       }
       row.append(mark,text);list.append(row);
     }
-    step(bi('本机服务','Local service'),info.node?'Node.js '+info.node+' · '+(info.git?bi('Git 可用','Git available'):bi('未找到 Git，仍可整理需求','Git missing, planning is available')):bi('正在检测本机环境…','Checking local environment…'),info.git);
+    step(bi('本机服务','Local service'),preview?bi('预览环境，未检测本机 Node.js 和 Git','Preview, local Node.js and Git not checked'):info.node?'Node.js '+info.node+' · '+(info.git?bi('Git 可用','Git available'):bi('未找到 Git，仍可整理需求','Git missing, planning is available')):bi('正在检测本机环境…','Checking local environment…'),info.git);
     const registered=info.mcp==='registered',complete=info.total>0&&info.installed===info.total;
     const state=info.mcp==='missing'?bi('未找到 Codex，可复制地址到其他客户端','Codex not found. Add this URL to another client'):
       info.mcp==='available'?bi('Codex 可用，尚未注册','Codex available, not yet registered'):registered?bi('已注册到 Codex','Registered in Codex'):bi('未确认 Codex 注册','Codex registration unconfirmed');
@@ -62,7 +63,11 @@ export function onboardingPanel({$,element,request,create,active}){
     $('moreMenu').open=false;
     $('setupHeading').textContent=bi('安装与接入','Setup');
     $('setupRefresh').textContent=bi('重新检测','Check again');
-    render();panel.showModal();void load('inspect');
+    $('setupRefresh').hidden=preview;
+    render(preview?{mcp:'unconfirmed'}:{});
+    panel.showModal();
+    if(preview)status.textContent=bi('只读预览，不检测或修改本机授权。','Read-only preview. Local permissions are not queried or changed.');
+    else void load('inspect');
   };
   $('setupRefresh').onclick=()=>load('inspect');
   $('setupClose').onclick=()=>panel.close();

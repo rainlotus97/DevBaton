@@ -512,6 +512,7 @@ export function labelCheck(name, projectInfo) {
 export function runDisplayStatus(run) {
   if (run?.simulation) return labelDeliveryStatus('SIMULATION');
   if (!run) return '';
+  if (run.phase === 'manual' && run.deliveryStatus==='PAUSED') return bi('待检查','Checks required');
   if (run.phase === 'manual') return bi('人工验收中', 'Manual Acceptance');
   if (run.decision?.action === 'closed' || run.closed) return bi('已终止归档', 'Closed');
   if (run.decision?.manual || run.manualAccepted) return bi('已人工归档', 'Manually Accepted');

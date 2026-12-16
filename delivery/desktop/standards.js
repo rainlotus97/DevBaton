@@ -45,10 +45,12 @@ export function standardsPanel({$,wf,active}){
       story.value=docs.story||'off';cases.value=docs.cases||'off';
       prompt.value=docs.storyTemplate||'';
       svg.value=JSON.stringify(data.effective.design.preprocess.adapters||[],null,2);
-      refresh();
       $('standardsBody').hidden=false;
-      status.textContent=bi('仅影响新方案和新导入的设计。','Applies to new plans and imports.');
-      save.disabled=false;
+      $('standardsBody').querySelectorAll('select,textarea').forEach(el=>{el.disabled=!!project.preview;});
+      refresh();
+      if(project.preview)prompt.disabled=true;
+      status.textContent=project.preview?bi('只读预览，无法修改项目规范。','Read-only preview.'):bi('仅影响新方案和新导入的设计。','Applies to new plans and imports.');
+      save.disabled=!!project.preview;
     }catch(e){if(ticket===epoch)status.textContent=e.message;}
   };
   save.onclick=async()=>{
@@ -56,7 +58,7 @@ export function standardsPanel({$,wf,active}){
     let adapters;
     try{adapters=JSON.parse(svg.value);}
     catch{tab(true);svg.focus();status.textContent=bi('请检查 SVG 规则的 JSON 格式。','Invalid SVG rules JSON.');return;}
-    if(active()?.id!==projectId)return dialog.close();
+    if(active()?.preview||active()?.id!==projectId)return dialog.close();
     save.disabled=true;
     $('standardsBody').inert=true;
     try{

@@ -83,7 +83,8 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
   const required = run.requiredChecks || [];
   const groups = new Map<PipelineStageKey, string[]>();
   for (const name of required) {
-    if (name === 'review') continue;
+    // QA is a separate agent verdict. Local machine verification never runs it.
+    if (name === 'review' || (name === 'qa' && run.manual?.localOnly)) continue;
     const mode = info?.checkModes?.[name];
     const key = name === 'visual' || mode === 'visual' || mode === 'builtin-visual' ? 'visual'
       : name === 'api' ? 'api'
@@ -124,9 +125,10 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
     col++;
   }
   if (!only) {
-    const release = closed ? 'blocked' : run.phase === 'complete' ? 'passed' : phase >= 5 && !run.simulation ? 'current' : 'pending';
+    const checksMissing = run.phase === 'manual' && run.manual?.localOnly && run.manual.checkStatus !== 'PASS';
+    const release = closed || checksMissing ? 'blocked' : run.phase === 'complete' ? 'passed' : phase >= 5 && !run.simulation ? 'current' : 'pending';
     add('release', run.pr ? 'PR' : bi('验收交付','Delivery'), release, 'green', 'check', bi('待验收','Awaiting acceptance'),
-      closed ? bi('已终止','Closed') : run.pr?.number ? '#' + run.pr.number : run.phase === 'publish' ? bi('发布中','Publishing')
+      closed ? bi('已终止','Closed') : checksMissing ? bi('待检查','Checks required') : run.pr?.number ? '#' + run.pr.number : run.phase === 'publish' ? bi('发布中','Publishing')
         : release === 'passed' ? bi('已完成','Completed') : undefined);
   }
   for (const stage of stages) if (stage.col !== checksCol || !row) stage.rowSpan = rows;

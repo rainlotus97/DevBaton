@@ -225,7 +225,10 @@ test('manual verification does not mark missing review or tests as passed',async
     if(!data)return route.continue();
     await route.fulfill({json:{jsonrpc:'2.0',id,result:{structuredContent:data}}});
   });
-  await page.goto(first+'?run=r1');
+  await page.goto(first+'?view=plan');
+  const entry=page.locator('[data-run-id="r1"]');
+  await entry.getByText('去验收 →',{exact:true}).waitFor();
+  await entry.click();
   await page.getByTestId('local.verification').waitFor();
   for(const label of ['独立评审','功能测试'])await page.getByTitle(label+' · 未执行',{exact:true}).waitFor();
   await page.getByTitle('独立评审 · 未执行').click();

@@ -169,10 +169,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
           setSelectedStage(
             focus.phase === 'test' ? 'test'
               : focus.phase === 'review' ? 'review'
-              : focus.phase === 'awaiting_acceptance' || focus.phase === 'publish' ? 'release'
+              : focus.phase === 'manual' || focus.phase === 'awaiting_acceptance' || focus.phase === 'publish' ? 'release'
               : 'develop'
           );
-          setActiveTab(focusDetail?.tasks?.length || focusDraftRes?.draft?.tasks?.length ? 'tasks' : 'drafts');
+          setActiveTab(focus.phase === 'manual' || focus.phase === 'awaiting_acceptance' ? 'drafts' : focusDetail?.tasks?.length || focusDraftRes?.draft?.tasks?.length ? 'tasks' : 'drafts');
         } else if (!draft && !nextData.briefs.some((b) => !nextData.drafts.some(d => d.briefId === b.id)) &&
           nextData.runs.some(r => r.phase === 'complete' && !r.testOnly && r.profile !== 'candidate') &&
           !nextData.tickets.some(t => !t.draftId && t.status !== 'done')) {
@@ -359,6 +359,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
 
   const handleSelectStage = (stage: PipelineStageKey) => {
     setSelectedStage(stage);
+    if (stage === 'release' && focusRun && ['manual','awaiting_acceptance'].includes(focusRun.phase)) {
+      deps.store.state.planSelection = { kind:'run', id:focusRun.id };
+      deps.go('plan',project.id);
+      return;
+    }
     if ((stage === 'develop' || stage === 'integrate') && focusTasks.length > 0) setActiveTab('tasks');
     else if ((['quality','test','api','visual'].includes(stage)) && focusCases.length > 0) setActiveTab('cases');
     else if ((stage === 'review' || stage === 'release') && deliveryRuns.length > 0) setActiveTab('runs');
@@ -532,7 +537,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
                         <b className="db-clamp-2" title={item.title}>{item.title}</b>
                         <small>{item.meta}</small>
                       </span>
-                      <span className={`db-badge ${item.tone}`}>{item.statusLabel}</span>
+                      <span className={`db-badge ${item.tone}`}>{item.tone === 'pink' ? bi('去验收 →','Review →') : item.statusLabel}</span>
                       <IconChevron />
                     </button>
                   ))

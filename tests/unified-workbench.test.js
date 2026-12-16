@@ -164,7 +164,8 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   runPhase='awaiting_acceptance';
   await page.click('#planNav');
   await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
-  await page.getByTestId('pool.viewRun').click();
+  await page.getByTestId('accept.preview').waitFor();
+  assert.equal(await page.getByTestId('pool.viewRun').count(),0);
   const accept=page.getByRole('button',{name:'验收通过，保留本地'});
   page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
   await page.getByTestId('accept.preview').click();

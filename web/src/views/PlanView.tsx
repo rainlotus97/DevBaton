@@ -63,6 +63,43 @@ function statusToneFor(status: string): BadgeTone {
   return 'blue';
 }
 
+function sidebarEntries(drafts: DraftSummary[], deliveryRuns: RunSummary[]) {
+  const entries: SidebarEntry[] = [];
+  for (const d of drafts) {
+    const { run, status } = draftState(d, deliveryRuns);
+    const direct = run && (run.phase === 'manual' || run.phase === 'awaiting_acceptance' || run.localCheckStatus === 'RUNNING');
+    entries.push({
+      kind: direct ? 'run' : 'draft',
+      id: direct ? run.id : d.id,
+      draftId: d.id,
+      runId: run?.id || '',
+      title: d.title || d.id,
+      settled: status === 'DONE' || status === 'ARCHIVED',
+      statusLabel: status === 'AWAITING_ACCEPTANCE' ? bi('去验收 →','Review →') : labelDeliveryStatus(status),
+      statusTone: statusToneFor(status),
+      versionLabel: `v${d.version}`,
+      timestamp: formatCompactDate(d.createdAt, run?.updatedAt || d.updatedAt)
+    });
+  }
+  for (const r of deliveryRuns) {
+    if (r.draftId && drafts.some((d) => d.id === r.draftId)) continue;
+    const status = classifyDeliveryStatus(null, r);
+    entries.push({
+      kind: 'run',
+      id: r.id,
+      runId: r.id,
+      title: r.title || r.id,
+      settled: status === 'DONE' || status === 'ARCHIVED',
+      statusLabel: status === 'AWAITING_ACCEPTANCE' ? bi('去验收 →','Review →') : labelDeliveryStatus(status),
+      statusTone: statusToneFor(status),
+      versionLabel: r.draftVersion ? `v${r.draftVersion}` : undefined,
+      timestamp: formatCompactDate(r.createdAt, r.updatedAt)
+    });
+  }
+
+  return entries;
+}
+
 export const PlanView: React.FC<PlanViewProps> = ({
   project,
   deps,
@@ -80,6 +117,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
   const reload = () => setLocalNonce((n) => n + 1);
   const selectItem = (sel: { kind: 'brief' | 'draft' | 'run' | 'tickets'; id: string }) => {
     deps.store.state.planSelection = sel;
+    if (project && new URLSearchParams(location.search).get('view') === 'plan') {
+      const url = new URL(location.href);
+      for (const kind of ['draft','brief','run']) url.searchParams.delete(kind);
+      if (sel.kind !== 'tickets' && sel.id !== '__new__') url.searchParams.set(sel.kind,sel.id);
+      history.replaceState(history.state,'',url);
+    }
     setSelVersion((v) => v + 1);
   };
 
@@ -160,38 +203,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
       };
 
       const deliveryRuns = nextSnap.runs.filter((r) => !r.testOnly && r.profile !== 'candidate');
-      const entries: SidebarEntry[] = [];
-      for (const d of nextSnap.drafts) {
-        const { run, status } = draftState(d, deliveryRuns);
-        entries.push({
-          kind: 'draft',
-          id: d.id,
-          draftId: d.id,
-          runId: run?.id || '',
-          title: d.title || d.id,
-          settled: status === 'DONE' || status === 'ARCHIVED',
-          statusLabel: labelDeliveryStatus(status),
-          statusTone: statusToneFor(status),
-          versionLabel: `v${d.version}`,
-          timestamp: formatCompactDate(d.createdAt, run?.updatedAt || d.updatedAt)
-        });
-      }
-      for (const r of deliveryRuns) {
-        if (r.draftId && nextSnap.drafts.some((d) => d.id === r.draftId)) continue;
-        const status = classifyDeliveryStatus(null, r);
-        entries.push({
-          kind: 'run',
-          id: r.id,
-          runId: r.id,
-          title: r.title || r.id,
-          settled: status === 'DONE' || status === 'ARCHIVED',
-          statusLabel: labelDeliveryStatus(status),
-          statusTone: statusToneFor(status),
-          versionLabel: r.draftVersion ? `v${r.draftVersion}` : undefined,
-          timestamp: formatCompactDate(r.createdAt, r.updatedAt)
-        });
-      }
-
+      const entries = sidebarEntries(nextSnap.drafts, deliveryRuns);
       const activeEntries = entries.filter((e) => !e.settled);
       const archivedEntries = entries.filter((e) => e.settled);
       const openBriefs = nextSnap.briefs.filter((b) => !nextSnap.drafts.some((d) => d.briefId === b.id));
@@ -231,38 +243,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   const { info, briefs, drafts, runs, openTickets } = snap;
   const deliveryRuns = runs.filter((r) => !r.testOnly && r.profile !== 'candidate');
 
-  const entries: SidebarEntry[] = [];
-  for (const d of drafts) {
-    const { run, status } = draftState(d, deliveryRuns);
-    entries.push({
-      kind: 'draft',
-      id: d.id,
-      draftId: d.id,
-      runId: run?.id || '',
-      title: d.title || d.id,
-      settled: status === 'DONE' || status === 'ARCHIVED',
-      statusLabel: labelDeliveryStatus(status),
-      statusTone: statusToneFor(status),
-      versionLabel: `v${d.version}`,
-      timestamp: formatCompactDate(d.createdAt, run?.updatedAt || d.updatedAt)
-    });
-  }
-  for (const r of deliveryRuns) {
-    if (r.draftId && drafts.some((d) => d.id === r.draftId)) continue;
-    const status = classifyDeliveryStatus(null, r);
-    entries.push({
-      kind: 'run',
-      id: r.id,
-      runId: r.id,
-      title: r.title || r.id,
-      settled: status === 'DONE' || status === 'ARCHIVED',
-      statusLabel: labelDeliveryStatus(status),
-      statusTone: statusToneFor(status),
-      versionLabel: r.draftVersion ? `v${r.draftVersion}` : undefined,
-      timestamp: formatCompactDate(r.createdAt, r.updatedAt)
-    });
-  }
-
+  const entries = sidebarEntries(drafts, deliveryRuns);
   const activeEntries = entries.filter((e) => !e.settled);
   const archivedEntries = entries.filter((e) => e.settled);
   const openBriefs = briefs.filter((b) => !drafts.some((d) => d.briefId === b.id));
@@ -431,6 +412,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
             />
           ) : sel.kind === 'run' && pollEnabled ? (
             <RunDetail
+              key={sel.id}
               project={project}
               runId={sel.id}
               info={info}

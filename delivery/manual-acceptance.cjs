@@ -23,11 +23,11 @@ function verify(config,run,args) {
     !Object.keys(run.jobs).length && run.settings===settingsFor(config) && run.manual?.key===args.acceptanceKey &&
     run.candidateSha===args.candidateSha,'人工验收记录已变化，请刷新并核对提交');
 }
-function tools({config,load,save,preview,display}) {
+function tools({config,load,save,preview,display,startLocalChecks,localGaps}) {
   const key={runId:string,candidateSha:string,acceptanceKey:string};
   const fields=Object.keys(key);
   return {
-    stage_session_local:tool('Pin the recorded desktop commit for human-only local verification. Does not certify checks or authorize publication.',
+    stage_session_local:tool('Pin the desktop commit and run machine checks before local verification. No agent review or publication.',
       object({runId:string,candidateSha:string,note:string},['runId','candidateSha','note']),async args=>{
         const r=load(args.runId);
         requireThat(require('./status.cjs').waitingForCandidate(r)&&!r.workflowSnapshot&&
@@ -44,12 +44,24 @@ function tools({config,load,save,preview,display}) {
         const ref='refs/delivery/'+r.id+'/'+sha;
         await git(config.repo,['update-ref',ref,sha]);
         requireThat(json(r)===json(load(r.id)),'运行已变化');
-        r.manualPrevious={phase:r.phase,round:r.round,paused:r.paused,candidateSha:null,candidateRef:null};
+        r.manualPrevious={phase:r.phase,round:r.round,paused:r.paused,evidence:r.evidence,hold:r.hold,deadline:r.deadline,candidateSha:null,candidateRef:null};
         r.manual={localOnly:true,key:randomUUID(),previous:r.baseline.baseSha,files:[],checked:[],note:'',
           verification:args.note.trim(),blockers:['仅本地核验，未完成自动审核，禁止发布'],
           steps:r.baseline.behaviors.map(b=>({id:b.id,requirement:b.requirement,flow:b.flow,cases:b.cases}))};
-        r.phase='manual'; r.paused=true; r.candidateSha=sha;r.candidateRef=ref;
+        r.candidateSha=sha;r.candidateRef=ref;
+        startLocalChecks(r);
         save(r,'MANUAL_STARTED',{candidateSha:sha,localOnly:true,verification:r.manual.verification});
+        return display(r);
+      }),
+    check_session_local:tool('Run machine checks again for this local candidate without agents or publishing.',
+      object(key,fields),args=>{
+        const r=load(args.runId);
+        verify(config,r,args);
+        requireThat(r.sessionMode && r.manual.localOnly,'仅支持本地会话候选');
+        r.round++;
+        r.manual.key=randomUUID();
+        startLocalChecks(r);
+        save(r,'LOCAL_RETEST',{candidateSha:r.candidateSha,round:r.round});
         return display(r);
       }),
     manual_candidates:tool('List the paused local commit and scoped direct corrections. Read only.',
@@ -94,6 +106,7 @@ function tools({config,load,save,preview,display}) {
         if(action==='exit'){
           const {candidateSha}=r;
           Object.assign(r,r.manualPrevious);
+          if(r.manual.localOnly)r.evidence=r.manualPrevious.evidence||[];
           delete r.manualPrevious;delete r.manual;
           save(r,'MANUAL_EXITED',{candidateSha});
         }else{
@@ -102,6 +115,7 @@ function tools({config,load,save,preview,display}) {
             Array.isArray(checked) && checked.every(id=>ids.has(id)) && new Set(checked).size===checked.length,'无效验收记录');
           Object.assign(r.manual,{checked,note:note.trim(),key:randomUUID()});
           if(action==='accept'){
+            if(r.manual.localOnly)requireThat(r.manual.checkStatus==='PASS'&&!localGaps(r).length,'请先完成并通过当前提交的自动检查');
             requireThat(args.confirmed===true && r.manual.note && checked.length===ids.size,'请完成验证、填写结论并确认本地归档');
             r.decision={action:'local',manual:true,at:new Date().toISOString(),candidateSha:r.candidateSha,
               previous:r.manual.previous,round:r.round,acceptanceKey:args.acceptanceKey,planHash:r.planHash,

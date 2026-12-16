@@ -320,6 +320,7 @@ export interface RunDigest {
 }
 
 export interface RunSummary {
+  localCheckStatus?: string;
   modelRoles?: RoleModels;
   simulation?: boolean;
   tokens?: {input:number;output:number;cacheRead:number;total:number};
@@ -357,7 +358,7 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
-manual?:{key:string;verification?:string;checked:string[];note:string;steps:{id:string;requirement:string;flow:string;cases:string[]}[]};
+  manual?:{localOnly?:boolean;checkStatus?:string;gaps?:string[];checkMessage?:string;key:string;verification?:string;checked:string[];note:string;steps:{id:string;requirement:string;flow:string;cases:string[]}[]};
   revision?: string;
   order?: string[];
   tasks?: DraftTask[];

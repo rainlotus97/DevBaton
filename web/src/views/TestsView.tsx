@@ -30,6 +30,13 @@ interface TestsState {
   runs: RunSummary[];
 }
 
+// Rechecks update an existing delivery. Creation order alone can select
+// diagnostics from an older commit or a different draft.
+function latestForDraft(runs: RunSummary[], draftId: string, version?: number) {
+  return runs.filter(r => r.draftId === draftId && r.draftVersion === version)
+    .sort((a,b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))[0];
+}
+
 export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce, langVersion: _lang }) => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -163,7 +170,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
       if (cancelled) return;
 
       const latestRun =
-        snapshot.runs.find((r) => r.draftId === selectedDraftId && r.draftVersion === full.draftVersion) ||
+        latestForDraft(snapshot.runs,selectedDraftId,full.draftVersion) ||
         null;
 
       let detail: RunDetail | null = null;
@@ -259,8 +266,8 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   }
 
   if(loadedDraft!==selection)return <PageLoading />;
-  const latestRun = runs.find((r) => r.draftId === selectedDraftId && r.draftVersion === draftVersion);
-  const relatedRuns = runs.filter((r) => r.draftId === selectedDraftId || r.testOnly);
+  const latestRun = latestForDraft(runs,selectedDraftId,draftVersion);
+  const relatedRuns = runs.filter((r) => r.draftId === selectedDraftId);
   const plat = platformBadge(draftDoc?.platform || info?.platform);
 
   const handleExportXlsx = async (mode: 'blank' | 'with_results') => {

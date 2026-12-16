@@ -28,6 +28,7 @@ function classifyRunStatus(run) {
     const isArchived = run.decision?.action === 'closed' || !!run.closed || !!run.decision?.manual || !!run.manualAccepted;
     return isArchived ? DELIVERY_STATUS.ARCHIVED : DELIVERY_STATUS.DONE;
   }
+  if (run.phase === 'manual' && run.manual?.localOnly && run.manual.checkStatus !== 'PASS') return DELIVERY_STATUS.PAUSED;
   if (run.phase === 'awaiting_acceptance' || run.phase === 'manual') {
     return DELIVERY_STATUS.AWAITING_ACCEPTANCE;
   }

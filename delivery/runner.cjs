@@ -130,6 +130,30 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   function expectedChecks(run) {
     return run.requiredChecks.filter(check => !['review', 'qa'].includes(check));
   }
+  // Desktop work has no background agent. Queue only the frozen machine
+  // checks, using the normal test service and the original case IDs.
+  function startLocalChecks(run) {
+    const checks = expectedChecks(run);
+    requireThat(checks.length && run.endpoints.test && !Object.keys(run.jobs).length, '没有可运行的自动检查或已有任务正在执行');
+    run.phase = 'test';
+    run.paused = false;
+    run.hold = null;
+    run.evidence = [];
+    run.deadline = Date.now() + run.policy.maxMinutes * 60000;
+    run.manual.checkStatus = 'RUNNING';
+    run.manual.gaps = [];
+    queue(run, 'test', null, {checks, includeQA:false, cases: run.baseline.cases});
+  }
+  function localGaps(run) {
+    // This is local machine verification only. It does not attest to agent
+    // QA, a comparison with the old base, independent review or publication.
+    const checks = expectedChecks(run);
+    const gaps = evidenceGaps({...run, requiredChecks:checks}, checks);
+    for (const check of checks) {
+      if (!run.evidence.some(e=>e.check === check && e.status === 'PASS')) gaps.push(check);
+    }
+    return [...new Set(gaps)];
+  }
   function dependencyCommits(run, task) {
     const deps = new Set();
     function add(key) {
@@ -640,6 +664,15 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         unit.inputSha = result.inputSha;
         unit.rebase = false;
       }
+    } else if (job.stage === 'test' && run.sessionMode && run.manual?.localOnly) {
+      run.evidence = result.checks || [];
+      run.manual.gaps = localGaps(run);
+      run.manual.checkStatus = !wasStopped && result.status === 'PASS' && !run.manual.gaps.length
+        ? 'PASS' : result.status === 'PASS' ? 'INVALID' : result.status || 'NOT_RUN';
+      run.manual.checkMessage = result.message || '';
+      run.phase = 'manual';
+      run.paused = true;
+      run.manual.key = randomUUID();
     } else if (advanceModel) {
       if (job.stage==='test') run.evidence=result.checks || [];
     } else if (selection && unavailable && result.code!=='QUOTA') {
@@ -1157,7 +1190,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       requireThat(run.phase === 'awaiting_acceptance', 'Not awaiting acceptance');
       return packet(run);
     }),
-    ...manual.tools({config,load,save,preview,display}),
+    ...manual.tools({config,load,save,preview,display,startLocalChecks,localGaps}),
     ...require('./session-run.cjs').tools({config,db,load,save,display,service,plan,endpoint,connect,verifyComponents}),
     start_preview: tool('Run the exact reviewed Web candidate locally.', object(decisionProps, decisionFields), async args => {
       const run = load(args.runId);
@@ -1193,7 +1226,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const run = JSON.parse(row.data);
         const ts = timestamps.get(run.id);
         const tokenTotal = summarizeTokens(promptHistory(run)).total;
-        return { id: run.id, sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
+        return { id: run.id, ...(run.manual?.localOnly && {localCheckStatus:run.manual.checkStatus}), sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,

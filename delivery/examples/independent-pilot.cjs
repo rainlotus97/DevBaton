@@ -45,14 +45,17 @@ async function start(port,selection='ab,cf,e'){
   handlers.list_runs=()=>({runs:Object.values(runs).map(snapshot)});
   const status=handlers.run_status;
   handlers.run_status=async args=>snapshot(await status(args));
+  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-pilot-'));
+  // Use the real config reader against the temporary project. Never expose
+  // the user's registration, credentials or settings to a candidate frame.
+  handlers.workflow_settings=()=>require('../workflow-config.cjs').manage({repo:temp});
   const tools=Object.fromEntries(Object.entries(handlers).map(([name,fn])=>[name,tool(name,record,fn)]));
   const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
-  const projects=[project,'order'].map(id=>({id,label:id,profile:'local',online:true}));
+  const projects=[project,'order'].map(id=>({id,label:id,profile:'local',online:true,defaultPreview:id===project}));
   // Preview-created projects have their own lifetime and cannot see the
   // user's registry. The two fixture projects remain read-only for storage.
-  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-pilot-'));
   const file=path.join(temp,'projects.json');
   fs.writeFileSync(file,'{"projects":[]}');
   const local=require('../desktop/projects.cjs').projects(file);

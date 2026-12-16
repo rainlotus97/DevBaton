@@ -107,7 +107,7 @@ function makeRunnerFixture(t, v3) {
   ]);
 
   const runner = createRunner(db, config, artifacts(path.join(stateDir, 'artifacts')), clients);
-  return { runner, dir, baseSha };
+  return { runner, dir, baseSha, clients };
 }
 
 test('session run supports start -> task PASS -> PASS+BLOCK candidate -> acceptance_packet -> accept_candidate', async (t) => {
@@ -208,7 +208,7 @@ test('desktop v3 records only claimed in-scope work and distinguishes pending ca
 });
 
 test('legacy local checkpoint pins a recorded commit without conferring test or review approval',async t=>{
-  const {runner,dir,baseSha}=makeRunnerFixture(t);
+  const {runner,dir,baseSha,clients}=makeRunnerFixture(t);
   const tools=runner.tools;
   const {id:runId}=await tools.start_session_run.call({draftId:'d1',version:1});
   const note='已在本地验证，待人工核验';
@@ -217,8 +217,33 @@ test('legacy local checkpoint pins a recorded commit without conferring test or 
   execFileSync('git',['commit','-am','candidate'],{cwd:dir});
   const candidateSha=execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim();
   await tools.record_session_task.call({runId,taskId:'t1',status:'PASS',commit:candidateSha,summary:note,files:['src/index.js']});
-  const r=await tools.stage_session_local.call({runId,candidateSha,note});
+  let pass=false;
+  const {evidence}=require('../delivery/protocol.cjs');
+  clients.set('local:test',{async call(action,{request}){
+    assert.equal(action,'start');
+    assert.deepEqual(request.checks,['build']);
+    assert.equal(request.includeQA,false);
+    assert.equal(request.candidateSha,candidateSha);
+    const cases=request.cases.map(c=>({id:c.id,status:'PASS'}));
+    return {state:'FINISHED',result:{status:'PASS',checks:[evidence(request,'build','PASS',{cases:pass?cases:[]})]}};
+  }});
+  const queued=await tools.stage_session_local.call({runId,candidateSha,note});
+  assert.equal(queued.phase,'test');
+  assert.equal(queued.manual.checkStatus,'RUNNING');
+  assert.equal(Object.values(queued.jobs)[0].stage,'test');
+  await runner.tick();
+  const incomplete=await tools.run_status.call({runId});
+  assert.equal(incomplete.manual.checkStatus,'INVALID');
+  const key={runId,candidateSha,acceptanceKey:incomplete.manual.key};
+  assert.throws(()=>tools.manual_record.call({...key,action:'accept',confirmed:true,checked:['b1'],note}),/自动检查/);
+  pass=true;
+  await tools.check_session_local.call(key);
+  assert.throws(()=>tools.check_session_local.call(key),/已变化/);
+  await runner.tick();
+  const r=await tools.run_status.call({runId});
   assert.equal(r.phase,'manual');
+  assert.equal(r.manual.checkStatus,'PASS');
+  assert.deepEqual(r.evidence.map(c=>c.check),['build']);
   assert.equal(r.manual.localOnly,true);
   assert.deepEqual(r.manual.checked,[]);
   assert.equal(Object.keys(r.jobs).length,0);

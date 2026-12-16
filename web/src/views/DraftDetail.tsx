@@ -491,7 +491,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
                 onReload();
               }}
             >
-              {!flowFallback && !lockedRun.simulation && lockedRun.phase === 'awaiting_acceptance' ? t('home.goAccept') : t('home.viewRun')}
+              {!flowFallback && !lockedRun.simulation && (lockedRun.phase === 'awaiting_acceptance' || lockedRun.phase === 'manual') ? t('home.goAccept') : t('home.viewRun')}
             </button>
           </div>
         )}
