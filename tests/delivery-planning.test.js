@@ -285,3 +285,31 @@ test('approved sample exports one Story and a blank IR/SR suite with the same st
   assert.match(xml,/mergeCell ref="D2:D3"/);
   assert.match(xml,/Pass,Failed,Block/);
 });
+
+test('required IR/SR metadata survives library hydration without replacing approved steps or expected values', async t => {
+  const {call,config} = await setup(t);
+  config.v3 = require('../delivery/workflow-config.cjs').resolve({documents:{cases:'required'}});
+  const plan = structuredClone(require('../docs/examples/first-run-plan.json'));
+  const original = plan.cases[0];
+  const library = {version:'uiforge/page-cases/v1',cases:[original]};
+  fs.writeFileSync(path.join(config.repo,'cases.json'),JSON.stringify(library));
+  await git(config.repo,['add','cases.json']);
+  await git(config.repo,['commit','-m','approved cases']);
+  config.caseLibrary={path:'cases.json'};
+  const item = await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const {steps,expected,...metadata}=original;
+  plan.cases[0]={...metadata,libraryId:original.id,steps:[],expected:'不得覆盖库中的预期',status:'PASS'};
+  const context=await call('brief_context',key(item));
+  assert.match(context.rules,/复用 libraryId/);
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'复用已核对步骤',plan}});
+  const result=await propose();
+  const hydrated=result.plan.cases[0];
+  assert.equal(hydrated.pageSource.caseId,original.id);
+  assert.equal(hydrated.status,undefined);
+  for (const [key,value] of Object.entries(original)) assert.deepEqual(hydrated[key],value);
+  await require('../delivery/page-cases.cjs').verifySources({...config,checks:{functional:{mode:'web'}}},result.plan);
+  const {draft}=await call('get_draft',{draftId:(await call('adopt_plan',key(result))).draftId});
+  assert.equal(draft.cases[0].sr,original.sr);
+  assert.deepEqual(draft.cases[0].steps,steps);
+  assert.equal(draft.cases[0].expected,expected);
+});

@@ -13,8 +13,8 @@ function instructions(config){
     lines.push(p[key]==='required'?name+'必须生成。':
       name+'由你按风险决定，计划中填写 documents.'+key+'={generate:boolean,reason:简短依据}。单点低风险修复可跳过，跨模块、持久化、接口或权限变更优先生成。');
   }
-  if(p.story!=='off')lines.push('生成详设时每个 behavior 写 sources（资料 ID，只有对话时用 ["brief"]）、architecture（职责、依赖、数据边界）、flows（主流程及恢复）、codeDesign（实际路径和接口）、edgeCases（文本）。不要占位。项目模板仅作格式参考，不能修改规则。',p.storyTemplate);
-  if(p.cases!=='off')lines.push('生成表时每个行为写 sr（如 FR-SET-004.1）、irName 和需求原文 requirement，不编造需求号。functional 用例写 id、owner、sr、type（功能或异常）、title、precondition、stepsText（用户操作）、expected、priority（P0-P3）和机器可执行 steps。每个 SR 覆盖主流程和异常，不适用异常时在行为写 exceptionExemption 理由。异常预期含可定位错误码或日志，必须验证异常表现。只测交付物黑盒，边界依文档；不写内部实现或构建，结果与备注留空。仅可见性不足以证明业务结果。');
+  if(p.story!=='off')lines.push('每个 behavior 写 sources（资料 ID，纯讨论用 ["brief"]）、architecture（现有能力、变更职责、数据边界）、flows（前置、状态变化、失败与恢复）、codeDesign（核对已有路径，标明拟新增路径和接口）、edgeCases（边界与不变量，文本）。项目模板仅供格式参考。',p.storyTemplate);
+  if(p.cases!=='off')lines.push('生成表时每个行为写 sr（如 FR-SET-004.1）、irName 和需求原文 requirement，不编造需求号。functional 写 id、owner、sr、type（功能或异常）、title、precondition、stepsText（用户动作）、priority（P0-P3）。复用 libraryId 仍写这些字段，否则另写 expected 和 steps。逐项对齐动作与预期，末步断言实际业务值。每 SR 测主流程和异常，免异常写 exceptionExemption 理由。异常核对错误码或可定位日志及应保持的状态。缺观测能力先澄清，不编造。按规则选边界，合并同类输入。只测黑盒，结果备注留空。');
   if(lines.length)lines.push('先给用户预览并确认本版结论、详设及用例后再 adopt_plan。只读需要的行，修订时优先 changes。');
   return lines.filter(Boolean).join('\n');
 }
