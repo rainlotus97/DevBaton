@@ -1,3 +1,4 @@
+import { TestAssets } from '../components/TestAssets';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
   CaseVerdict,
@@ -245,6 +246,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   const drafts = snapshot.drafts || [];
   const runs = snapshot.runs || [];
 
+  const assets = !inbox && <TestAssets key={project.id} projectId={project.id} deps={deps} info={info} cases={cases} runs={runs}/>;
   if (!drafts.length) {
     return (
       <div className="wb-empty db-fade-in">
@@ -255,6 +257,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
             : t('tests.empty')}
         </p>
         <div className="wb-actions">
+          {assets}
           <button type="button" className="primary" onClick={() => deps.go('plan', project.id)}>
             {bi('前往任务编排', 'Open Planning')}
           </button>
@@ -373,6 +376,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
         </div>
 
         <div className="wb-actions" style={{ flex: 'none' }}>
+          {assets}
           <button type="button" disabled={!cases.length} onClick={() => handleExportXlsx('blank')}>
             {t('tests.exportBlank')}
           </button>

@@ -56,6 +56,7 @@ export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
   provider:string; model:string; effort:string; binding?:'cli';
 }>>;
 export interface ProjectInfo {
+  hasCaseLibrary?: boolean;
   modelRoles?: RoleModels;
   modelModes?: Record<string,string>;
   execution?: string;

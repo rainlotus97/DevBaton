@@ -230,7 +230,11 @@ async function webCases(spec, cases, context, artifacts) {
           const observation = step.action === 'relaunch' ? { observed: '应用已重启' }
             : await webStep(page, step, url, context.signal, timeout);
           requireThat(new URL(page.url()).origin === origin.origin, '页面离开了受测站点');
-          record.record(await trail.end(observation));
+          const inspect = controls.includes(step.action) && spec.screenHealth !== false
+            ? (bytes, capture, log) => require('./verify/health.cjs').screenHealth(
+                page, step, observation, bytes, capture, context.signal, log)
+            : undefined;
+          record.record(await trail.end(observation, false, inspect));
           await witness?.step(step.testId);
         }
         const report=trail.finish(record.pass());

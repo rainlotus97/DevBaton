@@ -49,6 +49,8 @@ async function start(port,selection='ab,cf,e'){
   // Use the real config reader against the temporary project. Never expose
   // the user's registration, credentials or settings to a candidate frame.
   handlers.workflow_settings=()=>require('../workflow-config.cjs').manage({repo:temp});
+  const library = new (require('node:sqlite').DatabaseSync)(':memory:');
+  handlers.test_assets=args=>require('../verify/assets.cjs').manage(library,config,args);
   const tools=Object.fromEntries(Object.entries(handlers).map(([name,fn])=>[name,tool(name,record,fn)]));
   const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
   await once(server,'listening');
@@ -66,12 +68,12 @@ async function start(port,selection='ab,cf,e'){
     async resolve(id){
       const item=projects.find(p=>p.id===id);
       if(!item)return local.resolve(id);
-      return {...item,preview:true,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>handlers[name](args||{})};
+      return {...item,preview:true,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>name==='test_assets' ? require('../verify/assets.cjs').manage(library,{...config,project:id},args||{}) : handlers[name](args||{})};
     },
     tasks:{call:(p,args)=>p.info.profile==='inbox'?local.tasks.call(p,args):{items:[],total:0}}
   },port);
   await once(desktop,'listening');
-  return async()=>{for(const s of [desktop,server]){s.close();s.closeAllConnections()}
+  return async()=>{library.close();for(const s of [desktop,server]){s.close();s.closeAllConnections()}
     for(const f of Object.values(loaded))await f.close?.();
     fs.rmSync(temp,{recursive:true,force:true});};
 }

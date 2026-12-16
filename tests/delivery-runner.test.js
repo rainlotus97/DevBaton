@@ -386,7 +386,7 @@ test('saved drafts can be tested on HEAD under a delivery project without develo
         platform: draft.platform, checks: ['build', 'functional', 'qa'], contract: 'test' };
       calls.push(request);
       return { state: 'FINISHED', result: { status: 'PASS', checks: [evidence(request, 'build', 'PASS'),
-        evidence(request, 'functional', 'PASS', { cases: draft.cases.map(test => passingCase(test, store)) })] } };
+        evidence(request, 'functional', 'PASS', { cases: draft.cases.map(test => passingCase(test, store, request.checks.length===1 ? '/settings' : '/')) })] } };
     } }]
   ]);
   const runner = createRunner(db, config, store, clients);
@@ -439,6 +439,24 @@ test('saved drafts can be tested on HEAD under a delivery project without develo
   assert.equal(calls.length, 2);
   assert.equal(calls[1].includeQA, false);
   assert.notEqual(calls[1].jobKey, calls[0].jobKey);
+
+  const suite = {version:'uiforge/page-cases/v1',platform:'web',cases:draft.cases};
+  const data = call('test_assets',{action:'save',revision:0,suite});
+  const isolated = {action:'run',revision:data.revision,ids:suite.cases.map(row=>row.id),baseSha:info.baseSha};
+  await assert.rejects(call('test_assets',{...isolated,baseSha}),/提交已变化/);
+  const check = await call('test_assets',isolated);
+  assert.equal(check.testOnly,true);
+  assert.equal(check.draftId,null);
+  assert.deepEqual(check.requiredChecks,['functional']);
+  assert.equal((await call('list_drafts')).drafts.length,1);
+  await runner.tick();
+  await runner.tick();
+  assert.equal(calls.length,3);
+  assert.equal(calls[2].includeQA,false);
+  assert.deepEqual(calls[2].checks,['functional']);
+  assert.equal(call('run_status',{runId:check.id}).phase,'complete');
+  const again = await call('test_assets',isolated);
+  assert.equal(again.round,2);
 });
 
 test('a paused run can resume a stopped task once, while preserving an explicit handoff', async t => {

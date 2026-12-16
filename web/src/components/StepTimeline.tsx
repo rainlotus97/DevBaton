@@ -6,6 +6,7 @@ type Case = CheckCaseEvidence & {
   trace?: ArtifactRef;
   frames?: ArtifactRef[];
   log?: ArtifactRef;
+  scriptWarnings?: {message:string;step?:number}[];
   capture?: { initial?: number; reason?: string };
 };
 type Step = {
@@ -247,6 +248,9 @@ export function StepTimeline({ runId, cases, loadArtifact, replay }: { replay?: 
         value={row.id} onChange={event => select(event.target.value)}>
         {rows.map(item => <option key={item.id} value={item.id}>{item.id} · {item.status}</option>)}
       </select>}
+      {row.scriptWarnings?.map((warning,i)=><div className="asset-warn" key={i}>
+        {bi('脚本自检','Script checks')} · {warning.step && '#'+warning.step+' · '}{warning.message}
+      </div>)}
       <Playback key={runId + ':' + row.id + ':' + row.trace?.sha256} row={row} load={loadArtifact} />
     </>}
   </details>;

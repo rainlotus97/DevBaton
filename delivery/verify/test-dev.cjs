@@ -60,6 +60,13 @@ function classifyTestFailure(failure = {}) {
   if (failure.failureKind && ['test_script', 'app_bug', 'environment', 'baseline', 'locator', 'flaky'].includes(failure.failureKind)) {
     return { kind: failure.failureKind, reason: failure.summary || 'explicit' };
   }
+  if (failure.category === 'HEALTH_SCREEN') {
+    return {kind:'screen',reason:'持续黑白屏且目标被遮挡，请先检查截图、遮罩与渲染环境。'};
+  }
+  if (failure.control?.unique && ['text','value','checked','enabled','selected'].includes(failure.action)
+      && failure.observed != null && failure.expected !== failure.observed) {
+    return {kind:'assertion_dispute',reason:'已定位唯一控件，实际值与预期不符。请核对获批用例、测试数据和应用状态后再派发。'};
+  }
   const blob = [failure.summary, failure.observed, failure.message, failure.error]
     .filter((v) => typeof v === 'string' && v)
     .join('\n');

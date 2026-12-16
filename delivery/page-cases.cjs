@@ -3,9 +3,43 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { git } = require('./git.cjs');
-const { SHA, hash, id, json, requireThat } = require('./protocol.cjs');
+const { SHA, hash, id, json, requireThat, isRecord } = require('./protocol.cjs');
 const { validateWeb, validateNative, isBlackbox } = require('./blackbox.cjs');
 const limit = 512 * 1024;
+
+const size = value => Buffer.byteLength(JSON.stringify(value));
+// Expand only scalar placeholders in individual steps. Never evaluate code,
+// substitute into a URL fragment, or recurse into another flow.
+function expand(row, flows) {
+  requireThat(isRecord(row), '用例必须是对象');
+  if (!Object.hasOwn(row,'use')) {
+    requireThat(!('then' in row || 'args' in row), 'then 和 args 需要指定 use');
+    return row;
+  }
+  const { use, args = {}, then = [] } = row;
+  id(use,'flow');
+  requireThat(!('steps' in row) && Object.hasOwn(flows,use) && Array.isArray(flows[use]) &&
+    flows[use].length && isRecord(args) && Array.isArray(then) && flows[use].length + then.length <= 150,
+    '请核对公共步骤、参数和总步数 · ' + use);
+  const used = new Set();
+  let bytes = 0;
+  const steps = [...flows[use], ...then].map(step => {
+    requireThat(isRecord(step), '公共步骤必须是对象');
+    const result = Object.fromEntries(Object.entries(step).map(([key,value]) => {
+      if (typeof value !== 'string' || !/^\$[\w.-]+$/.test(value)) return [key,value];
+      const name = value.slice(1);
+      requireThat(!['action','method','client'].includes(key) && Object.hasOwn(args,name) &&
+        ['string','boolean','number'].includes(typeof args[name]) && size(args[name]) <= 32768, '请核对参数 ' + name);
+      used.add(name);
+      return [key,args[name]];
+    }));
+    bytes += size(result);
+    requireThat(bytes <= limit, '展开步骤过大');
+    return result;
+  });
+  requireThat(Object.keys(args).every(key => used.has(key)), '存在未使用的公共步骤参数');
+  return { ...row, steps };
+}
 
 function parseCases(bytes, platform = 'web') {
   requireThat(bytes.length <= limit, '用例库不能超过 512 KiB');
@@ -13,7 +47,14 @@ function parseCases(bytes, platform = 'web') {
   requireThat(suite?.version === 'uiforge/page-cases/v1' && Array.isArray(suite.cases) && suite.cases.length, '用例库需要 version 和 cases');
   requireThat(['web', 'arkui'].includes(platform) && (suite.platform || 'web') === platform, '用例库与当前平台不匹配');
   const seen = new Set();
-  return suite.cases.map(row => {
+  const flows = suite.flows ?? {};
+  requireThat(isRecord(flows), 'flows 必须是对象');
+  let expanded = 0;
+  return suite.cases.map(source => {
+    const row = expand(source,flows);
+    requireThat(!('command' in row || 'script' in row), '禁止导入脚本或命令');
+    expanded += size({id:row.id,expected:row.expected,steps:row.steps});
+    requireThat(expanded <= limit, '展开后的用例库不能超过 512 KiB');
     const key = id(row?.id, 'page case ID');
     requireThat(!seen.has(key), '重复用例 ' + key);
     seen.add(key);

@@ -1177,3 +1177,34 @@ dialog.db-replay[open] {
 .db-push-fix input[type=radio], .db-delivery-modes input[type=radio] {
   flex: none; margin: 3px 0 0; width: 15px; height: 15px; accent-color: var(--accent);
 }
+
+/* Project regression library */
+.db-modal-panel:has(.asset-audit) { width: min(920px,100%); }
+.db-modal-body:has(.asset-audit) { grid-template-columns:minmax(0,1fr); }
+.asset-tools, .asset-list > * { display:flex; gap:8px; align-items:center; }
+.asset-tools { flex-wrap:wrap; }
+.asset-tools .wb-sub { margin-left:auto; }
+.asset-audit { display:grid; gap:8px; min-width:0; grid-template-columns:minmax(0,1fr); }
+.asset-audit h4 { margin:0; font-size:15px; }
+.asset-message { margin-right:auto; flex:1 1 160px; font-size:13px; color:var(--muted); }
+.asset-grid { display:grid; grid-template-columns:minmax(200px,32%) minmax(0,1fr); gap:18px; margin-top:8px; }
+.asset-list,.asset-detail { max-height:44dvh; overflow:auto; overflow-wrap:anywhere; }
+.asset-list { padding:6px; border:1px solid var(--line); border-radius:12px; }
+.asset-list > * { padding:4px 8px; border-radius:7px; }
+.asset-list > label { font-size:13px; padding-block:10px; color:var(--muted); }
+.asset-list > .is-current { background:var(--tint); box-shadow:inset 3px 0 var(--ink); }
+.asset-empty { background:var(--tint); }
+.asset-list button.subtle { display:flex; gap:6px; min-width:0; text-align:left; justify-content:space-between; flex:1; padding:6px 2px; white-space:normal; }
+.asset-detail { font-size:14px; line-height:1.6; padding-right:6px; }
+.asset-detail > div { margin:6px 0; }
+.asset-detail ol { margin:6px 0; padding-left:26px; }
+.asset-detail li { padding:6px 0; border-top:1px solid var(--line); }
+.asset-detail li::marker { color:var(--muted); }
+.asset-warn,.asset-empty { padding:14px; font-size:13px; line-height:1.6; border-radius:10px; overflow-wrap:anywhere; }
+.asset-warn { background:rgba(235,162,0,.12); border-left:3px solid #df9907; }
+@media(max-width:640px) {
+  .asset-grid { grid-template-columns:minmax(0,1fr); gap:10px; }
+  .asset-list { max-height:22dvh; }
+  .asset-detail { max-height:none; }
+  .asset-message { flex-basis:100%; }
+}

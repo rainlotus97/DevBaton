@@ -72,7 +72,7 @@ function journal(test, context, artifacts, screenshot) {
       log(capture.code + ' ' + capture.reason);
     }
   }
-  async function end(detail = {}, failed = false) {
+  async function end(detail = {}, failed = false, inspect) {
     const step = test.steps[index];
     const next = test.steps[index + 1];
     const durationMs = Math.round(performance.now() - start);
@@ -81,6 +81,9 @@ function journal(test, context, artifacts, screenshot) {
     const checkpoint = failed || all || !next || controls.includes(step.action) ||
       ['go','reload','relaunch','back'].includes(step.action) || !immediateAssertion;
     const captured = checkpoint ? await frame() : undefined;
+    if (inspect && captured != null) {
+      await inspect(artifacts.get(frames[captured]), screenshot, log);
+    }
     log([index + 1, step.client || 'main', step.action, step.testId || '', failed ? 'FAIL' : 'OK', durationMs + 'ms'].join(' '), true);
     return { ...detail, durationMs, at, frame: captured };
   }
@@ -91,6 +94,8 @@ function journal(test, context, artifacts, screenshot) {
     end,
     async failed(error) { error.detail = await end(error.detail, true); },
     finish(row) {
+      const warnings = require('./assets.cjs').audit(test).warnings;
+      if (warnings.length) row.scriptWarnings = warnings;
       if (screenshot) {
         Object.assign(row, { capture, frames });
         if (capture.status === 'error' && row.status === 'PASS') {

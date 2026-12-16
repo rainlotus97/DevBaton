@@ -299,6 +299,25 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     return createRun({ draftId, version, baseline: draft, compiled, candidateSha: head, testOnly: true });
   }
 
+  // Diagnostic runs have a frozen baseline, but never create a requirements
+  // draft, approval, agent assignment or release decision.
+  async function runAssets(rows, baseSha, version, assertFresh) {
+    const baseline = {
+      version: VERSION, project: config.project, platform: config.platform, baseSha,
+      title: '项目用例 · ' + rows[0].id + (rows.length > 1 ? ' 等 ' + rows.length + ' 项' : ''),
+      tasks: [{ id:'regression', title:'独立功能回归', behaviors:['verify'], paths:['tests'], dependsOn:[] }],
+      behaviors: [{ id:'verify', requirement:'复核所选项目用例', flow:'执行固定步骤，记录实际结果',
+        // A reusable flow can cross pages. Only approved stories bind a delivery route.
+        api:{decision:'none'}, ui:{kind:'component'}, cases:rows.map(row=>row.id) }],
+      cases: rows.map(row=>({...row,owner:'regression',check:'functional'}))
+    };
+    const testConfig = { ...config, profile:'candidate', requiredChecks:['functional'] };
+    const compiled = await plan(testConfig, baseline, baseSha, endpoint, connect);
+    requireThat(await git(config.repo,['rev-parse','--verify','HEAD']) === baseSha, '提交已变化，请刷新后重新核对');
+    assertFresh();
+    return createRun({draftId:null, version, baseline, compiled, candidateSha:baseSha, testOnly:true});
+  }
+
   function createRun({ draftId, version, baseline, compiled, candidateSha, testOnly = false }) {
     const { order, revision, profile, endpoints, contracts, requiredChecks, target, policy, repository, planHash } = compiled;
     baseline = selectTasks(baseline).draft;
@@ -723,7 +742,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
           run.retesting = false;
           run.paused = false;
         }
-      } else if ((result.status === 'UNAVAILABLE' || run.evidence.some(check => check.cases?.some(row => row.timeout))) &&
+      } else if (!(run.testOnly && run.draftId === null) &&
+        !run.evidence.some(check => check.cases?.some(row => row.category==='HEALTH_SCREEN' ||
+          (row.control?.unique && ['text','value','checked','enabled','selected'].includes(row.action) && row.status==='FAIL'))) &&
+        (result.status === 'UNAVAILABLE' || run.evidence.some(check => check.cases?.some(row => row.timeout))) &&
         result.failure?.retryable !== false && result.code !== 'DEVICE_UNAVAILABLE' && (run.testInfrastructureRetries || 0) < (config.v3?.repair.environmentRetries ?? 1)) {
         run.testInfrastructureRetries = (run.testInfrastructureRetries || 0) + 1;
       }
@@ -1160,6 +1182,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         })
       };
     }),
+    test_assets: tool('Inspect or manage project-scoped declarative UI tests. Run selected IDs on pinned HEAD without agents.',
+      object({action:{type:'string',enum:['summary','read','inspect','list','save','remove','run']},offset:integer,
+        revision:integer,suite:record,ids:{type:'array',items:string},replace:{type:'boolean'},baseSha:string},[]),
+      args => require('./verify/assets.cjs').manage(db, config, args, runAssets)),
     test_draft: tool('Test the saved draft against the displayed project HEAD. Machine checks only, no agents or publishing.',
       object({ ...draftProps, baseSha: string, taskId: string }, ['draftId', 'version', 'baseSha']), testDraft),
     retest_candidate: tool('Re-run candidate checks and configured review, invalidate previous acceptance. Supply acceptanceKey if awaiting acceptance.',
