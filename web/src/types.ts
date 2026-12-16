@@ -182,6 +182,11 @@ export interface DraftTask {
 }
 
 export interface CaseStep {
+  direction?: string;
+  field?: string;
+  target?: string;
+  expected?: unknown;
+  client?: string;
   action: string;
   testId?: string;
   path?: string;
@@ -220,6 +225,7 @@ export interface ArtifactRef {
 }
 
 export interface CheckCaseEvidence {
+  trace?: ArtifactRef;
   id: string;
   status: string;
   summary?: string;
@@ -321,6 +327,7 @@ export interface RunSummary {
   round?: number;
   attempts?: number;
   sessionMode?: boolean;
+  waitingForCandidate?: boolean;
   testOnly?: boolean;
   canRetest?: boolean;
   autoDraftPR?: boolean;

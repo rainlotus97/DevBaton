@@ -109,7 +109,7 @@ async function destination(argv,base=origin){
 function launch(url,platform=process.platform){
   const program=platform==='darwin'?'open':platform==='win32'?'explorer.exe':'xdg-open';
   return new Promise((resolve,reject)=>{
-    const child=spawn(program,[url],{stdio:'ignore',windowsHide:true,detached:true});
+    const child=spawn(program,[url],{stdio:'ignore',windowsHide:true,detached:platform!=='win32'});
     child.once('error',reject);
     child.once('spawn',()=>{child.unref();resolve();});
   });
@@ -120,4 +120,4 @@ if(require.main===module)destination(process.argv.slice(2)).then(async result=>{
   console.log(result.url);
   if(!result.print)await launch(result.url);
 }).catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={destination};
+module.exports={destination,launch};

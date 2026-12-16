@@ -1,3 +1,4 @@
+import {PlanDocuments} from '../components/PlanDocuments';
 import {useRoleModels} from '../lib/roleModels';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
@@ -454,6 +455,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       </div>
 
       <div className="db-pane-scroll">
+        {!creating && <PlanDocuments plan={draft} version={draftVersion} />}
         {!lockedRun && !creating && (visibilityOnly > 0 || baseChanged) && (
           <div className="wb-summary-bar" role="note" data-testid="plan.preflight">
             <div>

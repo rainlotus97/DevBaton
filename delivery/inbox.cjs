@@ -116,7 +116,7 @@ function inbox(db, config, blobs) {
     // Keep historical pinned manifests readable, but never silently reuse
     // an IR compiled by an older pipeline or under other project settings.
     const design = config.v3?.design || {};
-    const key = revisionFor(['design/3.2', source.sha256, config.platform, design]);
+    const key = revisionFor(['design/3.3', source.sha256, config.platform, design]);
     const lease = randomUUID();
     // Serialize identical requests across processes, without holding a write
     // transaction while Chromium is running. A crashed compiler expires.

@@ -7,6 +7,8 @@
     "devbaton": "delivery/desktop/open.cjs"
   },
   "scripts": {
+    "design:inspect": "node scripts/design-inspect.cjs",
+    "setup": "node scripts/install.cjs",
     "build:brand": "node scripts/brand.cjs",
     "export:ui": "node delivery/export-ui.cjs",
     "dev": "node --watch scripts/serve.js",

@@ -139,13 +139,21 @@ function Playback({ row, load }: { row: Case; load: Loader }) {
   </div>;
 }
 
-export function StepTimeline({ runId, cases, loadArtifact }: { runId: string; cases: Case[]; loadArtifact: Loader }) {
+export function StepTimeline({ runId, cases, loadArtifact, replay }: { replay?: {id:string}; runId: string; cases: Case[]; loadArtifact: Loader }) {
   const rows = cases.filter(row => row.trace);
   const [selected, select] = useState('');
   const [open, setOpen] = useState(false);
+  const panel=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    if(!replay||!panel.current)return;
+    select(replay.id);
+    panel.current.open=true;
+    panel.current.querySelector('summary')?.focus({preventScroll:true});
+    panel.current.scrollIntoView({block:'nearest'});
+  },[replay]);
   const row = rows.find(item => item.id === selected) || rows[0];
   if (!row) return null;
-  return <details className="wb-details" data-testid="steps.timeline" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details ref={panel} className="wb-details" data-testid="steps.timeline" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{bi('步骤与截图回放','Steps and screenshot replay')} · {rows.length}</summary>
     {open && <>
       <select style={{ marginTop: 10, maxWidth: '100%' }} aria-label={bi('选择用例','Select case')}

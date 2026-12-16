@@ -112,7 +112,14 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
 
         const task=run.baseline.tasks.find(t=>t.id===taskId);
         requireThat((task?.dependsOn||[]).every(dep=>run.units[dep]?.state==='PASS'),'请先完成依赖任务');
-        if(run.workflowSnapshot)requireThat(status==='RUNNING'||unit.state==='RUNNING','请先领取任务');
+        requireThat(!run.paused&&!run.hold,'请先恢复暂停的任务');
+        if(run.workflowSnapshot){
+          requireThat(unit.state!=='PASS','该任务已完成，请提交候选');
+          requireThat(status==='RUNNING'||unit.state==='RUNNING','请先领取任务');
+          requireThat(files.every(file=>file && !file.includes('\\') &&
+            !file.split('/').some(s=>!s||s==='.'||s==='..') &&
+            task.paths.some(scope=>file===scope||file.startsWith(scope+'/'))),'记录的文件越过任务范围');
+        }
         unit.state = status;
         if (commit) unit.commit = commit;
         if (status === 'PASS' || status === 'FAIL') {
@@ -156,6 +163,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         requireThat(run.sessionMode === true, 'Only session runs support submit_session_candidate');
         requireThat(SHA.test(candidateSha), 'Invalid candidateSha');
         requireThat(config.repo, 'Project repository is required');
+        requireThat(!run.paused&&!run.hold,'请先恢复暂停的任务');
         await commitExists(config.repo, candidateSha);
         requireThat(
           Object.values(run.units).every(u => u.state === 'PASS'),
@@ -185,6 +193,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           if (item.status === 'BLOCK' || item.status === 'FAIL') {
             requireThat(text.length > 0, `${item.id}: ${item.status} must include a non-empty summary`);
           }
+          requireThat(!resultById.has(item.id)&&expectedCases.some(c=>c.id===item.id),'重复或未知的用例 '+item.id);
           resultById.set(item.id, { id: item.id, status: item.status, summary: text });
         }
         for (const test of expectedCases) {

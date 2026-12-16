@@ -15,7 +15,7 @@ const defaults = {
   version:3, preset:'standard',
   workflow:{execution:'hybrid',concurrency:2,independentTaskSessions:true,componentFirst:true},
   design:{context:'compact',starterCode:'on_demand',semanticAnalysis:'uncertain_regions',preserveSource:true,
-    preprocess:{stripComments:true,snapToGrid:false,ocr:true},
+    preprocess:{stripComments:true,snapToGrid:false,ocr:true,adapters:[]},
     compression:{deduplicateStyles:true,foldRepeaters:true,externalizeVectors:true},budget:{summaryTokens:600,componentTokens:1500}},
   testing:{
     functional:{enabled:true,requireRealAssertions:true},
@@ -63,7 +63,8 @@ function merge(base, patch, schema=allowed, prefix='') {
   for(const [k,v] of Object.entries(patch)){
     const key=prefix+k;
     requireThat(Object.hasOwn(schema,k), '未知配置 '+key);
-    if(key==='testing.visual.overrides')next[k]=visualOverrides(v);
+    if(key==='design.preprocess.adapters')next[k]=require('../packages/ir2-core/design-adapters').validate(v);
+    else if(key==='testing.visual.overrides')next[k]=visualOverrides(v);
     else if(isRecord(schema[k])) next[k]=merge(base?.[k],v,schema[k],key+'.');
     else {
       requireThat(typeof v===typeof schema[k], '配置类型错误 '+key);

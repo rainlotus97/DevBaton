@@ -7,7 +7,7 @@ const { grantFor } = require('./publish.cjs');
 const { plan, projectInfo, settingsFor, validateAgent } = require('./plan.cjs');
 const { assertAgentRole, supportsResume, independentGaps, validAgentReceipt } = require('./agents.cjs');
 const { scopedAPI, feedback, promptHistory, summarizeTokens, runBrief } = require('./context.cjs');
-const { classifyRunStatus } = require('./status.cjs');
+const { classifyRunStatus, waitingForCandidate } = require('./status.cjs');
 const { isBlackbox, checkedTrace, routeKey } = require('./blackbox.cjs');
 const { bindPool, rescheduleGroup, selectTasks, executionFor, eligible, runnable, holdForSchedule, syncBudget } = require('./scheduling.cjs');
 const { validQualityEvidence } = require('./quality.cjs');
@@ -69,7 +69,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       repository: config.github?.repository || config.release?.repository,
       target: config.github?.target || config.release?.target || config.target
     } : undefined;
-    return { ...state, deliveryStatus: classifyRunStatus(run),
+    return { ...state, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}),
       ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
       ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
@@ -1191,7 +1191,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const run = JSON.parse(row.data);
         const ts = timestamps.get(run.id);
         const tokenTotal = summarizeTokens(promptHistory(run)).total;
-        return { id: run.id, sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
+        return { id: run.id, sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,
@@ -1206,7 +1206,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         ? await service('requirements').call('list_drafts').catch(() => ({ drafts: [] }))
         : { drafts: [] };
       const allDrafts = draftsData?.drafts || [];
-      const due = [], scheduled = [], active = [], awaitingAcceptance = [], paused = [];
+      const due = [], scheduled = [], active = [], awaitingCandidate = [], awaitingAcceptance = [], paused = [];
       for (const run of rows) {
         if (run.phase === 'complete') continue;
         const deliveryStatus = classifyRunStatus(run);
@@ -1214,7 +1214,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
           id: run.id, title: run.baseline?.title || run.id, draftId: run.draftId, draftVersion: run.draftVersion,
           phase: run.phase, deliveryStatus, paused: run.paused, reason: run.hold?.code, waiting: run.waiting
         };
-        if (deliveryStatus === 'AWAITING_ACCEPTANCE') awaitingAcceptance.push(entry);
+        if (waitingForCandidate(run)) awaitingCandidate.push(entry);
+        else if (deliveryStatus === 'AWAITING_ACCEPTANCE') awaitingAcceptance.push(entry);
         else if (deliveryStatus === 'SCHEDULED') {
           const nextAtMs = run.waiting?.nextAt ? Date.parse(run.waiting.nextAt) : NaN;
           if (Number.isFinite(nextAtMs) && nextAtMs <= nowMs) due.push(entry);
@@ -1227,7 +1228,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       }
       const pendingDrafts = allDrafts.filter(d =>
         !rows.some(r => r.draftId === d.id && !r.testOnly && (r.phase !== 'complete' || r.draftVersion === d.version)));
-      return { project: config.project, now: new Date(nowMs).toISOString(), due, scheduled, active, awaitingAcceptance, paused, pendingDrafts };
+      return { project: config.project, now: new Date(nowMs).toISOString(), due, scheduled, active, awaitingCandidate, awaitingAcceptance, paused, pendingDrafts };
     }),
     observe_run: tool('Record an explicit local observer checkpoint for independent delivery verification.', toolRunId, ({runId})=>{
       const run=load(runId);

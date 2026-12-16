@@ -217,6 +217,11 @@ async function detectProject(directory, existingProjects = [], options = {}) {
 async function onboardProject(registry, args = {}) {
   const existing = typeof registry.registeredConfigs === 'function' ? registry.registeredConfigs() : [];
   const detected = await detectProject(args.directory, existing, args);
+  if(args.githubOrigin && args.profile==='delivery'){
+    requireThat(!detected.alreadyRegistered, '项目已接入，原交付方式已保留。请在原项目中核对发布配置。');
+    requireThat(detected.git.remotes.some(r=>r.name==='origin'&&r.host==='github.com'&&r.repository===detected.config.github?.repository),
+      '未检测到 github.com 的 origin。取消勾选即可使用本地交付。');
+  }
   if (detected.alreadyRegistered) {
     return {
       applied: false,
@@ -271,7 +276,7 @@ async function onboardProject(registry, args = {}) {
   let started = false;
   if (args.start === true) {
     const cli = path.resolve(__dirname, 'cli.cjs');
-    await execFileAsync(process.execPath, [cli, 'up', '-c', configFile], { timeout: 20000 });
+    await execFileAsync(process.execPath, [cli, 'up', '-c', configFile], { timeout: 20000, windowsHide:true });
     started = true;
   }
   return {

@@ -18,10 +18,10 @@ DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、�
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git
 cd DevBaton
-npm ci
-npm run desktop
-npm run open -- -full
+npm run setup
 ```
+
+Windows 双击 `DevBaton.vbs`，macOS 双击 `DevBaton.command`，也可使用上面的命令。安装器准备依赖、启动工作台，并尝试注册 Codex MCP 与安装随附技能。保留客户端配置请用 `npm run setup -- --no-codex`。在 **更多 → 安装与接入** 完成目录绑定和可选的 GitHub 授权。详见[首次安装与 SVG 规则](docs/first-run.zh-CN.md)。
 
 日常使用可运行 `npm run open -- -full` 打开[完整工作台](http://127.0.0.1:47653/)。
 

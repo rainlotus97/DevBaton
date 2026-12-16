@@ -234,7 +234,9 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await once(emptyDesk, 'listening');
   t.after(() => { emptyDesk.closeAllConnections(); emptyDesk.close(); });
   const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });
-  await emptyPage.goto('http://127.0.0.1:' + emptyDesk.address().port + '/');
+  await emptyPage.goto('http://127.0.0.1:' + emptyDesk.address().port + '/?view=home&projectId=emptyproj&setup=release');
+  await emptyPage.getByText(/Git 与发布策略配置|Git & Release Policy/).first().waitFor();
+  await emptyPage.keyboard.press('Escape');
   await emptyPage.getByTestId('home.empty').waitFor();
   assert.equal(await emptyPage.locator('#pipeline').count(), 0);
   await emptyPage.click('#planNav');

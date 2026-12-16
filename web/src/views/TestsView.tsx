@@ -43,6 +43,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   const [draftDoc, setDraftDoc] = useState<DraftDoc | null>(null);
   const [draftVersion, setDraftVersion] = useState<number>(1);
   const [verdicts, setVerdicts] = useState<Record<string, CaseVerdict>>({});
+  const [replay,setReplay]=useState<{run:string;check:string;id:string}>();
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [remarks, setRemarks] = useState<Record<string, string>>({});
   const [selectedStatuses, setSelectedStatuses] = useState<Record<string, string>>({});
@@ -444,14 +445,22 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
                                 {isAssert ? bi('断言', 'Assert') : bi('操作', 'Action')}
                               </span>
                               <code>{s.action}</code>
-                              {(s.testId || s.path) && <> <code>{s.testId || s.path}</code></>}
-                              {s.value !== undefined && <> <strong>{String(s.value)}</strong></>}
+                              {s.client && <small>{s.client}</small>}
+                              {(s.testId || s.target || s.path) && <code>{[s.method,s.testId||s.target||s.path,s.direction].filter(Boolean).join(' ')}</code>}
+                              {s.status!=null && <strong>HTTP {s.status}</strong>}
+                              {s.field && <code>{s.field}</code>}
+                              {(s.value??s.expected)!=null && <strong>{String(s.value??s.expected)}</strong>}
                             </li>
                           );
                         })}
                       </ol>
                     )}
 
+                    {runDetail && autoCase && <div className="wb-sub" style={{overflowWrap:'anywhere'}}>
+                      {bi('机测','Auto')} · {runDetail.candidateSha?.slice(0,10)||runDetail.id} · {autoCase.summary||labelUnitState(autoCase.status)}
+                      {autoCase.trace && <button type="button" className="subtle" data-testid="case.replay"
+                        onClick={()=>setReplay({run:runDetail.id,check:c.check,id:c.id})}>{bi('查看此例回放','Replay this case')} →</button>}
+                    </div>}
                     <div className="wb-verdict">
                       <select
                         value={selectedStatuses[c.id] ?? ''}
@@ -483,7 +492,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
             )}
           </div>
 
-          {runDetail?.evidence?.map(ev=><TestEvidence key={ev.check} deps={deps} projectId={project.id} run={runDetail} check={ev}/>)}
+          {runDetail?.evidence?.map(ev=><TestEvidence key={ev.check} deps={deps} projectId={project.id} run={runDetail} check={ev} replay={replay?.run===runDetail.id && replay.check===ev.check ? replay : undefined}/>)}
 
           {relatedRuns.length > 0 && (
             <div className="wb-details">

@@ -97,6 +97,7 @@ export function enableBindings($,element,initial,mac){
     field.value=directory;
     refresh({directory,projectId:project.value});
   };
+  $('onboardPublishText').textContent=bi('新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）','Enable PRs for a new project with a GitHub.com origin. Authorization required.');
   $('onboardRepo').onclick=async()=>{
     const directory=field.value.trim();
     if(!/^(\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(directory)){
@@ -111,7 +112,7 @@ export function enableBindings($,element,initial,mac){
         signal:AbortSignal.timeout(25000),
         headers:{'X-UIForge-Inbox':'1','Content-Type':'application/json'},
         method:'POST',
-        body:JSON.stringify({directory,apply:true,start:true,retireEmptyInbox:true})
+        body:JSON.stringify({directory,apply:true,start:true,retireEmptyInbox:true,...($('onboardPublish').checked&&{profile:'delivery',githubOrigin:true})})
       });
       const data=await res.json();
       if(!res.ok||data.error)throw Error(data.error||bi('接入失败','Onboarding failed'));
@@ -121,6 +122,7 @@ export function enableBindings($,element,initial,mac){
       const next=new URL('/',location.origin);
       next.searchParams.set('view','home');
       next.searchParams.set('projectId',data.projectId);
+      if($('onboardPublish').checked)next.searchParams.set('setup','release');
       location.assign(next.toString());
       return;
     }catch(e){

@@ -1,3 +1,4 @@
+import {PlanDocuments} from '../components/PlanDocuments';
 import { DesignSummary, type DesignUsage } from '../components/DesignSummary';
 import React, { useEffect, useState } from 'react';
 import type { BriefDetail, Project, ProjectInfo, WorkbenchViewDeps } from '../types';
@@ -409,6 +410,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         <div className="db-pane-scroll">
           {activeTab === 'plan' && brief.plan ? (
             <div className="wb-col">
+              <PlanDocuments plan={brief.plan} version={brief.version} />
               {brief.plan.behaviors && brief.plan.behaviors.length > 0 && (
                 <div className="wb-details">
                   <strong style={{ fontSize: 13 }}>{`${bi('Story 行为规格', 'Behaviors')} · ${brief.plan.behaviors.length}`}</strong>
@@ -451,7 +453,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
                   <strong style={{ fontSize: 13 }}>{`${bi('验收用例', 'Acceptance Cases')} · ${brief.plan.cases.length}`}</strong>
                   <ul className="wb-step-list">
                     {brief.plan.cases.map((c) => (
-                      <li key={c.id}>{`${c.id} · ${c.expected || ''}`}</li>
+                      <li key={c.id}><details>
+                        <summary style={{cursor:'pointer'}}>{`${c.id} · ${c.expected || ''}`}</summary>
+                        <small>{[c.priority,c.category,c.check,c.precondition||bi('待核对前置条件','Check preconditions')].filter(Boolean).join(' · ')}</small>
+                        <ol>{c.steps?.map((step,i)=><li key={i}>{[step.client,step.action,step.testId||step.target||step.path,
+                          step.value??step.expected,step.status].filter(v=>v!=null).map(v=>typeof v==='object'?JSON.stringify(v):String(v)).join(' · ')}</li>)}</ol>
+                      </details></li>
                     ))}
                   </ul>
                 </div>

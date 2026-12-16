@@ -125,7 +125,11 @@ async function doctor(config) {
     for(const name of new Set(names)){
       try{
         const agent=require('./agents.cjs').assertAgentRole(config,name,role);
-        if(!executable(agent.command||agent.provider))errors.push('Unavailable agent: '+name);
+        if(!executable(agent.provider==='agy-cli'?'agy':agent.command||agent.provider)){
+          // A hybrid workspace must stay reachable to configure a different CLI.
+          const editable=config.v3 && config.modelCenter && config.v3.workflow.execution!=='cli';
+          (editable?warnings:errors).push('Unavailable agent: '+name);
+        }
       }catch(error){if(!errors.includes(error.message))errors.push(error.message);}
     }
   }
@@ -198,7 +202,7 @@ async function main() {
     const logfile = path.join(config.state, 'manager.log');
     const log = fs.openSync(logfile, 'a', 0o600);
     const child = fork(__filename, ['serve', '-c', filename], {
-      detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
+      windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log, 'ipc'], execArgv: []
     });
     fs.closeSync(log);
     await new Promise((resolve, reject) => {

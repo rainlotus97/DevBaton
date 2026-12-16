@@ -2,23 +2,36 @@
 
 // Snapshots are the sole input. No prompt, additional model, or IR conversion.
 function briefDocument(item, kind) {
-  const {behaviors, cases, tasks, title, components=[]}=item.plan;
+  const {behaviors=[], cases=[], tasks=[], title, components=[]}=item.plan;
   const clean=value=>String(value??'').replace(/[&<>]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[x]))
     .replace(/([\\`*_\[\]|])/g,'\\$1').replace(/[\r\n]+/g,' ');
-  const lines=['# '+clean(title),'','讨论版本 '+item.version+' · '+kind,''];
+  const describe=value=>clean(typeof value==='object'?JSON.stringify(value):value);
+  const lines=['# '+clean(title),'','版本 '+clean(item.version)+' · '+kind,''];
+  if(item.plan.baseSha)lines.push('基线 · '+clean(item.plan.baseSha),'');
   if(kind==='Story'){
     for(const s of behaviors){
       lines.push('## '+clean(s.id)+' · '+clean(s.requirement),'',clean(s.flow),'');
       if(s.edgeCases)lines.push('边界与异常 · '+clean(s.edgeCases),'');
-      lines.push('关联任务 · '+tasks.filter(t=>t.behaviors.includes(s.id)).map(t=>t.id).join('、'),
-        '', '验收用例 · '+s.cases.join('、'),'');
+      for(const [label,value] of [['来源',s.sources],['架构设计',s.architecture],['流程设计',s.flows||s.flow],
+        ['代码设计',s.codeDesign],['接口决策',s.api],['界面',s.ui?.route||s.ui?.kind]]){
+        lines.push('### '+label,'',value&&JSON.stringify(value)!=='[]'?describe(value):'待补充','');
+      }
+      lines.push('### 实现与依赖','');
+      for(const t of tasks.filter(t=>t.behaviors?.includes(s.id))){
+        lines.push('- '+[t.id,t.title,'前置 '+(t.dependsOn?.join('、')||'无'),'范围 '+(t.paths?.join('、')||'待补充')].map(clean).join(' · '));
+      }
+      lines.push('','### 验收用例','');
+      for(const id of s.cases||[])lines.push('- '+clean(id)+' · '+clean(cases.find(c=>c.id===id)?.expected||'待补充'));
+      lines.push('');
       for(const b of s.ui?.bindings||[])lines.push('- '+[b.instance,b.node,b.event].map(clean).join(' · '));
     }
   } else if(kind==='用例'){
     lines.push('以下为计划用例，执行结果请查看交付记录。','');
     for(const t of cases){
       lines.push('## '+clean(t.id)+' · '+clean(t.expected),'',clean(t.owner)+' / '+clean(t.check),'');
-      for(const [i,x] of (t.steps||[]).entries())lines.push((i+1)+'. '+[x.action,x.testId||x.path,x.value,x.status].filter(v=>v!=null).map(clean).join(' · '));
+      lines.push('优先级 · '+clean(t.priority||'未指定')+'　分类 · '+clean(t.category||'未指定'),
+        '','前置条件 · '+clean(t.precondition||'待核对'),'');
+      for(const [i,x] of (t.steps||[]).entries())lines.push((i+1)+'. '+[x.client,x.action,x.testId||x.target||x.path,x.direction,x.value??x.expected,x.status].filter(v=>v!=null).map(describe).join(' · '));
       lines.push('');
     }
   } else {
@@ -26,6 +39,7 @@ function briefDocument(item, kind) {
     for(const t of tasks)lines.push('| '+clean(t.id+' '+t.title)+' | '+(t.dependsOn?.join('、')||'—')+' |');
     if(components.length)lines.push('','## 设计引用','',...components.map(c=>'- '+clean(c.id+' '+c.name)));
   }
+  if(kind==='Story'&&item.plan.openapi)lines.push('','## 接口定义','',describe(item.plan.openapi));
   return lines.join('\n');
 }
 
@@ -90,4 +104,26 @@ function renderBriefDocs(item,root){
   }
   root.append(docs,panel);
 }
-if(typeof module!=='undefined')module.exports={briefDocument};
+// Advisory only. Execution and release gates still evaluate real evidence.
+function planGaps(plan){
+  const gaps=[];
+  const missing=v=>!v||typeof v==='object'&&!Object.keys(v).length;
+  for(const b of plan.behaviors||[]){
+    const keys=[['architecture','架构'],['codeDesign','代码设计'],['edgeCases','异常与边界'],['sources','来源']].filter(([k])=>missing(b[k]));
+    if(!b.flows&&!b.flow)keys.push(['flow','流程']);
+    if(!b.cases?.length)keys.push(['cases','验收用例']);
+    if(keys.length)gaps.push(b.id+' · 待核对'+keys.map(x=>x[1]).join('、'));
+  }
+  for(const c of plan.cases||[]){
+    if(c.check!=='functional')continue;
+    const steps=c.steps||[];
+    const last=steps.at(-1);
+    const name=last?.action?.replace(/^assert/,'').toLowerCase();
+    if(!c.precondition)gaps.push(c.id+' · 未说明前置条件');
+    if(!steps.length)gaps.push(c.id+' · 缺少可执行步骤');
+    else if(name==='visible')gaps.push(c.id+' · 仅检查可见性，请核对是否需要业务状态断言');
+    else if(!['text','checked','enabled','selected','value','response','request'].includes(name))gaps.push(c.id+' · 末步需核对实际结果');
+  }
+  return gaps;
+}
+if(typeof module!=='undefined')module.exports={briefDocument,planGaps};

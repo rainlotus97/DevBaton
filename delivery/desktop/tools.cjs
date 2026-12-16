@@ -101,7 +101,7 @@ function workspaceTools(registry){
         for(const source of context.sources)if(source.more)source.more='read_reference';
         if(context.history)context.history={tool:'read_reference',name:'messages'};
         // Only rewrite server-generated pointers, never the user's original text.
-        for(const row of [context.note,context.messages,...(context.library||[]),
+        for(const row of [context.note,context.messages,context.pathsIndex,context.controlsIndex,...(context.library||[]),
           ...Object.values(context.plan?.index||{}),context.plan?.openapi,
           ...['tasks','behaviors','cases'].flatMap(name=>context.plan?.[name]||[])])
           if(row?.more?.tool==='read_brief_section')row.more.tool='read_reference';

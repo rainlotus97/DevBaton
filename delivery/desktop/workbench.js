@@ -1,3 +1,4 @@
+import { onboardingPanel } from './onboarding.js';
 import { storagePanel } from './storage.js';
 import { sections, enableImport } from './sections.js';
 import { modelCenter } from './model-center.js';
@@ -29,7 +30,7 @@ async function request(path, data) {
   const res = await fetch(path, {
     method: 'POST',
     headers: { 'X-UIForge-Inbox': '1', 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(path === '/storage' ? 120000 : data?.catalog ? 35000 : 15000),
+    signal: AbortSignal.timeout(['/storage','/onboarding'].includes(path) ? 120000 : data?.catalog ? 35000 : 15000),
     body: JSON.stringify(data)
   });
   const body = await res.json();
@@ -54,6 +55,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   }
 
   let selected;
+  if(standalone)onboardingPanel({$,element,request,create:pages.create,active:()=>selected});
   let openModels = new URLSearchParams(location.search).get('models') === '1';
   const storage = standalone && storagePanel({$,element,request});
   const models = standalone && modelCenter({ $, element, request });
@@ -219,6 +221,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     }
 
     if(storage)storage(project);
+    $('setupOpen').hidden=!standalone||!!project?.preview||projects().some(p=>p.preview);
+    $('setupLabel').textContent=document.documentElement.lang==='en'?'Setup':'安装与接入';
     $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));
     $('newProjectEntry').hidden=!standalone||!project;
     const ready = !!project?.online, first = !project;
@@ -331,6 +335,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     directory,
     board,
     deepLink() {
+      if(initial.get('setup')==='1'&&!$('setupOpen').hidden)$('setupOpen').click();
       if (initial.get('view') === 'new-project') pages.create();
       if (initial.get('view') === 'storage' && !$('storageOpen').hidden) $('storageOpen').click();
       if (initial.get('view') === 'help') $('helpEntry').click();

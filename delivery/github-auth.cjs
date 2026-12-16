@@ -1,6 +1,22 @@
 'use strict';
 const {randomBytes}=require('node:crypto');
-const {requireThat}=require('./protocol.cjs');
+const {requireThat,writeAtomic}=require('./protocol.cjs');
+const fs=require('node:fs'),path=require('node:path');
+const appFile=config=>path.join(config.state,'github-oauth-client');
+function clientFor(config){
+  const fixed=config.githubDeviceClientId||process.env.DEVBATON_GITHUB_CLIENT_ID;
+  if(fixed || !config.state)return fixed;
+  try{return fs.readFileSync(appFile(config),'utf8').trim();}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+}
+function configureClient(config,clientId){
+  requireThat(config.state && !config.githubDeviceClientId && !process.env.DEVBATON_GITHUB_CLIENT_ID,
+    '本机运行器已指定 OAuth 应用，请在运行器中管理');
+  requireThat(typeof clientId==='string' && /^(?:Iv1\.)?[a-zA-Z0-9]{16,25}$/.test(clientId),
+    '仅填写 GitHub OAuth 应用的公开 Client ID，请勿输入密钥或 Token');
+  writeAtomic(appFile(config),clientId);
+  return {configured:true};
+}
 
 // Browser consent and the in-process grant are scoped to a single running
 // project. Neither credential is attached to config, prompts or subprocesses.
@@ -16,18 +32,22 @@ function signingKey(config,stage){
 }
 function credential(config,settings){
   const s=sessions.get(config);
-  if(!s?.token || (settings.api && settings.api!=='https://api.github.com') ||
+  if(!s?.token || s.clientId!==clientFor(config) || (settings.api && settings.api!=='https://api.github.com') ||
     s.repository!==settings.repository || Date.now()>=s.expires)return '';
   return s.token;
 }
 async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   const settings={...config.github,...config.release};
   if(action==='forget'){sessions.delete(config);return {status:'disconnected'};}
-  const clientId=config.githubDeviceClientId||process.env.DEVBATON_GITHUB_CLIENT_ID;
+  const clientId=clientFor(config);
   requireThat(!settings.api || settings.api==='https://api.github.com','自托管实例请使用本地凭据配置');
   requireThat((settings.provider||'github')==='github' && /^[\w.-]+\/[\w.-]+$/.test(settings.repository||'') &&
     !settings.repository.split('/').some(x=>x==='.'||x==='..'),'请先配置 GitHub 仓库');
-  if(action==='status')return {configured:!!clientId,status:credential(config,settings)?'connected':'disconnected'};
+  if(action==='status'){
+    const session=sessions.get(config);
+    return {configured:!!clientId,editable:!!config.state&&!config.githubDeviceClientId&&!process.env.DEVBATON_GITHUB_CLIENT_ID,localPublisher:config.stages?.publish==='local:publish',
+      ...(credential(config,settings)?{status:'connected',login:session.login}:{status:'disconnected'})};
+  }
   requireThat(clientId && config.stages?.publish==='local:publish','请在本地发布服务配置启用设备流的 GitHub OAuth 应用 Client ID');
   const post=async(route,params)=>{
     const response=await fetcher('https://github.com/login/'+route,{method:'POST',redirect:'error',
@@ -39,11 +59,11 @@ async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
     const code=await post('device/code',{scope:config.githubDeviceScope==='repo'?'repo':'public_repo'});
     requireThat(code.device_code&&code.user_code&&code.expires_in>0,'GitHub 未返回设备码，请检查应用设置');
     const delay=Math.max(Number(code.interval)||5,5);
-    sessions.set(config,{code:code.device_code,repository:settings.repository,delay,next:now+delay*1000,expires:now+Math.min(900,code.expires_in)*1000});
+    sessions.set(config,{clientId,code:code.device_code,repository:settings.repository,delay,next:now+delay*1000,expires:now+Math.min(900,code.expires_in)*1000});
     return {status:'pending',userCode:code.user_code,url:'https://github.com/login/device',delay};
   }
   const s=sessions.get(config);
-  requireThat(action==='poll'&&s?.code&&s.expires>now&&s.repository===settings.repository,'授权已失效，请重新登录');
+  requireThat(action==='poll'&&s?.code&&s.clientId===clientId&&s.expires>now&&s.repository===settings.repository,'授权已失效，请重新登录');
   if(now<s.next)return {status:'pending',delay:Math.ceil((s.next-now)/1000)};
   s.next=now+1000*s.delay;
   const result=await post('oauth/access_token',{device_code:s.code,grant_type:'urn:ietf:params:oauth:grant-type:device_code'});
@@ -63,7 +83,7 @@ async function deviceFlow(config,action,fetcher=fetch,now=Date.now()){
   const [user,repo]=await Promise.all([get('user'),get('repos/'+s.repository)]);
   requireThat(sessions.get(config)===s && user.login && repo.full_name?.toLowerCase()===s.repository.toLowerCase() &&
     repo.permissions?.push===true,'当前账号没有目标仓库的推送权限');
-  sessions.set(config,{token:result.access_token,repository:s.repository,expires:now+1000*(Number(result.expires_in)||28800)});
+  sessions.set(config,{clientId,login:user.login,token:result.access_token,repository:s.repository,expires:now+1000*(Number(result.expires_in)||28800)});
   return {status:'connected',login:user.login};
 }
-module.exports={prepareLocal,signingKey,credential,deviceFlow};
+module.exports={configureClient,prepareLocal,signingKey,credential,deviceFlow};

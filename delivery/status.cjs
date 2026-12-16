@@ -48,7 +48,16 @@ function classifyDeliveryItem(draft, latestRun) {
   return DELIVERY_STATUS.DRAFTING;
 }
 
+// Waiting for a commit is a substate, not a new lifecycle phase.
+function waitingForCandidate(run) {
+  const units = Object.values(run.units || {});
+  return !!run.sessionMode && run.phase === 'develop' &&
+    classifyRunStatus(run) === DELIVERY_STATUS.IN_PROGRESS &&
+    units.length > 0 && units.every(unit => unit.state === 'PASS');
+}
+
 module.exports = {
+  waitingForCandidate,
   DELIVERY_STATUS,
   DELIVERY_STATUS_LABELS,
   classifyRunStatus,

@@ -46,9 +46,16 @@ function escXml(value) {
 function formatStep(step, index) {
   if (typeof step === 'string') return step;
   if (!isRecord(step)) return String(step ?? '');
-  const prefix = `${index + 1}. `;
+  step=require('./blackbox.cjs').normalized({steps:[step]}).steps[0];
+  const prefix = `${index + 1}. ` + (step.client?'['+step.client+'] ':'');
   switch (step.action) {
     case 'go': return `${prefix}打开页面：${step.path}`;
+    case 'back': return prefix+'返回上一页';
+    case 'scroll': return prefix+'滚动控件 ['+step.testId+'] '+step.direction;
+    case 'checked': case 'enabled': case 'selected': {
+      const label={checked:'勾选',enabled:'启用',selected:'选中'}[step.action];
+      return prefix+'检查控件 ['+step.testId+'] '+label+'状态为 '+step.value;
+    }
     case 'reload': return `${prefix}刷新当前页面`;
     case 'relaunch': return `${prefix}重启应用`;
     case 'click': return `${prefix}点击控件 [${step.testId}]`;

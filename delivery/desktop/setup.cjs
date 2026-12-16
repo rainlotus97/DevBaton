@@ -142,4 +142,4 @@ async function main(){
   console.log('收集快捷键 '+(process.platform==='darwin'?'⌥ ⇧ U  ·  ⌘ V  ·  ⌘ Enter':'Alt + Shift + U  ·  Ctrl + V  ·  Ctrl + Enter'));
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={probe,registration};
+module.exports={probe,registration,cli};

@@ -216,7 +216,10 @@ test('timeline in Chromium lazily reads traces, preserves original screenshots a
       import React from 'react';
       import {createRoot} from 'react-dom/client';
       import {StepTimeline} from './web/src/components/StepTimeline.tsx';
-      createRoot(document.getElementById('root')).render(<StepTimeline runId="fixture" cases={[${JSON.stringify(row)}]} loadArtifact={window.readStep}/>);
+      const root=createRoot(document.getElementById('root'));
+      const cases=${JSON.stringify([row,{...row,id:'other'}])};
+      window.showCase=id=>root.render(<StepTimeline runId="fixture" cases={cases} replay={id?{id}:undefined} loadArtifact={window.readStep}/>);
+      window.showCase();
     ` } });
   await page.addScriptTag({content:bundle.outputFiles[0].text});
   const scope = page.getByTestId('steps.timeline');
@@ -232,6 +235,10 @@ test('timeline in Chromium lazily reads traces, preserves original screenshots a
   await scope.getByText(/操作日志|Operation log/).click();
   await scope.locator('pre').filter({hasText:'checked switch OK'}).waitFor();
   assert.equal(reads.at(-1), 'test/log');
+  await scope.locator(':scope > summary').click();
+  await page.evaluate(()=>window.showCase('other'));
+  await scope.locator('svg circle').waitFor();
+  assert.equal(await scope.getByRole('combobox',{name:/选择用例|Select case/}).inputValue(),'other');
 });
 
 test('API 18 synthetic root can have empty opacity, explicit zero still hides children', () => {

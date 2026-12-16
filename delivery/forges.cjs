@@ -14,7 +14,7 @@ function resolveForgeToken(provider, tokenEnv) {
   if (process.env[key]) return process.env[key];
   if (provider === 'github' && !tokenEnv) {
     try {
-      const out = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const out = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', windowsHide:true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (out) return out;
     } catch {}
   }

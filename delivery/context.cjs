@@ -278,7 +278,8 @@ function runBrief(run) {
   const { hold, waiting, candidateSha, phase, paused, round } = run;
   const units = Object.entries(run.units);
   const next = paused ? 'inspect_hold' : waiting?.manual?.length ? 'schedule_task' :
-    phase === 'awaiting_acceptance' ? 'acceptance_packet' : phase === 'complete' ? 'done' : 'wait';
+    phase === 'awaiting_acceptance' ? 'acceptance_packet' : phase === 'complete' ? 'done' :
+    require('./status.cjs').waitingForCandidate(run) ? 'submit_session_candidate' : 'wait';
   return {
     runId: run.id, phase, round, paused, next, candidateSha,
     hold: hold ? { code: hold.code, stage: hold.stage, agent: hold.agent, message: clip(hold.message, 180) } : undefined,

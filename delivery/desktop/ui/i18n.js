@@ -455,6 +455,7 @@ export function labelDeliveryStatus(status) {
     DRAFTING: ['规划中', 'Drafting'],
     PENDING: ['待排期', 'Pending'],
     SCHEDULED: ['已预约', 'Scheduled'],
+    WAITING_CANDIDATE: ['待提交候选', 'Awaiting candidate'],
     IN_PROGRESS: ['执行中', 'Running'],
     PAUSED: ['已暂停', 'Paused'],
     AWAITING_ACCEPTANCE: ['待验收', 'Awaiting Acceptance'],
@@ -522,12 +523,14 @@ export function runDisplayStatus(run) {
   }
   if (run.waiting?.manual?.length) return bi('等待放行', 'Waiting Release');
   if (run.waiting?.scheduled?.length) return bi('等待预约时间', 'Scheduled');
+  if(classifyDeliveryStatus(null,run)==='WAITING_CANDIDATE')return labelDeliveryStatus('WAITING_CANDIDATE');
   return labelPhase(run.phase) || bi('运行中', 'Running');
 }
 
 export function classifyDeliveryStatus(draft, run) {
   if (run?.simulation || draft?.simulation) return 'SIMULATION';
   if (run && (run.phase !== 'complete' || !draft || run.draftVersion === draft.version)) {
+    if (run.waitingForCandidate) return 'WAITING_CANDIDATE';
     if (run.deliveryStatus) return run.deliveryStatus;
     if (run.phase === 'complete') return (run.closed || run.manualAccepted) ? 'ARCHIVED' : 'DONE';
     if (run.phase === 'awaiting_acceptance' || run.phase === 'manual') return 'AWAITING_ACCEPTANCE';

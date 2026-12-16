@@ -154,7 +154,8 @@ async function renderValidated(browser, source, options = {}) {
 // These switches select trusted built-in passes only. They never relax XML
 // validation or accept source code, local filenames or executable plugin names.
 function preprocessOptions(input = {}) {
-  return { stripComments: input.stripComments !== false, snapToGrid: input.snapToGrid === true, ocr: input.ocr !== false };
+  return { stripComments: input.stripComments !== false, snapToGrid: input.snapToGrid === true, ocr: input.ocr !== false,
+    adapters:require('../packages/ir2-core/design-adapters').validate(input.adapters) };
 }
 
 async function extract(page, source, sourcePlatform, { thumbnail = true, preprocess }) {
@@ -200,6 +201,8 @@ async function extract(page, source, sourcePlatform, { thumbnail = true, preproc
     .map(file => fs.readFileSync(path.join(__dirname, '../packages/ir2-core', file + '.js'), 'utf8')).join('\n;');
   await page.evaluate(runtime + '\n;void 0;');
   const passes = preprocessOptions(preprocess);
+  const adapters = require('../packages/ir2-core/design-adapters');
+  const layers = passes.adapters.some(r=>r.match.attribute) ? await page.evaluate(adapters.layerMatches, passes.adapters) : [];
   const ir = await page.evaluate(({ sourcePlatform, passes }) => {
     const svg = document.body.firstElementChild;
     if (passes.stripComments) {
@@ -211,6 +214,7 @@ async function extract(page, source, sourcePlatform, { thumbnail = true, preproc
     const scene = window.IR2.L1Extractor.extractL1Scene(svg);
     return window.IR2.LayoutInfer.buildIR2Document(scene, { sourcePlatform, snapToGrid: passes.snapToGrid });
   }, { sourcePlatform, passes });
+  adapters.annotate(ir,passes.adapters,sourcePlatform,layers);
   if (passes.ocr) await annotateOutlines(page, ir);
   return { ir, baseline, preview };
 }

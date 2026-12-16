@@ -84,7 +84,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   const [selectedStage, setSelectedStage] = useState<PipelineStageKey>('develop');
   const [sessionModalOpen, setSessionModalOpen] = useState(false);
   const [settings,setSettings]=useState(false);
-  const [releaseModalOpen, setReleaseModalOpen] = useState(false);
+  const [releaseModalOpen, setReleaseModalOpen] = useState(() => {
+    const url = new URL(location.href);
+    return url.searchParams.get('setup')==='release' && url.searchParams.get('projectId')===project.id && !project.preview;
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -278,7 +281,24 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   const inbox = project.profile === 'inbox';
   const { info, targetDraft, focusRun, focusDetail, focusDraft, focusTasks, focusCases, activeItems, deliveryRuns, openTickets, doneTickets, settledCount, isEmpty } = computed;
 
+  const releaseDialog=!inbox && (
+        <ReleaseConfigModal
+          open={releaseModalOpen}
+          projectId={project.id}
+          info={info}
+          deps={deps}
+          onClose={() => {
+            setReleaseModalOpen(false);
+            const url = new URL(location.href);
+            if(url.searchParams.get('setup')==='release'){
+              url.searchParams.delete('setup');history.replaceState(history.state,'',url);
+            }
+          }}
+          onSaved={() => deps.refresh()}
+        />
+  );
   const workflowSettings=!inbox && <>
+    {isEmpty && !project.preview && <button className="subtle" type="button" onClick={()=>setReleaseModalOpen(true)}>{bi('发布配置','Release settings')}</button>}
     <button className="subtle" type="button" onClick={()=>setSettings(true)}>{bi('项目设置','Project settings')}</button>
     {settings&&<ProjectSettings project={project} deps={deps} onClose={()=>setSettings(false)}/>}
   </>;
@@ -288,6 +308,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
     return (
       <div className="db-welcome db-fade-in" data-testid="home.empty">
         {projectMenu}
+        {releaseDialog}
         <h2>{bi('从哪里开始？','Where would you like to start?')}</h2>
         <p>{project.preview?bi('预览中的临时项目将在服务停止后清除。','Temporary preview projects expire when the server stops.'):
           inbox?bi('任务、设计和验收记录保存在本机。','Tasks, designs and evidence stay on this computer.'):t('home.emptyRepo')}</p>
@@ -590,16 +611,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
         />
       </div>
 
-      {!inbox && (
-        <ReleaseConfigModal
-          open={releaseModalOpen}
-          projectId={project.id}
-          info={info}
-          deps={deps}
-          onClose={() => setReleaseModalOpen(false)}
-          onSaved={() => deps.refresh()}
-        />
-      )}
+      {releaseDialog}
 
       {focusDetail && (
         <DetailModal

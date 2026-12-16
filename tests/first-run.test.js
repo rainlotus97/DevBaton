@@ -1,0 +1,117 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {once}=require('node:events');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {chromium}=require('playwright-core');
+const {launchBrowser,parseSvgAndCaptureGroundTruth}=require('../packages/verifier/playwright-collector');
+const {prepare}=require('../scripts/install.cjs');
+const {connectCodex,onboarding}=require('../delivery/desktop/onboarding.cjs');
+const {configureClient,deviceFlow}=require('../delivery/github-auth.cjs');
+const {resolve}=require('../delivery/workflow-config.cjs');
+const {briefDocument,planGaps}=require('../delivery/panel/documents');
+function temporary(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton fresh-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+
+test('clean Windows bootstrap hides npm, reuses an intact install and preserves custom skills',t=>{
+  const dir=temporary(t);
+  fs.writeFileSync(path.join(dir,'package.json'),'{"dependencies":{"a":"1"}}');
+  fs.writeFileSync(path.join(dir,'package-lock.json'),'{}');
+  const calls=[];
+  const run=(cmd,args,options)=>{
+    calls.push([cmd,args.at(-1)]);
+    assert.equal(options.windowsHide,true);
+    assert.equal(options.cwd,dir);
+    fs.mkdirSync(path.join(dir,'node_modules/a'),{recursive:true});
+    fs.writeFileSync(path.join(dir,'node_modules/a/package.json'),'{}');
+    return {status:0};
+  };
+  assert.equal(prepare(dir,run,'win32'),'installed');
+  assert.equal(prepare(dir,run,'win32'),'ready');
+  fs.unlinkSync(path.join(dir,'node_modules/a/package.json'));
+  assert.equal(prepare(dir,run,'win32'),'installed');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0][0],'cmd.exe');
+  assert.match(calls[0][1],/^npm.cmd ci /);
+  assert.match(calls[1][1],/^npm.cmd install --no-save /);
+  const env={CODEX_HOME:dir};
+  const cli=args=>{assert.equal(args[1],'list');return '[{"name":"devbaton","enabled":false}]';};
+  assert.equal(connectCodex(false,env,cli).installed,0);
+  assert.equal(connectCodex(true,env,cli).mcp,'unconfirmed');
+  const file=path.join(dir,'skills/devbaton-web/SKILL.md');
+  fs.writeFileSync(file,'custom');
+  assert.equal(connectCodex(true,env,cli).preserved,1);
+  assert.equal(fs.readFileSync(file,'utf8'),'custom');
+});
+test('GitHub setup pins project, accepts only public client id and does not request access',async t=>{
+  const config={state:temporary(t),github:{repository:'team/demo'},stages:{publish:'local:publish'}};
+  const registry={resolve:async()=>({info:{workspaceKey:'one'},setupGithub:id=>configureClient(config,id)})};
+  const input={action:'github',projectId:'demo',binding:'one',clientId:'0123456789abcdef1234'};
+  await assert.rejects(onboarding(registry,{...input,binding:'old'}),/项目已变化/);
+  if(process.env.DEVBATON_GITHUB_CLIENT_ID)return;
+  await assert.rejects(onboarding(registry,{...input,clientId:'ghp_private_key'}));
+  await onboarding(registry,input);
+  assert.deepEqual(await deviceFlow(config,'status',()=>assert.fail()),{status:'disconnected',configured:true,editable:true,localPublisher:true});
+});
+test('design adapters preserve reference pixels, expose hits and flag disagreement without executing rules',async t=>{
+  const {summary}=require('../packages/ir2-core/design-context');
+  const cfg=require('yaml').parse(fs.readFileSync(path.resolve(__dirname,'../docs/examples/design-adapters.yaml'),'utf8'));
+  const {preprocess}=resolve(cfg).design;
+  const trend=preprocess.adapters[0];
+  for(const row of [{...trend,run:'abc'},{...trend,match:{source:'svg'}},{...trend,match:{attribute:'href',equals:'abc'}}])
+    assert.throws(()=>resolve({design:{preprocess:{adapters:[row]}}}),/适配/);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="180" height="100"><rect id="signal" data-kind="trend" width="130" height="60" fill="navy"/><text x="12" y="90">保存</text></svg>';
+  const parse=rules=>parseSvgAndCaptureGroundTruth(browser,svg,'svg',{adapters:rules});
+  const original=await parse([]),adapted=await parse(preprocess.adapters);
+  assert.deepEqual(original.groundTruthPng,adapted.groundTruthPng);
+  assert.deepEqual(adapted.irDoc.meta.adapters.hits,{trend:1,'save-action':1});
+  assert.ok(summary(adapted.irDoc).inferred.roles.some(r=>r.includes('TrendChart')));
+  const {irDoc}=await parse([trend,{...trend,id:'conflict',kind:'gauge'}]);
+  assert.equal(irDoc.meta.adapters.conflicts,1);
+  assert.ok(summary(irDoc).inferred.roles.some(r=>r.includes('unresolved')));
+});
+test('Story and case downloads retain decisions, dependencies, preconditions and false assertions',()=>{
+  const plan={title:'保存',behaviors:[{id:'A',requirement:'save',cases:['T'],architecture:'store',codeDesign:'saveSettings',flow:'persist',edgeCases:'offline',sources:['d']}],
+    cases:[{id:'T',check:'functional',expected:'disabled',precondition:'signed in',steps:[{action:'assertChecked',testId:'alarm',expected:false}]}],
+    tasks:[{id:'s',title:'wire',dependsOn:['setup'],behaviors:['A']}]};
+  const item={plan,version:3};
+  assert.match(briefDocument(item,'Story'),/store[\s\S]*saveSettings[\s\S]*setup/);
+  assert.match(briefDocument(item,'用例'),/signed in[\s\S]*alarm · false/);
+  assert.deepEqual(planGaps(plan),[]);
+  const {normalizeRows}=require('../delivery/export-xlsx.cjs');
+  assert.match(normalizeRows(plan)[0].steps,/alarm.*勾选状态为 false/);
+  plan.cases[0].steps=[{action:'visible'}];
+  assert.match(planGaps(plan).join(),/可见性/);
+});
+test('fresh workspace setup opens from More at phone width, offers a real Git binding dialog',async t=>{
+  const dir=temporary(t);
+  const file=path.join(dir,'projects.json');
+  fs.writeFileSync(file,'{"projects":[]}');
+  const desk=require('../delivery/desktop.cjs').bridge(require('../delivery/desktop/projects.cjs').projects(file),0);
+  await once(desk,'listening');
+  t.after(()=>{desk.closeAllConnections();desk.close();});
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:800},colorScheme:'dark'});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(12000);
+  await page.goto('http://127.0.0.1:'+desk.address().port+'/?setup=1');
+  const panel=page.getByTestId('setup.panel');
+  await panel.waitFor();
+  assert.equal(await panel.locator('section').count(),4);
+  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
+  await page.locator('#setupClose').click();
+  await page.getByTestId('workspace.more').click();
+  await page.getByTestId('setup.open').click();
+  await panel.waitFor();
+  await panel.getByText(/接入 Git 目录|Connect Git folder/).click();
+  await page.locator('#bindings').waitFor();
+  assert.equal(await page.locator('#onboardPublish').isChecked(),false);
+  assert.deepEqual(errors,[]);
+});

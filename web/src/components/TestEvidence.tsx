@@ -21,8 +21,8 @@ export async function readAttachment(read: ReadChunk, ref: ArtifactRef) {
   return ref.type==='image/png'?{url:URL.createObjectURL(blob)}:{text:await blob.text()};
 }
 
-export function TestEvidence({deps,projectId,run,check}:{
-  deps:WorkbenchViewDeps; projectId:string; run:RunDetail; check:CheckEvidence
+export function TestEvidence({deps,projectId,run,check,replay}:{
+  deps:WorkbenchViewDeps; projectId:string; run:RunDetail; check:CheckEvidence; replay?:{id:string}
 }) {
   const read=React.useCallback<ReadChunk>((ref,offset)=>deps.wf.invoke(projectId,'read_run_artifact',
     {runId:run.id,ref,offset}),[deps.wf,projectId,run.id]);
@@ -30,7 +30,7 @@ export function TestEvidence({deps,projectId,run,check}:{
     (a.result?.checks||[]).filter(c=>c.check===check.check&&c.visualDiff).map(c=>c.visualDiff!));
   if(history.at(-1)?.actualSha===check.visualDiff?.actualSha)history.pop();
   return <>
-    {!!check.cases?.length && <StepTimeline runId={run.id} cases={check.cases} loadArtifact={ref=>readAttachment(read,ref)}/>}
+    {!!check.cases?.length && <StepTimeline replay={replay} runId={run.id} cases={check.cases} loadArtifact={ref=>readAttachment(read,ref)}/>}
     {check.visualDiff && <VisualDiffCard visualDiff={check.visualDiff} title={check.check}
       readArtifact={read} history={history}/>}
   </>;

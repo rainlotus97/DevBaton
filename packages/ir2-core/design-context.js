@@ -35,6 +35,7 @@ function semantic(node) {
   if (meta.needsOcr) return { kind: 'outline', confidence: 'unknown', confirm: 'text/units', ocr: meta.ocr };
   if (meta.ocrHydrated) return { kind: 'transcription', confidence: meta.reading?.confidence ?? 'unknown',
     source: meta.reading?.source || meta.provenance, version: meta.reading?.version, candidate: words(node) };
+  if (meta.designHint?.source==='project') return meta.designHint;
   if (control) return { kind: control, confidence: 'inferred', confirm: 'behavior' };
   const kind = /topology|拓扑/i.test(label) ? 'topology' :
     /gauge|仪表盘|表盘/i.test(label) ? 'gauge' :
@@ -73,6 +74,7 @@ function summary(ir, options = {}) {
     schema: version, root: root.id, size: vp && [vp.width, vp.height],
     facts: { text: [] }, inferred: { layout: root.type, regions: [], roles: [] }
   };
+  if(ir.meta?.adapters)summary.adapterConflicts=ir.meta.adapters.conflicts;
   const candidates = [[], [], []];
   const seen = new Set();
   const readings = new Set();
@@ -86,7 +88,7 @@ function summary(ir, options = {}) {
         readings.add(label);
         outlines.push([n.id, 'ocr-unverified', label]);
       } else if (!outlines.length) outlines.push([n.id, hint.kind]);
-    } else if (hint && hint.kind !== 'decoration') candidates[0].push([n.id, hint.kind]);
+    } else if (hint && hint.kind !== 'decoration') candidates[0].push([n.id, hint.kind,...(hint.component?[hint.component]:[])]);
     if (parent === root.id && (n.children?.length || n.type === 'Canvas')) {
       candidates[1].push([n.id, n.type, tuple(box(n))]);
     }

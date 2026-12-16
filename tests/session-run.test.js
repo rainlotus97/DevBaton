@@ -23,7 +23,7 @@ function makeRepo(t) {
   return { dir, baseSha };
 }
 
-function makeRunnerFixture(t) {
+function makeRunnerFixture(t, v3) {
   const { dir, baseSha } = makeRepo(t);
   const stateDir = path.join(dir, '.state');
   fs.mkdirSync(stateDir, { recursive: true });
@@ -56,6 +56,7 @@ function makeRunnerFixture(t) {
   };
 
   const config = {
+    ...(v3 && {v3}),
     project: 'session-demo',
     platform: 'web',
     profile: 'local',
@@ -185,4 +186,23 @@ test('session run halts at test phase when any case is FAIL', async (t) => {
   assert.equal(failed.paused, true);
   assert.match(failed.hold.message, /按钮无响应/);
   assert.ok(failed.events.some(e => e.kind === 'SESSION_TEST_FAILED'));
+});
+
+test('desktop v3 records only claimed in-scope work and distinguishes pending candidate from acceptance', async t=>{
+  const {runner}=makeRunnerFixture(t,require('../delivery/workflow-config.cjs').resolve());
+  const run=await runner.tools.start_session_run.call({draftId:'d1',version:1});
+  const record=async(status,files=[])=>runner.tools.record_session_task.call({runId:run.id,taskId:'t1',status,files});
+  await assert.rejects(record('PASS'),/领取/);
+  await record('RUNNING');
+  for(const name of ['src-mirror/a','src/../a','src/./a','src/abc\\..\\x'])
+    await assert.rejects(record('PASS',[name]),/越过任务/);
+  const updated=await record('PASS',['src/index.js']);
+  assert.equal(updated.waitingForCandidate,true);
+  assert.equal(updated.phase,'develop');
+  assert.equal((await runner.tools.list_runs.call({})).runs[0].waitingForCandidate,true);
+  const pending=await runner.tools.pending_work.call();
+  assert.equal(pending.awaitingCandidate[0].id,run.id);
+  assert.equal(pending.active.length,0);
+  assert.equal((await runner.tools.run_brief.call({runId:run.id})).next,'submit_session_candidate');
+  await assert.rejects(record('RUNNING'),/已完成/);
 });

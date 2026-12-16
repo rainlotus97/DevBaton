@@ -1,0 +1,13 @@
+version: 3
+preset: standard
+design:
+  preprocess:
+    adapters:
+      - id: trend
+        match: {attribute: data-kind, equals: trend}
+        kind: chart
+        component: TrendChart
+      - id: save-action
+        match: {textIncludes: 保存}
+        kind: button
+        component: SaveButton

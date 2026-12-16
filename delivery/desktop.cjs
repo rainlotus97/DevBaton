@@ -198,6 +198,10 @@ function bridge(registry,port=address.port){
       }
       if(route==='/inbox/projects'&&req.method==='GET')return send(res,200,{projects:await registry.list()});
       if(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json')){
+        if(own&&route==='/onboarding'){
+          if(origin!=='http://'+host||registry.previewProject)return send(res,403,{error:'请从本地工作台操作'});
+          return send(res,200,await require('./desktop/onboarding.cjs').onboarding(registry,await body(req)));
+        }
         if(own&&route==='/storage'){
           return send(res,200,await require('./desktop/storage.cjs').manage(registry,await body(req)));
         }
@@ -285,7 +289,7 @@ async function main(){
         for(const row of saved.projects||[]){
           const cfg=row?.config&&path.resolve(registry.root,row.config);
           if(!cfg||!fs.existsSync(cfg))continue;
-          try{require('node:child_process').execFileSync(process.execPath,[cli,'up','-c',cfg],{stdio:'ignore',timeout:20000});}catch{}
+          try{require('node:child_process').execFileSync(process.execPath,[cli,'up','-c',cfg],{stdio:'ignore',timeout:20000,windowsHide:true});}catch{}
         }
       }catch{}
     }

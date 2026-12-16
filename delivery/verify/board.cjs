@@ -35,7 +35,7 @@ function pickTarget(list, requested) {
 }
 
 function hdc(...args) {
-  return execFileSync('hdc',args,{encoding:'utf8', timeout:30000, maxBuffer:8*1024*1024});
+  return execFileSync('hdc',args,{encoding:'utf8', windowsHide:true, timeout:30000, maxBuffer:8*1024*1024});
 }
 
 function verifyInstalled(target, config, expected, tmp) {
