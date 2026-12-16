@@ -33,7 +33,8 @@ interface TestsState {
 // Rechecks update an existing delivery. Creation order alone can select
 // diagnostics from an older commit or a different draft.
 function latestForDraft(runs: RunSummary[], draftId: string, version?: number) {
-  return runs.filter(r => r.draftId === draftId && r.draftVersion === version)
+  // Archiving a superseded diagnostic also changes updatedAt. Keep it in history only.
+  return runs.filter(r => !r.closed && r.draftId === draftId && r.draftVersion === version)
     .sort((a,b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))[0];
 }
 

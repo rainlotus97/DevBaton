@@ -186,7 +186,7 @@ function bridge(registry,port=address.port){
         const ancestors=registry.previewProject?'http://127.0.0.1:*':"'none'";
         if(registry.previewProject)res.setHeader('X-DevBaton-Preview-Project',registry.previewProject);
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store',
-          'Content-Security-Policy':"default-src 'none'; frame-ancestors "+ancestors+"; frame-src 'self' http://127.0.0.1:*; img-src 'self' data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"});
+          'Content-Security-Policy':"default-src 'none'; frame-ancestors "+ancestors+"; frame-src 'self' http://127.0.0.1:*; img-src 'self' data: blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'"});
         return res.end(content);
       }
       if(req.headers['x-uiforge-inbox']!=='1')return send(res,403,{error:'请使用 DevBaton 采集扩展'});

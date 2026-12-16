@@ -182,14 +182,16 @@ test('UI export transfers only selected saved page cases, without losing edits o
   draft.cases.push({id:'machine',check:'quality',expected:'Pass',owner:'settings'});
   const baseSha = 'a'.repeat(40);
   const run = {id:'r1',draftId:'sample',draftVersion:1,candidateSha:baseSha,
-    phase:'test',testOnly:true,paused:true,canRetest:true};
+    phase:'test',testOnly:true,paused:true,canRetest:true,updatedAt:'2026-01-01'};
   const methods = [];
+  const requestedRuns = [];
   await page.route(first+'mcp', async route => {
     const {id,params:{name}} = route.request().postDataJSON();
+    if(name==='run_status') requestedRuns.push(route.request().postDataJSON().params.arguments.runId);
     methods.push(name);
     const result = { project_info:{project:'alpha',baseSha,checkModes:{functional:'web'},
         testChecks:['functional'],caseChecks:['functional']},
-      list_runs:{runs:[run]},
+      list_runs:{runs:[{...run,id:'archived',phase:'complete',closed:true,updatedAt:'2026-01-02'},run]},
       run_status:{...run,evidence:[{check:'functional',status:'FAIL',cases:[
         {id:draft.cases[0].id,status:'FAIL',step:2,action:'select',testId:'mode',observed:'off'}
       ]}]},
@@ -201,12 +203,30 @@ test('UI export transfers only selected saved page cases, without losing edits o
   await page.goto(first+'?view=test');
   await page.waitForURL(origin+'/?view=tests&projectId=alpha');
   await page.getByTestId('cases.export-ui').click();
+  assert.ok(requestedRuns.includes(run.id) && !requestedRuns.includes('archived'));
   const {id,expected,steps} = draft.cases[0];
   await page.locator('#uiKit[open]').waitFor();
   const received = JSON.parse(await page.locator('#caseInput').inputValue());
   assert.equal(await page.evaluate(() => sessionStorage.getItem('devbaton.ui.export')),null);
   assert.deepEqual(received,{cases:[{id,expected,steps}]});
   assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','get_draft','list_components','list_briefs','get_page_cases'].includes(name)),methods.join(', '));
+});
+
+test('workbench permits decoding locally assembled evidence images under its real CSP',async t=>{
+  const {origin}=await setup(t);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(origin+'/?view=plan&projectId=alpha');
+  const width=await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=8;
+    const url=URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve,'image/png')));
+    const img=new Image();
+    try { img.src=url; await img.decode(); return img.naturalWidth; }
+    finally { URL.revokeObjectURL(url); }
+  });
+  assert.equal(width,8);
 });
 
 test('manual verification does not mark missing review or tests as passed',async t=>{
