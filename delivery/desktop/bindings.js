@@ -101,7 +101,7 @@ export function enableBindings($,element,initial,mac){
   $('onboardRepo').onclick=async()=>{
     const directory=field.value.trim();
     if(!/^(\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(directory)){
-      message(bi('请先输入本机 Git 仓库的绝对路径。','Enter an absolute local Git repository path first.'),true);
+      message('DB-DIR-001 · '+bi('请先输入本机 Git 仓库的绝对路径。','Enter an absolute local Git repository path first.'),true);
       return field.focus();
     }
     if(pending)return;

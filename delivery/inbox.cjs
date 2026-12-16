@@ -115,7 +115,7 @@ function inbox(db, config, blobs) {
   async function compile(source, name) {
     // Keep historical pinned manifests readable, but never silently reuse
     // an IR compiled by an older pipeline or under other project settings.
-    const design = config.v3?.design || {};
+    const design = require('./workflow-config.cjs').current(config).design;
     const key = revisionFor(['design/3.3', source.sha256, config.platform, design]);
     const lease = randomUUID();
     // Serialize identical requests across processes, without holding a write

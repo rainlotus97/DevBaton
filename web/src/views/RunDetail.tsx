@@ -67,6 +67,34 @@ interface LoadedArtifact {
   text?: string;
 }
 
+function LocalVerification({run,submit}:{run:RunDetailData;submit:(data:Record<string,unknown>)=>Promise<void>}){
+  const m=run.manual!;
+  const [checked,setChecked]=useState(m.checked);
+  const [note,setNote]=useState(m.note);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const act=async(action:string)=>{
+    setBusy(true);
+    try{await submit({runId:run.id,acceptanceKey:m.key,candidateSha:run.candidateSha,action,checked,note,confirmed:action==='accept'});}
+    catch(e){setError(String(e));}finally{setBusy(false);}
+  };
+  return <div className="wb-details" data-testid="local.verification">
+    <strong>本地人工核验 · {run.candidateSha?.slice(0,10)}</strong>
+    <p>{m.verification}</p><p className="wb-sub">只归档到本机，未执行的检查不会记为通过。此操作不会创建 PR。</p>
+    {m.steps.map(s=><label key={s.id} style={{display:'flex',gap:9,alignItems:'start'}}>
+      <input style={{width:16,height:16,flex:'none'}} type="checkbox" checked={checked.includes(s.id)}
+        onChange={e=>setChecked(e.target.checked?[...checked,s.id]:checked.filter(x=>x!==s.id))}/>
+      <span>{s.requirement}<br/><small>{s.flow} · {s.cases.join('、')}</small></span>
+    </label>)}
+    <textarea style={{width:'100%',margin:'14px 0'}} placeholder="填写人工核验结论" value={note} maxLength={3000} onChange={e=>setNote(e.target.value)}/>
+    <div className="wb-actions">
+      <button disabled={busy} onClick={()=>act('save')}>保存进度</button>
+      <button disabled={busy||!note.trim()||checked.length!==m.steps.length} onClick={()=>act('accept')}>确认核验并仅本地归档</button>
+      <button className="subtle" disabled={busy} onClick={()=>act('exit')}>退出人工核验</button>
+    </div><small role="status">{error}</small>
+  </div>;
+}
+
 type RunTab = 'tasks' | 'checks' | 'acceptance';
 
 export const RunDetail: React.FC<RunDetailProps> = ({
@@ -300,12 +328,12 @@ export const RunDetail: React.FC<RunDetailProps> = ({
               </button>
             )}
             {!run.simulation&&run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>补测当前提交</button>}
-            {!run.simulation && run.phase !== 'complete' && !run.sessionMode && (
+            {!run.simulation && run.phase !== 'complete' && !run.sessionMode && run.phase!=='manual' && (
               <button type="button" disabled={busy} onClick={handleTogglePause}>
                 {run.paused ? bi('恢复派发', 'Resume') : bi('暂停派发', 'Pause')}
               </button>
             )}
-            {!run.simulation && run.phase !== 'complete' && (
+            {!run.simulation && run.phase !== 'complete' && run.phase!=='manual' && (
               <button type="button" className="danger" disabled={busy} onClick={()=>ask('close')}>
                 {bi('终止并归档', 'Close Run')}
               </button>
@@ -340,6 +368,10 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         </div>
 
         <div className="db-pane-scroll">
+          {run.phase==='manual'&&run.manual&&<LocalVerification run={run} key={run.manual.key} submit={async data=>{
+            const next=await deps.wf.invoke(project.id,'manual_record',data);
+            setRun(next);onReload();
+          }}/>}
           {currentTab === 'tasks' && run.tasks && (
             <div className="db-dag-wave-grid">
               {(run.order || run.tasks.map((x) => x.id)).map((tId) => {

@@ -257,10 +257,11 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <button id="archiveNav" data-view="archive"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg><span data-i18n="nav.archive">归档记录</span></button>
   <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span data-i18n="nav.more">更多</span></summary><div class="navMore">
     <button id="newProjectEntry" hidden aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3zM12 11v6m-3-3h6"/></svg><span data-i18n="dlg.newProject">新建项目</span></button>
+    <button id="standardsOpen" hidden data-testid="standards.open" aria-haspopup="dialog"><svg aria-hidden="true" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.8"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg><span>项目规范</span></button>
     <button id="setupOpen" data-testid="setup.open" hidden aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span id="setupLabel">安装与接入</span></button>
     <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg><span data-i18n="nav.help">命令指南</span> <kbd>?</kbd></button>
     <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg><span data-i18n="nav.models">Agent 与模型</span></button>
-    <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
+    <button id="openBindings" data-testid="bindings.open" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
     <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg><span data-i18n="nav.handoff">跨设备交接</span></button>
     <button id="storageOpen" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>存储管理</span></button>
     <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span data-i18n="nav.bin">回收站</span></button>
@@ -374,8 +375,30 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </aside></article>
 <div id="status" role="alert"></div>
 </main>
+<dialog id="standardsPanel" data-testid="standards.panel" class="db-sheet" aria-labelledby="standardsHeading">
+  <div class="db-sheet-inner">
+    <header><div><h3 id="standardsHeading">项目规范</h3><small id="standardsProject"></small></div><button id="standardsClose" class="dlg-close" aria-label="关闭">×</button></header>
+    <div id="standardsBody">
+      <div class="standards-tabs"><button id="standardsDocs">需求拆分</button><button id="standardsSvg">SVG 识别规则</button></div>
+      <div id="documentOptions">
+        <label class="standard-row"><span><strong>Story 详设</strong><small>架构、流程、异常恢复和代码设计，导出 Markdown。</small></span><select id="storyMode" data-testid="standards.story"></select></label>
+        <label id="storyOptions">补充提示词或模板<textarea rows="4" id="storyTemplate" maxlength="3000" placeholder="例如：按模块列出改动路径、依赖、接口与回滚策略。"></textarea></label>
+        <label class="standard-row"><span><strong>黑盒自测用例</strong><small>按 testcase-xlsx 的 IR / SR 分层，导出 Excel。</small></span><select id="caseMode" data-testid="standards.cases"></select></label>
+        <small id="caseOptions">包含前置条件、用户操作、业务预期和可执行步骤。异常用例核对日志或错误码。</small>
+        <p id="strategyNote">AI 判断适用于偶尔有大需求的项目。小修可以跳过，拆分时会显示原因。</p>
+        <small>开启后，在需求拆分阶段预览并确认。关闭时仍保留任务的基础验收条件。</small>
+      </div>
+      <div id="svgOptions" hidden>
+        <label>项目适配规则 · JSON<textarea id="svgAdapters" spellcheck="false" rows="9"></textarea></label>
+        <small>按图层、文字、属性或来源识别组件。保存会替换本项目的规则列表，留空数组 [] 恢复内置识别。原稿与验收基准保持不变。</small>
+        <details><summary>规则示例</summary><pre>[{"id":"trend","match":{"layerIncludes":"趋势"},"kind":"chart","component":"TrendChart"}]</pre></details>
+      </div>
+    </div>
+    <footer><small id="standardsStatus" role="status"></small><button id="standardsSave" data-testid="standards.save">保存规范</button></footer>
+  </div>
+</dialog>
 <dialog id="setupPanel" class="db-sheet" aria-labelledby="setupHeading" data-testid="setup.panel">
-  <div class="db-sheet-inner"><header><h3 id="setupHeading">安装与接入</h3><button type="button" id="setupClose" class="dlg-close" aria-label="关闭">×</button></header>
+  <div class="db-sheet-inner"><header><h3 id="setupHeading" data-testid="setup.heading">安装与接入</h3><button type="button" id="setupClose" class="dlg-close" aria-label="关闭">×</button></header>
     <div id="setupSteps"></div>
     <footer><small id="setupStatus" role="status"></small><button type="button" class="subtle" id="setupRefresh">重新检测</button></footer>
   </div>
@@ -511,11 +534,11 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <p data-i18n="dlg.bindingsDesc">在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
   <form id="bindingForm">
     <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
-    <input id="directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
+    <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
     <label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
     <select id="bindingProject" aria-label="绑定项目"></select>
     <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
-    <footer><span id="bindingStatus" role="status"></span><button type="button" id="onboardRepo" class="subtle" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
+    <footer><span id="bindingStatus" data-testid="bindings.status" role="status"></span><button type="button" id="onboardRepo" data-testid="bindings.onboard" class="subtle" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
   </form>
   <div class="row"><b id="bindingCount" data-i18n="dlg.boundDirs">已绑定目录</b><button class="subtle" id="reloadBindings" data-i18n="common.refresh">刷新</button></div>
   <div id="bindingList"></div>

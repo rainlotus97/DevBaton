@@ -156,6 +156,9 @@ export interface DraftSummary {
 }
 
 export interface BehaviorItem {
+  irName?: string;
+  sr?: string;
+  exceptionExemption?: string;
   id: string;
   requirement?: string;
   flow?: string;
@@ -196,6 +199,10 @@ export interface CaseStep {
 }
 
 export interface DraftCase {
+  sr?: string;
+  title?: string;
+  type?: string;
+  stepsText?: string;
   id: string;
   owner?: string;
   check: string;
@@ -207,7 +214,9 @@ export interface DraftCase {
   steps?: CaseStep[];
 }
 
+type DocumentDecision={generate:boolean;reason?:string;mode:'auto'|'required'};
 export interface DraftDoc {
+  documents?:{story?:DocumentDecision;cases?:DocumentDecision;policy:string};
   version?: string;
   project?: string;
   platform?: string;
@@ -348,6 +357,7 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+manual?:{key:string;verification?:string;checked:string[];note:string;steps:{id:string;requirement:string;flow:string;cases:string[]}[]};
   revision?: string;
   order?: string[];
   tasks?: DraftTask[];

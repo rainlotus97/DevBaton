@@ -248,6 +248,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     requireThat(autoDraftPR === undefined || (autoDraftPR && autoDraftPR === planHash),
       '自动 Draft PR 必须单独确认本次计划和发布目标');
     const { baseline, revision: saved } = await service('requirements').call('freeze_draft', { draftId, version, approval });
+    require('./document-policy.cjs').verify(db,config,baseline,draftId);
     const compiled = bindPool(await plan(config, baseline, candidateSha, endpoint, connect, autoDraftPR !== undefined), baseline, pool);
     requireThat(compiled.revision === approval && saved === compiled.revision, 'Requirements service returned a different baseline');
     requireThat(planHash && planHash === compiled.planHash, 'Execution plan changed, validate and approve it again');
@@ -259,6 +260,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     requireThat(config.repo, 'Testing HEAD requires a configured project repository');
     let { draft, draftVersion } = await service('requirements').call('get_draft', { draftId });
     requireThat(draftVersion === version, 'Draft changed, reload the saved version');
+    require('./document-policy.cjs').verify(db,config,draft,draftId);
     if (taskId) draft = require('./planning.cjs').taskTest(draft, taskId);
     // This command never invokes AI, implementation or publication. Keep the draft's
     // own baseline for visual comparisons, even if HEAD has advanced since editing.

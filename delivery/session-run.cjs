@@ -20,6 +20,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
       async ({ draftId, version }) => {
         const { draft, draftVersion } = await service('requirements').call('get_draft', { draftId });
         requireThat(draftVersion === version, 'Draft changed, reload the saved version');
+        require('./document-policy.cjs').verify(db,config,draft,draftId);
         const compiled = await plan(config, draft, undefined, endpoint, connect);
         const baseline = selectTasks(draft).draft;
         if(config.v3){

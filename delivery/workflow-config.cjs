@@ -13,6 +13,7 @@ const presets = {
 };
 const defaults = {
   version:3, preset:'standard',
+  documents:{story:'off',cases:'off',storyTemplate:''},
   workflow:{execution:'hybrid',concurrency:2,independentTaskSessions:true,componentFirst:true},
   design:{context:'compact',starterCode:'on_demand',semanticAnalysis:'uncertain_regions',preserveSource:true,
     preprocess:{stripComments:true,snapToGrid:false,ocr:true,adapters:[]},
@@ -29,6 +30,7 @@ const defaults = {
   usage:{enabled:true,warnAtPercent:80}
 };
 const options = {
+  story:['off','auto','required'],cases:['off','auto','required'],
   execution:['hybrid','cli','desktop'], screenshots:['checkpoints','all'], recording:['off'],
   engine:['pixelmatch','legacy','builtin'], screenshotUnavailable:['allow_verified_controls','block'],
   trace:['on_failure','off'], context:['compact'], starterCode:['on_demand'], capture:['auto'],
@@ -63,7 +65,11 @@ function merge(base, patch, schema=allowed, prefix='') {
   for(const [k,v] of Object.entries(patch)){
     const key=prefix+k;
     requireThat(Object.hasOwn(schema,k), '未知配置 '+key);
-    if(key==='design.preprocess.adapters')next[k]=require('../packages/ir2-core/design-adapters').validate(v);
+    if(key==='documents.storyTemplate'){
+      requireThat(typeof v==='string'&&v.length<=3000&&!v.includes('\0'),'Story 模板最多 3000 字符');
+      next[k]=v;
+    }
+    else if(key==='design.preprocess.adapters')next[k]=require('../packages/ir2-core/design-adapters').validate(v);
     else if(key==='testing.visual.overrides')next[k]=visualOverrides(v);
     else if(isRecord(schema[k])) next[k]=merge(base?.[k],v,schema[k],key+'.');
     else {
@@ -206,4 +212,9 @@ function manage(config,args={}){
   return {revision,changed,changes,raw,yaml,rules,effective,presets:Object.keys(presets),applied:!!args.apply,
     restartRequired:!!args.apply||hash(JSON.stringify(config.v3||null))!==hash(JSON.stringify(original?current:null))};
 }
-module.exports={resolve,apply,load,manage,presets};
+function current(config){
+  const text=config.repo?read(config.repo,configPath):'';
+  if(text.trim())return resolve(decode(text));
+  return {...defaults,...config.v3,documents:config.v3?.documents||defaults.documents};
+}
+module.exports={current,resolve,apply,load,manage,presets};

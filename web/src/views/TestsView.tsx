@@ -371,7 +371,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
           <button type="button" disabled={!cases.length} onClick={() => handleExportXlsx('with_results')}>
             {t('tests.exportResults')}
           </button>
-          <button type="button" disabled={!cases.some(c=>c.steps?.length)} onClick={handleExportUi}>
+          <button type="button" data-testid="cases.export-ui" disabled={!cases.some(c=>c.steps?.length)} onClick={handleExportUi}>
             {bi('用当前用例生成代码','Generate from these cases')}
           </button>
           <button type="button" className="primary" disabled={!info?.baseSha || runningHead} onClick={handleRunHead}>

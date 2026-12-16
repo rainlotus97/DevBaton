@@ -28,6 +28,7 @@ function encodeFile(file: File): Promise<{ name: string; base64: string }> {
 
 export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info, deps, onReload }) => {
   const inbox = project.profile === 'inbox';
+  const [checkedProposal,checkProposal]=useState('');
   const [selected,setSelected]=useState<Record<string,string>>({});
   const [query,setQuery]=useState('');
   const [designs,setDesigns]=useState<Array<{id:string;name:string;collection:string}>>([]);
@@ -313,7 +314,10 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     }
   };
 
+  const proposalKey=brief.briefId+'@'+brief.version;
+  const requiresCheck=!!brief.plan?.documents;
   const handleAdopt = async () => {
+    if(requiresCheck&&checkedProposal!==proposalKey)return;
     setSubmitting(true);
     setStatus(bi('采纳中…', 'Adopting…'));
     try {
@@ -411,6 +415,11 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
           {activeTab === 'plan' && brief.plan ? (
             <div className="wb-col">
               <PlanDocuments plan={brief.plan} version={brief.version} />
+              {requiresCheck&&brief.proposed&&<label style={{display:'flex',gap:8,alignItems:'center'}}>
+                <input type="checkbox" style={{width:16,height:16}} data-testid="plan.confirm" checked={checkedProposal===proposalKey}
+                  onChange={e=>checkProposal(e.target.checked?proposalKey:'')}/>
+                {bi('已核对本版生成范围和验收标准','I reviewed this version and its acceptance criteria')}
+              </label>}
               {brief.plan.behaviors && brief.plan.behaviors.length > 0 && (
                 <div className="wb-details">
                   <strong style={{ fontSize: 13 }}>{`${bi('Story 行为规格', 'Behaviors')} · ${brief.plan.behaviors.length}`}</strong>
@@ -497,7 +506,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               {bi('复制讨论指令给当前对话', 'Copy Chat Prompt')}
             </button>
             {!inbox && brief.plan && !brief.draftId && (
-              <button type="button" className="primary" disabled={submitting} onClick={handleAdopt}>
+              <button type="button" className="primary" data-testid="plan.adopt" disabled={submitting||requiresCheck&&checkedProposal!==proposalKey} onClick={handleAdopt}>
                 {bi('采纳为可编辑草案', 'Adopt as Editable Draft')}
               </button>
             )}

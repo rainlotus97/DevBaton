@@ -1,3 +1,4 @@
+import {standardsPanel} from './standards.js';
 import { onboardingPanel } from './onboarding.js';
 import { storagePanel } from './storage.js';
 import { sections, enableImport } from './sections.js';
@@ -55,6 +56,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   }
 
   let selected;
+  if(standalone)standardsPanel({$,wf,active:()=>selected});
   if(standalone)onboardingPanel({$,element,request,create:pages.create,active:()=>selected});
   let openModels = new URLSearchParams(location.search).get('models') === '1';
   const storage = standalone && storagePanel({$,element,request});
@@ -169,7 +171,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('boardPlan').hidden = !standalone;
     $('boardPlan').onclick = () => { $('projectBoard').close(); go('plan', project.id); };
     $('boardRuns').hidden = project.profile === 'inbox';
-    if (!$('boardRuns').hidden) $('boardRuns').href = '/workflows/' + encodeURIComponent(project.id) + '/';
+    if (!$('boardRuns').hidden) $('boardRuns').href = '/?view=plan&projectId=' + encodeURIComponent(project.id);
     else $('boardRuns').removeAttribute('href');
 
     if (!$('projectBoard').open) $('projectBoard').showModal();
@@ -222,6 +224,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
 
     if(storage)storage(project);
     $('setupOpen').hidden=!standalone||!!project?.preview||projects().some(p=>p.preview);
+    $('standardsOpen').hidden=$('setupOpen').hidden||!project?.online||project.profile==='inbox';
     $('setupLabel').textContent=document.documentElement.lang==='en'?'Setup':'安装与接入';
     $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));
     $('newProjectEntry').hidden=!standalone||!project;

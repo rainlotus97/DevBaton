@@ -95,7 +95,7 @@ function normalizeRows(input = {}) {
 
   // Case 1: DevBaton unified draft ({ behaviors, cases }) or { cases, behaviors }
   const draft = isRecord(input.draft) ? input.draft : null;
-  const rawCases = draft?.cases || input.cases;
+  const rawCases = draft?.documents?.cases?.generate ? draft.cases.filter(c=>c.check==='functional') : draft?.cases || input.cases;
   requireThat(Array.isArray(rawCases) && rawCases.length > 0, '需要至少一条测试用例');
 
   const behaviors = draft?.behaviors || input.behaviors || [];

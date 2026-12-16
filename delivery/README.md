@@ -88,7 +88,7 @@ node delivery/desktop.cjs call compose_brief '{"projectId":"web","collection":"�
 
 ## 完整网页工作台
 
-先启动桌面服务，使用默认项目清单运行 `npm start`，打开[本机工作台](http://127.0.0.1:47653/workflows/web/)。端口冲突可用 `npm start -- --port 4280`。入口和操作表见[使用指南](../README.md)。
+先启动桌面服务，使用默认项目清单运行 `npm start`，打开[本机工作台](http://127.0.0.1:47653/?view=plan&projectId=web)。端口冲突可用 `npm start -- --port 4280`。入口和操作表见[使用指南](../README.md)。
 
 - 组件加工台位于同源 `/studio/`，默认共用 `~/.ui-forge/store`，可用 `UI_FORGE_STORE_DIR` 隔离。交付固定使用导入时的组件快照。换图时请解除关联再选择。
 - 演练的仓库、草案、运行、证据和模拟 PR 保存在 `.delivery-state/workbench`。设置 `UI_FORGE_DEMO_DIR` 可另建演练。受控脚本仅实现预置示例。

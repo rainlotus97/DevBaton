@@ -1,0 +1,44 @@
+{
+  "title": "首次接入与目录校验",
+  "behaviors": [{
+    "id": "workspace",
+    "irName": "DevBaton 首次接入",
+    "sr": "FR-DB-001.1",
+    "requirement": "用户能从更多打开安装与接入，接入项目时能识别相对路径并获得纠正提示。",
+    "sources": ["brief"],
+    "flow": "打开工作台 → 更多 → 安装与接入 → 核对接入入口。使用相对路径接入项目时显示错误并允许重填。",
+    "architecture": "工作台只负责展示入口与本机输入校验。安装面板读取接入状态，目录绑定面板单独处理路径。通过本机校验后才允许提交给桌面服务，由服务确认仓库身份。",
+    "flows": [
+      "更多菜单打开安装面板，展示当前环境的接入状态。关闭面板后回到工作台。",
+      "在目录绑定中选择接入为执行项目。如果路径不完整，保留输入并显示纠正提示，用户可修改后重试。"
+    ],
+    "codeDesign": {
+      "delivery/desktop/card.html": "为菜单、安装标题、路径输入、提交和反馈提供稳定定位标识。错误提示通过 role=status 公布。",
+      "delivery/desktop/bindings.js": "接入按钮先读取并去除路径两端空白，拒绝非绝对路径并返回 DB-DIR-001，不发起接入请求。"
+    },
+    "edgeCases": "相对路径不得按进程工作目录解析。保留输入框供修正，已有项目绑定保持不变。",
+    "api": {"decision":"none","operations":[],"enums":[]},
+    "ui": {"kind":"modify_page","route":"/"},
+    "cases": ["TC-001.1-01","TC-001.1-02"]
+  }],
+  "tasks": [{
+    "id":"setup","title":"实现接入引导与目录错误反馈","behaviors":["workspace"],
+    "paths":["delivery/desktop"],"dependsOn":[]
+  }],
+  "cases": [
+    {
+      "id":"TC-001.1-01","owner":"setup","check":"functional","sr":"FR-DB-001.1","type":"功能",
+      "title":"从工作台打开安装与接入","priority":"P0","precondition":"已打开中文版桌面工作台，更多菜单处于收起状态。",
+      "stepsText":"1. 点击左下角的更多。\n2. 选择安装与接入。",
+      "expected":"弹出安装面板，标题为「安装与接入」。",
+      "steps":[{"action":"click","testId":"workspace.more"},{"action":"click","testId":"setup.open"},{"action":"text","testId":"setup.heading","value":"安装与接入"}]
+    },
+    {
+      "id":"TC-001.1-02","owner":"setup","check":"functional","sr":"FR-DB-001.1","type":"异常",
+      "title":"阻止使用相对路径接入项目","priority":"P1","precondition":"已打开中文版桌面工作台，可管理目录绑定。",
+      "stepsText":"1. 在更多中选择目录绑定。\n2. 本机目录填写 relative。\n3. 点击接入为执行项目。",
+      "expected":"显示错误码 DB-DIR-001，提示请先输入本机 Git 仓库的绝对路径。输入框保留 relative。",
+      "steps":[{"action":"click","testId":"workspace.more"},{"action":"click","testId":"bindings.open"},{"action":"fill","testId":"bindings.directory","value":"relative"},{"action":"click","testId":"bindings.onboard"},{"action":"text","testId":"bindings.status","value":"DB-DIR-001 · 请先输入本机 Git 仓库的绝对路径。"},{"action":"value","testId":"bindings.directory","value":"relative"}]
+    }
+  ]
+}

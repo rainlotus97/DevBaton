@@ -197,7 +197,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
       const openBriefs = nextSnap.briefs.filter((b) => !nextSnap.drafts.some((d) => d.briefId === b.id));
 
       if (!store.state.planSelection) {
-        if (activeEntries[0]) store.state.planSelection = { kind: activeEntries[0].kind, id: activeEntries[0].id };
+        const q=new URLSearchParams(location.search);
+        const requested=q.get('projectId')===project.id;
+        if(requested&&nextSnap.runs.some(r=>r.id===q.get('run')))store.state.planSelection={kind:'run',id:q.get('run')!};
+        else if(requested&&nextSnap.drafts.some(d=>d.id===q.get('draft')))store.state.planSelection={kind:'draft',id:q.get('draft')!};
+        else if(requested&&nextSnap.briefs.some(b=>b.id===q.get('brief')))store.state.planSelection={kind:'brief',id:q.get('brief')!};
+        else if (activeEntries[0]) store.state.planSelection = { kind: activeEntries[0].kind, id: activeEntries[0].id };
         else if (openBriefs[0]) store.state.planSelection = { kind: 'brief', id: openBriefs[0].id };
         else if (openTickets.length) store.state.planSelection = { kind: 'tickets', id: 'tickets' };
         else if (archivedEntries[0]) store.state.planSelection = { kind: archivedEntries[0].kind, id: archivedEntries[0].id };

@@ -206,3 +206,24 @@ test('desktop v3 records only claimed in-scope work and distinguishes pending ca
   assert.equal((await runner.tools.run_brief.call({runId:run.id})).next,'submit_session_candidate');
   await assert.rejects(record('RUNNING'),/已完成/);
 });
+
+test('legacy local checkpoint pins a recorded commit without conferring test or review approval',async t=>{
+  const {runner,dir,baseSha}=makeRunnerFixture(t);
+  const tools=runner.tools;
+  const {id:runId}=await tools.start_session_run.call({draftId:'d1',version:1});
+  const note='已在本地验证，待人工核验';
+  await assert.rejects(tools.stage_session_local.call({runId,candidateSha:baseSha,note}),/桌面任务/);
+  fs.appendFileSync(path.join(dir,'README.md'),'candidate\n');
+  execFileSync('git',['commit','-am','candidate'],{cwd:dir});
+  const candidateSha=execFileSync('git',['rev-parse','HEAD'],{cwd:dir,encoding:'utf8'}).trim();
+  await tools.record_session_task.call({runId,taskId:'t1',status:'PASS',commit:candidateSha,summary:note,files:['src/index.js']});
+  const r=await tools.stage_session_local.call({runId,candidateSha,note});
+  assert.equal(r.phase,'manual');
+  assert.equal(r.manual.localOnly,true);
+  assert.deepEqual(r.manual.checked,[]);
+  assert.equal(Object.keys(r.jobs).length,0);
+  assert.ok(!r.decision);
+  const exited=await tools.manual_record.call({runId,candidateSha,acceptanceKey:r.manual.key,action:'exit'});
+  assert.equal(exited.phase,'develop');
+  assert.equal(exited.candidateSha,null);
+});

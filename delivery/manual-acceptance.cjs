@@ -19,7 +19,7 @@ async function choice(config,run,sha) {
   return {sha,files};
 }
 function verify(config,run,args) {
-  requireThat(run.phase==='manual' && run.paused && run.profile==='local' && !run.pr && !run.decision &&
+  requireThat(run.phase==='manual' && run.paused && (run.profile==='local'||(run.sessionMode&&run.manual?.localOnly)) && !run.pr && !run.decision &&
     !Object.keys(run.jobs).length && run.settings===settingsFor(config) && run.manual?.key===args.acceptanceKey &&
     run.candidateSha===args.candidateSha,'人工验收记录已变化，请刷新并核对提交');
 }
@@ -27,6 +27,31 @@ function tools({config,load,save,preview,display}) {
   const key={runId:string,candidateSha:string,acceptanceKey:string};
   const fields=Object.keys(key);
   return {
+    stage_session_local:tool('Pin the recorded desktop commit for human-only local verification. Does not certify checks or authorize publication.',
+      object({runId:string,candidateSha:string,note:string},['runId','candidateSha','note']),async args=>{
+        const r=load(args.runId);
+        requireThat(require('./status.cjs').waitingForCandidate(r)&&!r.workflowSnapshot&&
+          !r.pr&&!r.autoDraftPR&&!r.decision&&!r.testOnly&&!Object.keys(r.jobs).length&&r.settings===settingsFor(config),
+          '仅支持配置未变化且尚未提交候选的旧版桌面任务');
+        const sha=args.candidateSha;
+        requireThat(sha!==r.baseline.baseSha&&/^[a-f0-9]{40}$/.test(sha)&&args.note?.trim()&&args.note.length<=2400,'请提供本机已验证的提交和验证范围');
+        await commitExists(config.repo,sha);
+        requireThat(await git(config.repo,['rev-parse','HEAD'])===sha,'请核对最新的工作目录提交');
+        for(const unit of Object.values(r.units)){
+          requireThat(/^[a-f0-9]{40}$/.test(unit.commit)&&
+            (await git(config.repo,['merge-base',unit.commit,sha]))===unit.commit,'候选没有包含已记录的任务提交');
+        }
+        const ref='refs/delivery/'+r.id+'/'+sha;
+        await git(config.repo,['update-ref',ref,sha]);
+        requireThat(json(r)===json(load(r.id)),'运行已变化');
+        r.manualPrevious={phase:r.phase,round:r.round,paused:r.paused,candidateSha:null,candidateRef:null};
+        r.manual={localOnly:true,key:randomUUID(),previous:r.baseline.baseSha,files:[],checked:[],note:'',
+          verification:args.note.trim(),blockers:['仅本地核验，未完成自动审核，禁止发布'],
+          steps:r.baseline.behaviors.map(b=>({id:b.id,requirement:b.requirement,flow:b.flow,cases:b.cases}))};
+        r.phase='manual'; r.paused=true; r.candidateSha=sha;r.candidateRef=ref;
+        save(r,'MANUAL_STARTED',{candidateSha:sha,localOnly:true,verification:r.manual.verification});
+        return display(r);
+      }),
     manual_candidates:tool('List the paused local commit and scoped direct corrections. Read only.',
       object({runId:string},['runId']),async ({runId})=>{
         const r=load(runId);

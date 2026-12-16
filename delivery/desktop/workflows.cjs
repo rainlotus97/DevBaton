@@ -1,7 +1,7 @@
 const { pipeline } = require('node:stream/promises');
 const { send } = require('../mcp.cjs');
 const { HASH, requireThat } = require('../protocol.cjs');
-const { panelAsset } = require('../panel.cjs');
+const {workspacePath}=require('./endpoint.cjs');
 
 const routes = new Map([
   ['/project', ['GET']],
@@ -28,7 +28,7 @@ async function peerLink(registry, project, target, origin) {
   for (const row of await registry.list()) {
     if (!row.online || row.profile === 'inbox' || row.id === project.id || !/^[a-zA-Z][\w-]{0,31}$/.test(row.id)) continue;
     const peer = await workflow(registry, row.id, origin).catch(() => null);
-    if (peer && peer.base + '/' === target) return origin + '/workflows/' + peer.id + '/';
+    if (peer && peer.base + '/' === target) return origin + workspacePath(peer.id);
   }
 }
 
@@ -46,7 +46,6 @@ async function workflowRoute(req, res, registry, origin) {
   const studioAsset = path.startsWith('/studio/') && !path.startsWith('/studio/api/');
   if (!methods && /\.(css|js)$/.test(path)) {
     if (studioAsset) return require('../studio.cjs').studio(req, res, url);
-    if (panelAsset(res, path)) return;
     return send(res, 404, { error: '未找到工作流资源' });
   }
   const project = await workflow(registry, id, origin);
@@ -57,12 +56,15 @@ async function workflowRoute(req, res, registry, origin) {
 
   // Serve only local, known assets. No executable content comes from the workflow HTTP service.
   if (!methods) {
-    if (path === '' || path === '/studio') {
+    if (path === '' || path === '/') {
+      res.writeHead(307,{Location:workspacePath(id,url.searchParams)});
+      return res.end();
+    }
+    if (path === '/studio') {
       res.writeHead(308, { Location: '/workflows/' + id + path + '/' + url.search });
       return res.end();
     }
     if (studioAsset) return require('../studio.cjs').studio(req, res, url);
-    if (path === '/') return panelAsset(res, path);
     return send(res, 404, { error: '未找到工作流资源' });
   }
 

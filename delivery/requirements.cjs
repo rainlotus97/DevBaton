@@ -86,7 +86,7 @@ function validateBaseline(draft) {
     id(test.check, 'check');
     requireThat(typeof test.expected === 'string' && test.expected.trim() && taskIds.has(test.owner), `${test.id}: expected outcome and task owner are required`);
     if (test.priority !== undefined) {
-      requireThat(['L0', 'L1', 'L2', 'P0', 'P1', 'P2'].includes(test.priority), `${test.id}: invalid priority`);
+      requireThat(['L0', 'L1', 'L2', 'P0', 'P1', 'P2', 'P3'].includes(test.priority), `${test.id}: invalid priority`);
     }
     if (test.category !== undefined) {
       requireThat(['functional', 'ui_visual', 'boundary_error'].includes(test.category), `${test.id}: invalid category`);

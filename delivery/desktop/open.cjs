@@ -85,7 +85,7 @@ async function destination(argv,base=origin){
     url.searchParams.set('directory',directory);
   }
   if(page==='workflow'&&alias){
-    url.pathname='/workflows/'+alias+'/';
+    url=new URL(require('./endpoint.cjs').workspacePath(alias),base);
   }else if(focused||page==='tasks'||tab||page==='workflow'){
     if(values.link)requireThat(values.link.startsWith('http://'),'Expected a local DevBaton collection URL');
     const args={...parseTarget(values.link),directory};

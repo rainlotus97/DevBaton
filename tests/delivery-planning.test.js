@@ -35,7 +35,7 @@ async function setup(t) {
   }});
   t.after(()=>{planning.close();db.close();fs.rmSync(dir,{force:true,recursive:true});});
   const call = async (name,args={}) => (planning.tools[name] || drafts[name]).call(args);
-  return {call,dir,plan:exampleTasks(sha)};
+  return {call,dir,db,config,plan:exampleTasks(sha)};
 }
 
 test('pin multiple designs and original DOCX bytes, preview selectively, reject unknown sources and stale turns',async t=>{
@@ -233,4 +233,55 @@ test('large fan-in graphs are indexed by byte budget and prioritize the selected
   assert.ok(page.next);
   const row=await call('read_brief_section',{...key(turn),name:'tasks',rowId:'unit109'});
   assert.equal(JSON.parse(row.text).dependsOn.length,111);
+});
+
+test('mandatory Story and IR/SR cases are reviewed as one revision, with immutable acceptance criteria',async t=>{
+  const {call,db,config}=await setup(t);
+  const {verify}=require('../delivery/document-policy.cjs');
+  config.v3=require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required',storyTemplate:'说明目录绑定的职责'}});
+  const plan=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const item=await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'请核对',plan}});
+  const b=plan.behaviors[0],architecture=b.architecture;
+  b.architecture='待补充';
+  await assert.rejects(propose,/architecture/);
+  b.architecture=architecture;
+  const steps=plan.cases[0].steps,assertion=steps.pop();
+  steps.push({action:'visible',testId:assertion.testId});
+  await assert.rejects(propose,/实际状态断言/);
+  steps[steps.length-1]=assertion;
+  const proposal=await propose();
+  assert.throws(()=>verify(db,config,proposal.plan,''),/未确认/);
+  const {draftId}=await call('adopt_plan',key(proposal));
+  const {draft}=await call('get_draft',{draftId,version:1});
+  verify(db,config,draft,draftId);
+  draft.cases[0].expected='篡改预期';
+  assert.throws(()=>verify(db,config,draft,draftId),/已修改/);
+});
+
+test('off adds no prompt, optional generation requires an explicit decision for each active document',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  assert.equal(docs.instructions({}),'');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'auto',cases:'auto'}})};
+  const story={generate:false,reason:'单处文案修改'};
+  assert.throws(()=>docs.compile(config,{}, {story}),/documents.cases/);
+  assert.equal(docs.compile(config,{}, {story,cases:story}).cases.generate,false);
+});
+
+test('approved sample exports one Story and a blank IR/SR suite with the same stable case ids',()=>{
+  const plan=require('../docs/examples/first-run-plan.json');
+  const {briefDocument}=require('../delivery/panel/documents.js');
+  const {exportXlsx}=require('../delivery/export-xlsx.cjs');
+  const {unzipSync,strFromU8}=require('fflate');
+  const story=briefDocument({plan,version:1},'Story');
+  assert.doesNotMatch(story,/待补充/);
+  const file=exportXlsx({draft:plan,mode:'blank'});
+  const xml=strFromU8(unzipSync(Buffer.from(file.base64,'base64'))['xl/worksheets/sheet1.xml']);
+  assert.equal(file.count,2);
+  for(const c of plan.cases){
+    assert.ok(story.includes(c.id)&&xml.includes(c.id)&&xml.includes(c.sr));
+    assert.ok(xml.includes(c.precondition)&&xml.includes(c.expected));
+  }
+  assert.match(xml,/mergeCell ref="D2:D3"/);
+  assert.match(xml,/Pass,Failed,Block/);
 });

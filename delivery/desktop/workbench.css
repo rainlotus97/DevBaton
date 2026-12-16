@@ -603,3 +603,19 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #setupPanel footer{align-items:center;gap:12px;margin-top:16px}
 #setupStatus{flex:1 1 190px}
 #bindingForm .setup-publish{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:12px;text-wrap:pretty}#bindingForm .setup-publish input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--ink)}
+#standardsPanel{width:min(580px,calc(100vw - 26px))}
+#standardsPanel small{display:block;font-size:12px;line-height:1.65;color:var(--muted);overflow-wrap:anywhere}
+#standardsPanel label{color:inherit;font-size:13px}
+#standardsPanel .standard-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 0}
+#standardsPanel .standard-row strong{font-size:14px}
+#standardsPanel select{width:124px;flex:none}
+#standardsPanel textarea{width:100%;margin:7px 0;resize:vertical;font:inherit;font-size:13px;line-height:1.6;padding:10px}
+#standardsPanel pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#standardsPanel footer{margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+#standardsPanel footer button{flex:none}
+#standardsPanel .standards-tabs{display:flex;gap:16px;border-bottom:1px solid var(--line);margin:12px 0}
+#standardsPanel .standards-tabs button{font-size:13px;background:none;border:0;border-radius:0;color:var(--muted);padding:8px 0}
+#standardsPanel .standards-tabs [aria-pressed=true]{color:var(--ink);box-shadow:inset 0 -2px currentColor}
+#standardsPanel #strategyNote{margin:8px 0;padding:10px 12px;border-radius:10px;font-size:13px;background:var(--paper)}
+#standardsPanel [hidden]{display:none!important}
+@media(max-width:480px){#standardsPanel .standard-row{align-items:stretch;flex-direction:column}#standardsPanel select{width:100%}}

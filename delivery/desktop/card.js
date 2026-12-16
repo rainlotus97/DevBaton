@@ -39,6 +39,10 @@ function lock(value){
 function route(){
   if(!standalone)return '';
   const url=new URLSearchParams(location.search);
+  if(url.get('view')==='home'&&url.has('projectId')){
+    const legacy={'#test':'tests','#tasks':'plan','#status':'archive','#requirements':'plan'};
+    if(Object.hasOwn(legacy,location.hash))return legacy[location.hash];
+  }
   if(['tests','testui'].includes(url.get('view')))return 'tests';
   if(url.get('view')==='plan')return 'plan';
   if(url.get('view')==='archive')return 'archive';

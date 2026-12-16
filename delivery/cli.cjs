@@ -21,7 +21,7 @@ function location(config) {
 }
 
 // Use the existing stage tools in-process. Only the workflow MCP listens on a socket.
-async function launch(config, marker) {
+async function launch(config, marker, filename) {
   const address = location(config);
   const fingerprint = revisionFor(config);
   const info = projectInfo(config);
@@ -56,7 +56,7 @@ async function launch(config, marker) {
   clients.set('local:ui', require('./components.cjs').localComponents);
   const runner = require('./runner.cjs').createRunner(db, config, blobs, clients);
   const instance = randomUUID();
-  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief) });
+  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief, filename) });
   await once(server, 'listening');
   const stopFile = path.join(config.state, instance + '.stop');
   writeAtomic(marker, JSON.stringify({ ...address, pid: process.pid, fingerprint, instance }));
@@ -182,7 +182,7 @@ async function main() {
     if (!result.ready) process.exitCode = 1;
     return print(result);
   }
-  if (command === 'serve') return launch(config, marker);
+  if (command === 'serve') return launch(config, marker, filename);
   const existing = active(marker);
   if (command === 'down') {
     if (!existing) return print({ stopped: true });

@@ -136,7 +136,7 @@ function main() {
     const clients = new Map([['local:ui', require('./components.cjs').localComponents]]);
     const runner = require('./runner.cjs').createRunner(db, config, blobs, clients);
     tools = runner.tools;
-    panel = require('./panel.cjs').panel(config, runner.listenBrief);
+    panel = require('./panel.cjs').panel(config, runner.listenBrief, path.resolve(values.config));
     const timer = setInterval(() => runner.tick().catch(error => process.stderr.write(`${error.message}\n`)), config.tickMs || 500);
     timer.unref();
     cleanup.push(() => clearInterval(timer), runner.close);

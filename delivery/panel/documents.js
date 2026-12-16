@@ -5,15 +5,22 @@ function briefDocument(item, kind) {
   const {behaviors=[], cases=[], tasks=[], title, components=[]}=item.plan;
   const clean=value=>String(value??'').replace(/[&<>]/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[x]))
     .replace(/([\\`*_\[\]|])/g,'\\$1').replace(/[\r\n]+/g,' ');
-  const describe=value=>clean(typeof value==='object'?JSON.stringify(value):value);
+  const describe=(value,depth=0)=>{
+    if(!value||typeof value!=='object')return clean(value);
+    return Object.entries(value).map(([key,x])=>{
+      const label=Array.isArray(value)?'':clean(key)+' · ';
+      return '  '.repeat(depth)+'- '+label+(x&&typeof x==='object'?'\n'+describe(x,depth+1):clean(x));
+    }).join('\n');
+  };
   const lines=['# '+clean(title),'','版本 '+clean(item.version)+' · '+kind,''];
   if(item.plan.baseSha)lines.push('基线 · '+clean(item.plan.baseSha),'');
   if(kind==='Story'){
     for(const s of behaviors){
+      if(s.sr)lines.push('IR / SR · '+clean(s.irName)+' / '+clean(s.sr),'');
       lines.push('## '+clean(s.id)+' · '+clean(s.requirement),'',clean(s.flow),'');
       if(s.edgeCases)lines.push('边界与异常 · '+clean(s.edgeCases),'');
-      for(const [label,value] of [['来源',s.sources],['架构设计',s.architecture],['流程设计',s.flows||s.flow],
-        ['代码设计',s.codeDesign],['接口决策',s.api],['界面',s.ui?.route||s.ui?.kind]]){
+      for(const [label,value] of [['来源',s.sources?.map(x=>x==='brief'?'本次需求讨论':x)],['架构设计',s.architecture],['流程设计',s.flows||s.flow],
+        ['代码设计',s.codeDesign],['接口决策',s.api?.decision==='none'?'本次不涉及接口变更。':s.api],['界面',s.ui?.route||s.ui?.kind]]){
         lines.push('### '+label,'',value&&JSON.stringify(value)!=='[]'?describe(value):'待补充','');
       }
       lines.push('### 实现与依赖','');
@@ -31,7 +38,7 @@ function briefDocument(item, kind) {
       lines.push('## '+clean(t.id)+' · '+clean(t.expected),'',clean(t.owner)+' / '+clean(t.check),'');
       lines.push('优先级 · '+clean(t.priority||'未指定')+'　分类 · '+clean(t.category||'未指定'),
         '','前置条件 · '+clean(t.precondition||'待核对'),'');
-      for(const [i,x] of (t.steps||[]).entries())lines.push((i+1)+'. '+[x.client,x.action,x.testId||x.target||x.path,x.direction,x.value??x.expected,x.status].filter(v=>v!=null).map(describe).join(' · '));
+      for(const [i,x] of (t.steps||[]).entries())lines.push((i+1)+'. '+[x.client,x.action,x.testId||x.target||x.path,x.direction,x.value??x.expected,x.status].filter(v=>v!=null).map(v=>describe(v)).join(' · '));
       lines.push('');
     }
   } else {
@@ -108,13 +115,13 @@ function renderBriefDocs(item,root){
 function planGaps(plan){
   const gaps=[];
   const missing=v=>!v||typeof v==='object'&&!Object.keys(v).length;
-  for(const b of plan.behaviors||[]){
+  for(const b of plan.documents&&!plan.documents.story?.generate?[]:plan.behaviors||[]){
     const keys=[['architecture','架构'],['codeDesign','代码设计'],['edgeCases','异常与边界'],['sources','来源']].filter(([k])=>missing(b[k]));
     if(!b.flows&&!b.flow)keys.push(['flow','流程']);
     if(!b.cases?.length)keys.push(['cases','验收用例']);
     if(keys.length)gaps.push(b.id+' · 待核对'+keys.map(x=>x[1]).join('、'));
   }
-  for(const c of plan.cases||[]){
+  for(const c of plan.documents&&!plan.documents.cases?.generate?[]:plan.cases||[]){
     if(c.check!=='functional')continue;
     const steps=c.steps||[];
     const last=steps.at(-1);
