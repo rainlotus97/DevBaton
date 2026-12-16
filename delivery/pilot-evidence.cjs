@@ -41,7 +41,7 @@ function watch(page,test,log) {
       if(['models.planner.options','release.owner','run.actualModel'].includes(id))await visible(id);
     },
     async end(){
-      if(ids.has('models.qa.model'))await visible('models.qa.provider');
+      if(ids.has('models.qa.model'))await visible('models.qa.provider.trigger');
       if(ids.has('release.mode')){await visible('release.state');extra.localGitHub=log.filter(x=>x.draft!==undefined);}
       if(ids.has('release.owner'))extra.localGit=log.filter(x=>x.originalAuthor||x.commitAuthor);
       if(ids.has('release.mergeCount')){await visible('release.mode');extra.localGitHub=log.filter(x=>x.reviewed||x.checks||x.merged);}

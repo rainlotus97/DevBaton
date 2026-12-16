@@ -108,14 +108,14 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.getByTestId('workspace.more').click();
   await page.getByTestId('models.open').click();
   for(const role of ['planner','developer']){
-    await page.getByTestId('models.'+role+'.provider').click();
+    await page.getByTestId('models.'+role+'.provider.trigger').click();
     await page.locator('.uf-options [data-value="agy-cli"]').click();
     await page.getByTestId('models.'+role+'.model').fill('example-low');
   }
   await page.getByTestId('models.save').click();
   await page.getByTestId('models.status').filter({hasText:'已保存'}).waitFor();
   await page.getByTestId('models.cancel').click();
-  await other.getByTestId('models.planner.provider').filter({hasText:'AGY CLI'}).waitFor();
+  await other.getByTestId('models.planner.provider.trigger').filter({hasText:'AGY CLI'}).waitFor();
   assert.equal(await other.getByTestId('models.planner.model').inputValue(),'example-low');
   await other.getByTestId('models.cancel').click();
   for(const tab of [page,other]){

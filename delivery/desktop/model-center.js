@@ -54,12 +54,9 @@ export function modelCenter({$,element,request}){
     for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
     for(const [id,name] of Object.entries(levels))effort.add(new Option(name,id));
   }
-  // Put each stable selector on the interactive combobox, not its hidden select.
+  // The shared picker derives the interactive .trigger ID on every refresh.
+  // Removing the source ID would also remove the visible selector.
   window.UIForgeSelect.refresh();
-  for(const field of body.querySelectorAll('select')){
-    field.nextElementSibling.dataset.testid=field.dataset.testid;
-    delete field.dataset.testid;
-  }
 
   let project,snapshot,serial=0,saving=false;
   function show(text,error=false){
@@ -119,7 +116,9 @@ export function modelCenter({$,element,request}){
       for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
       provider.value=item.provider;model.value=item.model;model.placeholder='备用模型';
       const prefix='models.'+role+'.backup.'+i;
+      provider.dataset.testid=prefix+'.provider';
       model.dataset.testid=prefix+'.model';
+      effort.dataset.testid=prefix+'.effort';
       model.setAttribute('aria-label','备用模型 '+(i+1));
       provider.setAttribute('aria-label','备用执行器 '+(i+1));
       effort.setAttribute('aria-label','备用推理强度 '+(i+1));

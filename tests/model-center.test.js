@@ -48,7 +48,8 @@ async function fixture(t) {
   };
 }
 
-const ui = (page, id) => page.getByTestId('models.' + id);
+// Select fields keep their form ID. Only the visible combobox receives input.
+const ui = (page, id) => page.getByTestId('models.' + id + (/\.(provider|effort)$/.test(id) ? '.trigger' : ''));
 const saved = '已保存，下次新运行生效。';
 const loaded = '适用于下次新运行。';
 const status = (page, text) => ui(page, 'status').filter({ hasText: text }).waitFor();
@@ -208,6 +209,8 @@ test('AGY syncs all four roles and fallback rows without leaking another provide
   await page.locator('#modelsFields details').last().locator('summary').click();
   await ui(page,'review.add').click();
   await choose(page,'review.backup.0.model','example-high');
+  assert.equal(await ui(page,'review.backup.0.provider').innerText(),'AGY CLI');
+  assert.equal(await ui(page,'review.backup.0.effort').innerText(),'高');
   const sent=page.waitForRequest(r=>r.url().endsWith('/model-center')&&!!r.postDataJSON().roles);
   await ui(page,'save').click();
   const savedRoles=(await sent).postDataJSON().roles;
