@@ -19,8 +19,8 @@ import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph'
 
 type Decision = 'archive' | 'publish' | 'close' | 'retest';
 
-function RunConfirmation({decision, subject, onCancel, onApprove}:{
-  decision:Decision; subject:string; onCancel:()=>void; onApprove:()=>void;
+function RunConfirmation({decision, subject, retestDetail, onCancel, onApprove}:{
+  decision:Decision; subject:string; retestDetail:string; onCancel:()=>void; onApprove:()=>void;
 }) {
   const panel=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
@@ -34,7 +34,7 @@ function RunConfirmation({decision, subject, onCancel, onApprove}:{
       bi('本轮运行将结束。提交和验收记录仅保留在本机。','Ends this run and keeps the commit and evidence locally. No remote push.'),
       bi('确认归档','Archive locally')],
     publish:[bi('确认交付','Confirm delivery'),bi('请核对候选提交和目标分支，此操作会按项目设置交付代码。','Check the candidate and destination before delivering.'),bi('确认交付','Deliver')],
-    retest:[bi('补测当前提交','Retest candidate'),bi('重新运行测试和审核，本轮终验记录将归入历史。','Rerun tests and review. The current acceptance record will move to history.'),bi('开始补测','Retest')],
+    retest:[bi('补测当前提交','Retest candidate'),retestDetail,bi('开始补测','Retest')],
     close:[bi('终止运行并归档','Close and archive run'),bi('将停止后续派发，保留已有记录和仓库提交。','Stops dispatch and retains history and commits.'),bi('确认终止','Close run')]
   }[decision];
   return <dialog ref={panel} className="db-sheet" data-testid="run.confirm" aria-labelledby="actionTitle" aria-describedby="actionSubject actionDetail"
@@ -205,6 +205,18 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   if ((error && !run) || !run) return <div className="wb-card"><p className="wb-sub">{error || 'Run not found'}</p></div>;
 
   const stages = buildPipelineStages(run, null, info);
+  const checks = run.requiredChecks || [];
+  const hasAgentChecks = checks.some(name => name === 'qa' || name === 'review');
+  const machineOnly = run.testOnly || (run.profile === 'candidate' && !!checks.length && !hasAgentChecks);
+  const retestDetail = machineOnly
+    ? bi('重新执行此提交的项目检查和用例，保留上轮证据。工作流不会派发 AI 测试或评审。',
+        'Rerun configured checks and cases on this commit, preserving prior evidence. No QA or review agents will be dispatched.')
+    : [
+        bi('本轮终验记录将归入历史。', 'Current acceptance moves to history.'),
+        hasAgentChecks ? bi('按本次计划可能调用 Agent 并消耗 Token。', 'This plan may use agents and consume tokens.') : '',
+        checks.includes('qa') ? bi('包含 QA 验证。','Includes QA.') : '',
+        checks.includes('review') ? bi('包含独立评审。','Includes independent review.') : ''
+      ].join('');
   const tone = (run.paused || run.reason)
     ? 'amber'
     : run.phase === 'complete'
@@ -306,7 +318,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   return (
     <div className="db-page-fill db-fade-in">
       <LoadingBar active={loading} />
-      {decision?.key===decisionKey&&<RunConfirmation decision={decision.action}
+      {decision?.key===decisionKey&&<RunConfirmation decision={decision.action} retestDetail={retestDetail}
         subject={[run.title||run.id,run.candidateSha?.slice(0,10),
           decision.action==='publish'&&[deliveryLabel,acc?.repository,acc?.target].filter(Boolean).join(' → '),
           (decision.action==='publish'||decision.action==='archive')&&waiveBlocks&&bi('含环境豁免','Includes waiver')].filter(Boolean).join(' · ')}
@@ -318,7 +330,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         statusTone={tone}
         commitSha={run.candidateSha}
         platform={run.platform || info?.platform}
-        modeBadge={run.simulation ? bi('模拟数据','Simulation') : run.sessionMode ? bi('当前会话运行', 'Session Run') : bi('CLI 运行', 'CLI Run')}
+        modeBadge={run.simulation ? bi('模拟数据','Simulation') : machineOnly ? bi('仅自动检查','Automated checks only') : run.sessionMode ? bi('当前会话运行', 'Session Run') : bi('CLI 运行', 'CLI Run')}
         stages={stages}
         selectedStage={selectedStage}
         actionLabel={currentTab!=='acceptance' && tabs.some(tab=>tab.key==='acceptance')
@@ -338,9 +350,9 @@ export const RunDetail: React.FC<RunDetailProps> = ({
             ].filter(Boolean).join(' · ')}
           </small>
           <div className="wb-actions">
-            <button type="button" className="subtle" onClick={() => setSessionOpen(true)}>
+            {!machineOnly && <button type="button" className="subtle" onClick={() => setSessionOpen(true)}>
               {bi('Agent 会话', 'Session')}
-            </button>
+            </button>}
             {run.events && run.events.length > 0 && (
               <button type="button" className="subtle" onClick={() => setTimelineOpen(true)}>
                 {`${bi('时间线', 'Timeline')} · ${run.events.length}`}

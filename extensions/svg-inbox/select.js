@@ -13,6 +13,10 @@
   };
   function sync(field) {
     const trigger = triggers.get(field);
+    // Keep the form value's ID distinct from the user's visible interaction target.
+    const id = field.dataset.testid && field.dataset.testid + '.trigger';
+    if (id && trigger.dataset.testid !== id) trigger.dataset.testid = id;
+    if (!id && trigger.hasAttribute('data-testid')) trigger.removeAttribute('data-testid');
     const selected = field.options[field.selectedIndex];
     const text = selected?.label || selected?.value || '请选择';
     if (trigger.firstChild.textContent !== text) trigger.firstChild.textContent = text;
@@ -269,6 +273,10 @@
         if (trigger && !node.isConnected) trigger.remove();
       }
     }
+    if (records.every(r => r.attributeName === 'data-testid')) {
+      for (const {target} of records) if (triggers.has(target)) sync(target);
+      return;
+    }
     if (records.every(r => r.target.nodeType === 1 && r.target.closest('.uf-menu,.uf-select'))) return;
     refresh();
     if (menu && records.some(r => menu.source.contains(r.target))) {
@@ -276,7 +284,7 @@
     }
   });
   observer.observe(document.documentElement, { subtree: true, childList: true, characterData: true,
-    attributes: true, attributeFilter: ['list', 'disabled', 'hidden', 'inert', 'open', 'selected', 'value', 'label', 'aria-label'] });
+    attributes: true, attributeFilter: ['data-testid', 'list', 'disabled', 'hidden', 'inert', 'open', 'selected', 'value', 'label', 'aria-label'] });
   window.UIForgeSelect = { refresh, close };
   refresh();
 })();

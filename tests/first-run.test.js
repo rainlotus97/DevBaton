@@ -170,6 +170,14 @@ test('isolated workbench opens the guide and real read-only project standards fr
       await page.locator('#standardsBody').waitFor();
       assert.equal(await page.getByTestId('standards.save').isDisabled(),true);
       assert.equal(await page.getByTestId('standards.story').inputValue(),'off');
+      for (const name of ['story','cases']) {
+        const trigger=page.getByTestId('standards.'+name+'.trigger');
+        await trigger.waitFor();
+        assert.equal(await trigger.innerText(),'关闭');
+        assert.ok(await trigger.isDisabled());
+      }
+      await page.getByTestId('standards.svg').click();
+      await page.getByTestId('standards.adapters').waitFor();
     }
     await page.keyboard.press('Escape');
   }

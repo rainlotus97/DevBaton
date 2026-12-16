@@ -210,6 +210,15 @@ test('UI export transfers only selected saved page cases, without losing edits o
   assert.equal(await page.evaluate(() => sessionStorage.getItem('devbaton.ui.export')),null);
   assert.deepEqual(received,{cases:[{id,expected,steps}]});
   assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','get_draft','list_components','list_briefs','get_page_cases'].includes(name)),methods.join(', '));
+  methods.length=0;
+  await page.goto(origin+'/?view=plan&projectId=alpha&run=r1');
+  await page.getByText('仅自动检查',{exact:true}).waitFor();
+  assert.equal(await page.getByText('CLI 运行',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Agent 会话'}).count(),0);
+  await page.getByRole('button',{name:'补测当前提交'}).click();
+  await page.getByTestId('run.confirm').getByText(/不会派发 AI/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','list_briefs','run_delta'].includes(name)),methods.join(', '));
 });
 
 test('workbench permits decoding locally assembled evidence images under its real CSP',async t=>{
