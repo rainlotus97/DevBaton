@@ -522,6 +522,9 @@ export function runDisplayStatus(run) {
     if (run.testOnly && run.canRetest) return bi('检查未通过', 'Checks Failed');
     return bi('已暂停 · ', 'Paused · ') + labelPhase(run.phase);
   }
+  if (run.phase === 'complete' && (run.testOnly || run.profile === 'candidate')) {
+    return bi('检查已完成', 'Checks completed');
+  }
   if (run.waiting?.manual?.length) return bi('等待放行', 'Waiting Release');
   if (run.waiting?.scheduled?.length) return bi('等待预约时间', 'Scheduled');
   if(classifyDeliveryStatus(null,run)==='WAITING_CANDIDATE')return labelDeliveryStatus('WAITING_CANDIDATE');

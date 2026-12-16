@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DraftCase, ProjectInfo, RunSummary, WorkbenchViewDeps } from '../types';
-import { bi } from '../lib/i18n';
+import { bi, runDisplayStatus } from '../lib/i18n';
 import { DetailModal, LoadingBar } from './DetailModal';
 
 type Props = {
@@ -181,7 +181,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
       </section>
       {!!history.length && <details><summary>{bi('最近回归记录','Recent runs')}</summary>
         {history.map(r=><button className="subtle" key={r.id} disabled={locked} onClick={()=>showRun(r.id)}>
-          {r.title} · {r.candidateSha?.slice(0,8)} · {r.phase}</button>)}</details>}
+          {r.title} · {r.candidateSha?.slice(0,8)} · {runDisplayStatus(r)}</button>)}</details>}
     </DetailModal>,document.body)}
   </>;
 }

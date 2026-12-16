@@ -73,3 +73,14 @@ test('an ambiguous UI disagreement or persistent screen obstruction cannot trigg
     assert.equal(result.ownerRole,'diagnose');
   }
 });
+
+test('an independent regression is never labelled delivered',async t=>{
+  const {runDisplayStatus} = await import('../delivery/desktop/ui/i18n.js');
+  const previous = globalThis.document;
+  globalThis.document = {documentElement:{lang:'zh-CN'}};
+  t.after(()=>{if(previous)globalThis.document=previous;else delete globalThis.document;});
+  assert.equal(runDisplayStatus({testOnly:true,phase:'complete'}),'检查已完成');
+  assert.equal(runDisplayStatus({profile:'candidate',phase:'complete'}),'检查已完成');
+  assert.equal(runDisplayStatus({profile:'delivery',phase:'complete'}),'已交付');
+  assert.equal(runDisplayStatus({testOnly:true,phase:'complete',closed:true}),'已终止归档');
+});
