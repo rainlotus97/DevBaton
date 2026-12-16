@@ -10,6 +10,103 @@ function componentsOf(item) {
 }
 
 function resources({config,blobs,service,read,importComponent,irSource,db,owner,inbox}) {
+  const design = require('../packages/ir2-core/design-context');
+  const options = config.v3?.design || {};
+  const cache = new Map();
+  db.exec(`CREATE TABLE IF NOT EXISTS design_reads (
+    owner TEXT NOT NULL, brief TEXT NOT NULL, source TEXT NOT NULL, revision TEXT NOT NULL, detail TEXT NOT NULL,
+    reads INTEGER NOT NULL, text_bytes INTEGER NOT NULL, image_bytes INTEGER NOT NULL, cache_hits INTEGER NOT NULL,
+    PRIMARY KEY (owner,brief,source,revision,detail))`);
+  const record = db.prepare(`INSERT INTO design_reads VALUES (?,?,?,?,?,1,?,?,?)
+    ON CONFLICT(owner,brief,source,revision,detail) DO UPDATE SET
+      reads=reads+1, text_bytes=text_bytes+excluded.text_bytes, image_bytes=image_bytes+excluded.image_bytes,
+      cache_hits=cache_hits+excluded.cache_hits`);
+
+  function pinned(item, sourceId) {
+    const source = sourcesOf(item).find(s => s.root && s.id === sourceId);
+    requireThat(source, '请指定此需求已绑定的设计');
+    // Original sources stay readable even if omitted from a later task plan.
+    const part = [...item.original.components, ...componentsOf(item)].find(c => c.id === source.id);
+    requireThat(part, '找不到关联设计');
+    const { files } = JSON.parse(blobs.get(part.ref));
+    requireThat(files.ir.sha256 === source.raw.sha256, '设计版本不一致，请刷新引用');
+    return { source, files };
+  }
+
+  function designUsage(item) {
+    const usage = { sources: 0, svgBytes: 0, irBytes: 0, textBytes: 0, imageBytes: 0, reads: {}, cacheHits: 0 };
+    for (const source of sourcesOf(item).filter(s => s.root)) {
+      const { files } = pinned(item, source.id);
+      usage.sources++;
+      usage.svgBytes += source.svgBytes ?? (files.svg ? blobs.get(files.svg).length : 0);
+      usage.irBytes += source.irBytes ?? blobs.get(files.ir).length;
+    }
+    const rows = db.prepare(`SELECT detail,sum(reads) n,sum(text_bytes) t,sum(image_bytes) i,sum(cache_hits) h
+      FROM design_reads WHERE owner=? AND brief=? GROUP BY detail`).all(owner, item.briefId);
+    for (const row of rows) {
+      usage.reads[row.detail] = row.n;
+      usage.textBytes += row.t;
+      usage.imageBytes += row.i;
+      usage.cacheHits += row.h;
+    }
+    return usage;
+  }
+
+  function recordRead(item, source, detail, text, imageBytes = 0, cacheHit = false) {
+    if (config.v3?.usage?.enabled === false || !source.root) return;
+    record.run(owner, item.briefId, source.id, source.raw.sha256, detail,
+      Buffer.byteLength(text || ''), imageBytes, Number(cacheHit));
+  }
+
+  function readDesign(item, { sourceId, detail, node, compareSourceId, offset = 0, maxChars }) {
+    if (detail === 'metrics') return designUsage(item);
+    const { files, source } = pinned(item, sourceId);
+    const id = node || source.root;
+    const info = { sourceId, revision: files.ir.sha256, detail };
+    const parse = () => JSON.parse(blobs.get(files.ir));
+    if (detail === 'crop') {
+      requireThat(files.baseline, '该设计缺少原始 PNG，不能用直出效果替代');
+      const { box, png } = design.crop(parse(), id, blobs.get(files.baseline));
+      requireThat(png.length <= 12 * 1024 * 1024, '原图读取过大，请指定较小的设计区域');
+      recordRead(item, source, detail, '', png.length);
+      return { ...info, type: 'image/png', node: id, box, base64: png.toString('base64') };
+    }
+
+    let text, cacheHit = false, budget = 4000;
+    if (detail === 'region' || detail === 'summary') {
+      const key = json([files.ir.sha256, detail, id, options]);
+      cacheHit = cache.has(key);
+      if (cacheHit) text = cache.get(key);
+      else {
+        const result = detail === 'region' ? design.region(parse(), id, options) : design.summary(parse(), options);
+        text = JSON.stringify(result);
+        if (text.length <= 65536) {
+          if (cache.size >= 48) cache.delete(cache.keys().next().value);
+          cache.set(key, text);
+        }
+      }
+      budget = detail === 'region' ? options.budget?.componentTokens ?? 1500 : options.budget?.summaryTokens ?? 600;
+    } else if (detail === 'delta') {
+      const old = pinned(item, compareSourceId).files.ir;
+      info.previousRevision = old.sha256;
+      text = JSON.stringify(design.delta(JSON.parse(blobs.get(old)), parse()));
+    } else {
+      requireThat(['ir', 'svg', 'starter'].includes(detail), '不支持该设计读取层级');
+      const starter = files.code?.[config.platform === 'arkui' ? 'arkui' : 'html'] || Object.values(files.code || {})[0];
+      const ref = detail === 'starter' ? starter : files[detail];
+      requireThat(ref, '该设计没有对应的工件');
+      text = blobs.get(ref).toString();
+    }
+    const page = design.textPage(text, offset, budget);
+    if (maxChars && page.text.length > maxChars) {
+      const end = maxChars - Number(/[\uD800-\uDBFF]/.test(page.text[maxChars - 1]));
+      page.text = page.text.slice(0, end);
+      page.next = offset + end;
+    }
+    recordRead(item, source, detail, page.text, 0, cacheHit);
+    return { ...info, ...page };
+  }
+
   let lastLibrary, lastIR;
   async function lookupLibrary(){
     const head=await git(config.repo,['rev-parse','HEAD']);
@@ -165,6 +262,6 @@ function resources({config,blobs,service,read,importComponent,irSource,db,owner,
     requireThat(sourcesOf(item).length<=64,'每组资料最多 64 份');
     return resolved;
   }
-  return {search,attach};
+  return {search,attach,readDesign,designUsage,recordRead};
 }
 module.exports={resources,sourcesOf,componentsOf};

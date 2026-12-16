@@ -368,7 +368,7 @@
     return { baseUnit, diagnostics };
   }
 
-  function getVisualStyleKey(node) {
+  function getVisualStyleKey(node, allowStatusColors) {
     if (!node) return '';
     const st = node.style || {};
     const parts = [];
@@ -383,18 +383,18 @@
     }
     if (node.type === 'Text' && node.text?.style) {
       const ts = node.text.style;
-      parts.push(`t:${ts.fontSize || ''}:${ts.fill?.color?.value || ''}`);
+      parts.push(`t:${ts.fontSize || ''}:${allowStatusColors ? '*' : ts.fill?.color?.value || ''}`);
     }
     return parts.length > 0 ? `[${parts.join('|')}]` : '';
   }
 
-  function getSubtreeSignature(node) {
+  function getSubtreeSignature(node, allowStatusColors) {
     if (!node) return '';
-    const vKey = getVisualStyleKey(node);
+    const vKey = getVisualStyleKey(node, allowStatusColors);
     if (!Array.isArray(node.children) || node.children.length === 0) {
       return `${node.type}${vKey}`;
     }
-    const childSigs = node.children.map(getSubtreeSignature).join(',');
+    const childSigs = node.children.map(c => getSubtreeSignature(c, allowStatusColors)).join(',');
     return `${node.type}${vKey}(${childSigs})`;
   }
 
@@ -444,7 +444,9 @@
           if (ch.type === 'Divider' || ch.type === 'Spacer') continue;
           // Require compound subtree (has children) so we don't fold unrelated primitive texts
           if (!Array.isArray(ch.children) || ch.children.length === 0) continue;
-          const sig = getSubtreeSignature(ch);
+          // Status text often changes color in a repeated data row. Keep the
+          // stronger visual guard for two-button groups and unlike containers.
+          const sig = getSubtreeSignature(ch, node.children.length >= 3);
           if (!sigCounts.has(sig)) sigCounts.set(sig, []);
           sigCounts.get(sig).push(ch);
         }

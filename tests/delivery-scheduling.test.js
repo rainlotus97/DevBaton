@@ -251,3 +251,32 @@ test('selected developers run independent tasks first, then the assembly owner t
   assert.equal(units[2].request.dependencies.length,2);
   assert.equal(s.status().phase,'awaiting_acceptance');
 });
+
+test('component checks precede integration and proved blocks need a case-bound waiver on each retest',async t=>{
+  const draft=request(undefined,undefined);
+  draft.tasks[0].stage='component';
+  Object.assign(draft.tasks[1],{stage:'integration',componentsFrom:['unit0'],dependsOn:['unit0']});
+  const v3=require('../delivery/workflow-config.cjs').resolve({testing:{visual:{enabled:false}}});
+  const {blockCase}=require('../delivery/verify/steps.cjs');
+  const s=await simulate(t,draft,{v3},(stage,req,calls,store)=>{
+    if(stage!=='test')return;
+    return {status:'BLOCK',checks:[evidence(req,'functional','BLOCK',{cases:req.cases.map(test=>
+      blockCase(store,req.candidateSha,test.id,'TEST_ENVIRONMENT','Required test service is offline'))})]};
+  });
+  const done=await s.ticks(12);
+  assert.equal(done.phase,'awaiting_acceptance',JSON.stringify(done.hold));
+  assert.equal(s.calls[1].request.componentTask,'unit0');
+  assert.equal(s.calls[2].request.task.id,'unit1');
+  assert.equal(done.units.unit0.componentCheck.status,'BLOCK');
+  assert.equal(done.acceptance.blocks.length,2);
+  const args={candidateSha:done.candidateSha,acceptanceKey:done.acceptance.acceptanceKey,action:'local'};
+  assert.throws(()=>s.call('accept_candidate',args),/豁免/);
+  const accepted=s.call('accept_candidate',{...args,waiveBlocks:true});
+  assert.equal(accepted.canRetest,true);
+  const retest=s.call('retest_candidate',{candidateSha:done.candidateSha});
+  assert.equal(retest.decision,undefined);
+  const again=await s.ticks(7);
+  assert.equal(again.phase,'awaiting_acceptance');
+  assert.notEqual(again.acceptance.acceptanceKey,args.acceptanceKey);
+  assert.throws(()=>s.call('accept_candidate',{...args,waiveBlocks:true}),/Stale/);
+});

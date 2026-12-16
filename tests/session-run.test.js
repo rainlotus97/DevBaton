@@ -152,7 +152,9 @@ test('session run supports start -> task PASS -> PASS+BLOCK candidate -> accepta
   assert.equal(pkt.cases.find(c => c.id === 'c1').status, 'PASS');
   assert.equal(pkt.cases.find(c => c.id === 'c2').status, 'BLOCK');
 
+  assert.throws(()=>runner.tools.accept_candidate.call({runId:started.id,candidateSha,acceptanceKey:pkt.acceptanceKey,action:'local'}),/豁免/);
   const accepted = await runner.tools.accept_candidate.call({
+    waiveBlocks: true,
     runId: started.id,
     candidateSha,
     acceptanceKey: pkt.acceptanceKey,

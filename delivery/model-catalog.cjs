@@ -61,7 +61,7 @@ function probe(command, args, onLine, timeout = 6500) {
       done = true;
       clearTimeout(timer);
       child.stdin?.end();
-      if (child.exitCode === null) child.kill();
+      if (child.exitCode === null) child.kill(code === undefined ? 'SIGKILL' : 'SIGTERM');
       resolve({ code, stdout: outText, stderr: errText });
     }
     child.once('error', err => { errText = err.message; finish(undefined); });
@@ -225,6 +225,16 @@ async function discoverClaude({ env, settingsPath, fetchImpl, claudeAuth }) {
   };
 }
 
+async function discoverAgy(run = probe) {
+  try {
+    const result = await run('agy',['models'],undefined,25000);
+    if (result.code !== 0) return { models:[], diagnostic:classifyModelError(result.stderr) };
+    const ids = new Set(result.stdout.split(/\r?\n/).filter(s=>s.includes('\t'))
+      .map(s=>s.split('\t')[0].trim()).filter(validModel));
+    return {models:[...ids].map(id=>({id}))};
+  } catch { return { models:[] }; }
+}
+
 async function discover(deps = {}) {
   const probeImpl = deps.probeImpl || probe;
   const fetchImpl = deps.fetchImpl || fetch;
@@ -239,7 +249,7 @@ async function discover(deps = {}) {
   const models = new Map();
   let rpcError;
 
-  const [codexApp, codexLogin, claudeProbe] = await Promise.all([
+  const [codexApp, codexLogin, claudeProbe, agy] = await Promise.all([
     probeImpl('codex', ['app-server'], (line, send, finish) => {
       let data;
       try { data = JSON.parse(line); } catch { return; }
@@ -264,7 +274,8 @@ async function discover(deps = {}) {
       }
     }),
     probeImpl('codex', ['login', 'status']),
-    probeImpl('claude', ['auth', 'status', '--json'])
+    probeImpl('claude', ['auth', 'status', '--json']),
+    discoverAgy(probeImpl)
   ]);
 
   let claudeAuth;
@@ -333,7 +344,7 @@ async function discover(deps = {}) {
       ...(codexEndpointHost ? { endpointHost: codexEndpointHost } : {}),
       ...(codexDiagnostic ? { diagnostic: codexDiagnostic } : {})
     },
-    claude
+    claude, 'agy-cli':agy
   };
 }
 
@@ -342,4 +353,4 @@ function catalog() {
   return pending ??= discover().finally(() => { pending = undefined; });
 }
 
-module.exports = { catalog, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };
+module.exports = { catalog, discoverAgy, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };

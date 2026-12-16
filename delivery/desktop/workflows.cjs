@@ -15,7 +15,7 @@ const routes = new Map([
 ]);
 
 async function workflow(registry, id, origin) {
-  const p = await registry.resolve(id);
+  const p = await registry.resolve(id,{identityOnly:true});
   requireThat(p?.id === id && p.info?.profile !== 'inbox' && typeof p.info?.workspaceKey === 'string' && HASH.test(p.info.workspaceKey) &&
     /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(p.base) && new URL(p.base).origin === p.base &&
     p.base !== origin, '该项目没有可用的工作流');

@@ -26,6 +26,7 @@ async function launch(config, marker) {
   const fingerprint = revisionFor(config);
   const info = projectInfo(config);
   protectEnvironment(config);
+  require('./github-auth.cjs').prepareLocal(config);
   const clients = new Map(), cleanup = [], databases = [];
   const root = config.artifacts || path.join(config.state, 'artifacts');
   const blobs = { ...artifacts(root), root };
@@ -131,7 +132,7 @@ async function doctor(config) {
   for (const key of checks.filter(key => !['review', 'qa'].includes(key))) {
     const spec = config.checks?.[key];
     if (!spec) { errors.push('Missing check: ' + key); continue; }
-    if (spec.mode === 'visual' && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
+    if (spec.mode === 'visual' && spec.verifier && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
     if (spec.mode === 'web') {
       const { chromium } = require('playwright-core');
       const locations = spec.browserExecutable ? [spec.browserExecutable] : [chromium.executablePath(),

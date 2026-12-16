@@ -3,10 +3,7 @@ import { modelCenter } from './model-center.js';
 import { handoffCenter } from './handoff-ui.js';
 import { createWorkflowClient } from './ui/api.js';
 import { createStore } from './ui/store.js';
-import { createHomeView } from './ui/home-view.js';
-import { createPlanView } from './ui/plan-view.js';
-import { createTestsView } from './ui/tests-view.js';
-import { createArchiveView } from './ui/archive-view.js';
+import { createHomeView, createPlanView, createTestsView, createArchiveView } from '../../web/src/index.tsx';
 import { t, bi, formatStamp, labelProgress } from './ui/i18n.js';
 import sample from '../examples/ui-cases.json';
 
@@ -220,7 +217,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('routeTitle').textContent = t('assets.title');
     const showStudio = showingAssets && project.profile !== 'inbox';
     $('openStudio').hidden = !showStudio;
-    if (showStudio) $('openStudio').href = '/workflows/' + encodeURIComponent(project.id) + '/?view=workbench';
+    if (showStudio) $('openStudio').href = '/workflows/' + encodeURIComponent(project.id) + '/studio/';
 
     for (const [key, screen] of Object.entries({
       home: 'home',

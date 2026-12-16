@@ -74,10 +74,11 @@ test('summarizeTokens aggregates totals, stage/unit breakdown, hotspots, and tas
 });
 
 test('release-policy enforces non-protected branch auto-merge, multi-forge validation, conventional commits, and target conflict bounce-back', async t => {
-  assert.deepEqual(SUPPORTED_FORGES, ['github', 'gitlab', 'gitea', 'gerrit']);
+  assert.deepEqual(SUPPORTED_FORGES, ['github', 'gitlab', 'gitea', 'gerrit', 'gitee']);
   assert.equal(detectProvider('gitlab.company.internal'), 'gitlab');
   assert.equal(detectProvider('git.example.com/gitea'), 'gitea');
   assert.equal(detectProvider('gerrit.corp.net'), 'gerrit');
+  assert.equal(detectProvider('gitee.com/team/app'), 'gitee');
   assert.equal(isProtectedBranch('main'), true);
   assert.equal(isProtectedBranch('release/1.0', ['main', 'master', 'release/*']), true);
   assert.equal(isProtectedBranch('dev'), false);

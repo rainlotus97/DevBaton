@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>告警卡片 · 组件状态</title>
+<style>
+  body { margin:0; font:14px/1.5 system-ui,sans-serif; background:#f2f5f8; color:#122c37; }
+  [data-visual-host] { width:400px; max-width:none; }
+  article { box-sizing:border-box; width:400px; height:180px; padding:16px; background:white; display:grid;
+    grid-template-rows:28px 1fr 42px; gap:8px; }
+  h1,p { margin:0; }
+  h1 { font-size:20px; line-height:28px; }
+  p { font-size:15px; color:#465966; }
+  footer { display:flex; justify-content:space-between; align-items:center; color:#52717c; }
+  button { box-sizing:border-box; width:96px; height:42px; border:0; border-radius:10px;
+    font:inherit; font-weight:600; color:white; background:#007767; }
+  button:disabled { color:#6a737a; background:#e6ecef; }
+  button[aria-pressed=true] { background:#d1f5e8; color:#005645; }
+  [data-visual-state=error] p { color:#a4352e; }
+  nav { display:flex; flex-wrap:wrap; gap:12px; padding:16px; }
+  a { color:#0b625c; }
+</style>
+<body>
+  <div data-visual-host></div>
+  <nav aria-label="组件状态"></nav>
+  <script type="module">
+    import { alarmCard } from './alarm-card.js';
+    const states = ['default','selected','disabled','loading','empty','error','long_text'];
+    const state = new URLSearchParams(location.search).get('state') ?? 'default';
+    if (!states.includes(state)) throw new Error('Unknown component state');
+    document.querySelector('[data-visual-host]').append(alarmCard(state));
+    for (const item of states) {
+      const link = document.createElement('a');
+      link.href = '?state=' + item;
+      link.textContent = item;
+      document.querySelector('nav').append(link);
+    }
+  </script>
+</body>
+</html>

@@ -179,6 +179,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const config = {
     project: id,
     platform: stack.platform,
+    workflowVersion: 3,
     profile,
     repo: dir,
     port,

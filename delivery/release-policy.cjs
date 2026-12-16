@@ -50,7 +50,43 @@ function policyFor(config) {
     requireThat(commit.singleCommitStrategy === undefined || ['amend', 'squash'].includes(commit.singleCommitStrategy),
       '单提交策略仅支持 amend 或 squash');
   }
-  return { provider, protectedBranches, targets, commit, autoMerge: settings.autoMerge === true };
+  const prMode = settings.prMode || 'draft_pr';
+  requireThat(['draft_pr', 'ready_pr', 'local_branch', 'push'].includes(prMode), 'PR 模式仅支持 draft_pr、ready_pr、push 或 local_branch');
+  if(['push','local_branch'].includes(prMode))requireThat(!settings.autoMerge&&!settings.autoDraftPR,'仅创建分支时不能自动提审或合入');
+  if(prMode==='ready_pr')requireThat(!settings.autoDraftPR,'自动草稿仅适用于 draft_pr');
+  const mergeMethod = settings.mergeMethod || 'merge';
+  requireThat(['merge', 'squash', 'rebase'].includes(mergeMethod), '合并方式仅支持 merge、squash 或 rebase');
+  const branchTemplate = settings.branchTemplate;
+  if (branchTemplate !== undefined) {
+    requireThat(typeof branchTemplate === 'string' && branchTemplate.trim() && !branchTemplate.startsWith('-') && !/\s/.test(branchTemplate),
+      '分支模板无效');
+  }
+  return {
+    provider,
+    protectedBranches,
+    targets,
+    commit,
+    autoMerge: settings.autoMerge === true,
+    prMode,
+    mergeMethod,
+    ...(branchTemplate !== undefined ? { branchTemplate: branchTemplate.trim() } : {})
+  };
+}
+
+function formatBranchName({ template, runId, round, target, isRepair = false }) {
+  const suffix = isRepair && round ? `-repair-${round}` : '';
+  if (!template) return `codex/${runId}${suffix}`;
+  const cleanTarget = String(target || 'main').replace(/[^\w./-]+/g, '-');
+  const cleanRun = String(runId || 'run').replace(/[^\w.-]+/g, '-');
+  let rendered = String(template)
+    .replaceAll('{runId}', cleanRun)
+    .replaceAll('{round}', String(round || 1))
+    .replaceAll('{target}', cleanTarget)
+    .replaceAll('{suffix}', suffix);
+  if (isRepair && round && !template.includes('{suffix}') && !template.includes('{round}')) {
+    rendered += suffix;
+  }
+  return rendered.replace(/^\/+|\/+$/g, '').replace(/\/{2,}/g, '/');
 }
 
 function validSubject(subject, commit) {
@@ -81,8 +117,21 @@ function formatCommitSubject(task, commit) {
 function previewRelease(config, run) {
   try {
     const policy = policyFor(config);
-    return { ...policy, repository: run.repository, target: run.target,
-      source: 'codex/' + run.id + (run.prHistory?.length ? '-repair-' + run.round : ''), base: run.baseline?.baseSha, candidate: run.candidateSha };
+    const isRepair = !!(run.prHistory?.length);
+    return {
+      ...policy,
+      repository: run.repository,
+      target: run.target,
+      source: formatBranchName({
+        template: policy.branchTemplate,
+        runId: run.id,
+        round: run.round,
+        target: run.target,
+        isRepair,
+      }),
+      base: run.baseline?.baseSha,
+      candidate: run.candidateSha,
+    };
   } catch (error) {
     return { error: error.message };
   }
@@ -209,5 +258,5 @@ function mergeDecision(policy, pr, approval) {
 
 module.exports = {
   pickGate, policyFor, validSubject, formatCommitSubject, isProtectedBranch,
-  previewRelease, inspectRelease, subjects, mergeDecision
+  formatBranchName, previewRelease, inspectRelease, subjects, mergeDecision
 };

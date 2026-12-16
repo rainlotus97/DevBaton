@@ -22,6 +22,10 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         requireThat(draftVersion === version, 'Draft changed, reload the saved version');
         const compiled = await plan(config, draft, undefined, endpoint, connect);
         const baseline = selectTasks(draft).draft;
+        if(config.v3){
+          requireThat(config.v3.workflow.execution!=='cli','此项目使用独立 CLI 执行');
+          requireThat(baseline.tasks.length===1,'每个桌面会话只接一个任务。请选择一个独立任务，或通过 Runner 按依赖调度。');
+        }
         const componentChecks = verifyComponents ? verifyComponents(baseline) : [];
         const runId = 'run-' + hash(json([draftId, version, compiled.planHash, 'session'])).slice(0, 24);
         const old = db.prepare('SELECT data FROM runs WHERE id=?').get(runId);
@@ -33,6 +37,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           draftId,
           draftVersion: version,
           sessionMode: true,
+          ...(config.v3 && {workflowSnapshot:structuredClone(config.v3)}),
           testOnly: false,
           revision,
           project: baseline.project,
@@ -105,6 +110,9 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         requireThat(['RUNNING', 'PASS', 'FAIL'].includes(status), 'Status must be RUNNING, PASS, or FAIL');
         if (commit !== undefined) requireThat(SHA.test(commit), 'Invalid commit SHA');
 
+        const task=run.baseline.tasks.find(t=>t.id===taskId);
+        requireThat((task?.dependsOn||[]).every(dep=>run.units[dep]?.state==='PASS'),'请先完成依赖任务');
+        if(run.workflowSnapshot)requireThat(status==='RUNNING'||unit.state==='RUNNING','请先领取任务');
         unit.state = status;
         if (commit) unit.commit = commit;
         if (status === 'PASS' || status === 'FAIL') {
@@ -154,6 +162,21 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           'All session tasks must be PASS before submitting candidate'
         );
 
+        if(run.workflowSnapshot){
+          requireThat(run.phase==='develop' && run.settings===require('./plan.cjs').settingsFor(config),'执行配置已变化或候选已提交');
+          const base=run.baseline.baseSha;
+          requireThat(candidateSha!==base && (await git(config.repo,['merge-base',base,candidateSha]))===base,'候选提交基线错误');
+          const files=(await git(config.repo,['diff','--name-only','--no-renames','-z',base,candidateSha])).split('\0').filter(Boolean);
+          requireThat(files.length && files.every(file=>run.baseline.tasks[0].paths.some(p=>file===p||file.startsWith(p+'/'))),'候选越过任务范围');
+          run.candidateRef='refs/delivery/'+run.id+'/'+candidateSha;
+          await git(config.repo,['update-ref',run.candidateRef,candidateSha]);
+          run.sessionMode=false;
+          run.candidateSha=candidateSha;
+          run.phase=run.qualityChecks.length?'preflight':'test';
+          run.retesting=true;
+          save(run,'SESSION_CHECKS_QUEUED',{candidateSha});
+          return display(run);
+        }
         const expectedCases = run.baseline?.cases || [];
         const resultById = new Map();
         for (const item of caseResults) {

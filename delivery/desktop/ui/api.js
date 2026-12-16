@@ -68,8 +68,9 @@ export function createWorkflowClient({ standalone, call }) {
 
   async function snapshot(projectId, { includeBriefs = true } = {}) {
     try {
+      const binding=await projectInfo(projectId);
       const [info, briefRes, draftRes, runRes] = await Promise.all([
-        projectInfo(projectId),
+        standalone?invoke(projectId,'project_info').then(details=>({...binding,...details})).catch(()=>binding):binding,
         includeBriefs ? invoke(projectId, 'list_briefs').catch(() => ({ briefs: [] })) : Promise.resolve({ briefs: [] }),
         invoke(projectId, 'list_drafts').catch(() => ({ drafts: [] })),
         invoke(projectId, 'list_runs').catch(() => ({ runs: [] }))

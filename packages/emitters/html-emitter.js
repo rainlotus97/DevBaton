@@ -387,6 +387,7 @@
         styles.justifyItems = L.grid.justifyItems || 'stretch';
       } else if (node.type === 'Stack') {
         styles.position = 'relative';
+        if (L.responsive?.policy === 'fluid' && !isRoot && !styles.maxWidth) styles.maxWidth = '100%';
       }
 
       if (L.position === 'relative') styles.position = 'relative';

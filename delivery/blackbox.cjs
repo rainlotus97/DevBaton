@@ -1,13 +1,37 @@
 // Shared by draft validation, imported case libraries, and both UI executors.
 const { isRecord, requireThat, artifactRef, hash } = require('./protocol.cjs');
 
-const controls = ['visible', 'text', 'value'];
+const controls = ['visible', 'text', 'value', 'checked', 'enabled', 'selected'];
+const common = {
+  click: ['testId'], fill: ['testId','value'], scroll: ['testId','direction'], back: [], relaunch: [],
+  ...Object.fromEntries(controls.map(action => [action, action === 'visible' ? ['testId'] : ['testId', 'value']]))
+};
+const aliases = { assertVisible:'visible', assertText:'text', assertValue:'value', assertChecked:'checked',
+  assertEnabled:'enabled', assertSelected:'selected' };
+
+// Normalize copies only. The signed plan and revision must retain the original vocabulary.
+function normalizeStep(input) {
+  if (!isRecord(input)) return input;
+  const step = { ...input };
+  if (typeof step.action === 'string' && Object.hasOwn(aliases, step.action)) step.action = aliases[step.action];
+  if (step.action === 'open') step.action = 'path' in step ? 'go' : 'click';
+  if ('target' in step && !('testId' in step)) {
+    step.testId = step.target;
+    delete step.target;
+  }
+  if ('expected' in step && !('value' in step) && controls.includes(step.action)) {
+    step.value = step.expected;
+    delete step.expected;
+  }
+  if (['checked','enabled','selected'].includes(step.action) && typeof step.value === 'boolean') step.value = String(step.value);
+  return step;
+}
+function normalized(test) { return { ...test, steps: test.steps.map(normalizeStep) }; }
 const web = {
-  go: ['path'], reload: [], click: ['testId'], fill: ['testId', 'value'], select: ['testId', 'value'],
-  text: ['testId', 'value'], value: ['testId', 'value'], visible: ['testId'],
+  ...common, go: ['path'], reload: [], select: ['testId', 'value'],
   response: ['path', 'method', 'status', 'field', 'value', 'body']
 };
-const native = { click: ['testId'], text: ['testId', 'value'], visible: ['testId'], relaunch: [] };
+const native = common;
 const stable = value => typeof value === 'string' && value.trim() === value && value.length > 0 &&
   value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value);
 
@@ -20,13 +44,22 @@ function validate(test, actions) {
   const name = test?.id || '用例';
   const steps = test?.steps;
   requireThat(Array.isArray(steps) && steps.length && steps.length <= 150, name + ' 需要 1 到 150 步，包含页面断言');
+  const pending = new Set();
   let asserted = false;
-  for (const [index, step] of steps.entries()) {
+  for (const [index, raw] of steps.entries()) {
+    const step = normalizeStep(raw);
     const expect = (condition, message) => requireThat(condition, name + ' 第 ' + (index + 1) + ' 步，' + message);
     expect(isRecord(step) && typeof step.action === 'string' && Object.hasOwn(actions, step.action), '未支持的页面操作');
     const keys = actions[step.action];
     expect(!Object.hasOwn(step, 'command') && !Object.hasOwn(step, 'script'), '用例不能指定脚本或命令');
-    expect(Object.keys(step).every(key => key === 'action' || keys.includes(key)), '包含未支持的参数');
+    expect(Object.keys(step).every(key => key === 'action' || key === 'client' || keys.includes(key)), '包含未支持的参数');
+    const client = step.client ?? 'main';
+    if ('client' in step) {
+      expect(actions === web && typeof step.client === 'string' && /^(main|secondary)$/.test(step.client), '客户端仅支持 Web main 或 secondary');
+    }
+    if (step.action === 'scroll') expect(['up','down'].includes(step.direction), '请指定滚动方向 up 或 down');
+    if (['checked','enabled','selected'].includes(step.action)) expect(['true','false'].includes(step.value), '预期必须是布尔值');
+    if (step.action === 'fill' && actions === native) expect(typeof step.value === 'string' && /^[a-zA-Z0-9_一-鿿][a-zA-Z0-9._@一-鿿-]{0,255}$/u.test(step.value), '设备输入含不支持的字符');
     if (keys.includes('testId')) expect(stable(step.testId), '请填写稳定的控件 ID');
     if (keys.includes('path')) expect(typeof step.path === 'string' && /^\/(?!\/)/.test(step.path) &&
       !/[\\\x00-\x1f]/.test(step.path) && step.path.length <= 2048, '请使用站内相对路径');
@@ -42,14 +75,15 @@ function validate(test, actions) {
       }
       // A read-only API assertion may supplement a verified page. A mutation
       // requires a subsequent UI observation, just like a click or a reload.
-      if (method === 'PATCH') asserted = false;
+      if (method === 'PATCH') pending.add(client);
       continue;
     }
     if (keys.includes('value')) expect(typeof step.value === 'string' && step.value.length <= 8192, '请填写预期或输入内容');
     if (step.action === 'text') expect(step.value.trim(), '请明确预期文字，仅检查可见性请用 visible');
-    asserted = controls.includes(step.action);
+    if (controls.includes(step.action)) { pending.delete(client); asserted = true; }
+    else pending.add(client);
   }
-  requireThat(asserted, name + ' 最后一次操作后必须有真实页面断言，接口响应不能替代页面结果');
+  requireThat(asserted && !pending.size, name + ' 最后一次操作后必须有真实页面断言，接口响应不能替代页面结果');
 }
 
 const validateWeb = test => validate(test, web);
@@ -61,23 +95,24 @@ function brief(value, limit = 160) {
 }
 
 function expected(step) {
-  if (step.action === 'text' || step.action === 'value') return brief(step.value);
+  if (controls.includes(step.action) && step.action !== 'visible') return brief(step.value);
   if (step.action === 'response') return 'HTTP ' + step.status + (step.field ? ' · ' + step.field + '=' + brief(step.value) : '');
   return ({ visible: '唯一可见', click: '可点击', select: '可选择', fill: '可输入',
-    go: '页面打开', reload: '页面刷新', relaunch: '应用重启' })[step.action];
+    scroll: step.direction === 'up' ? '向上滚动' : '向下滚动', back: '返回上一页', go: '页面打开', reload: '页面刷新', relaunch: '应用重启' })[step.action];
 }
 
 function validBlackboxEvidence(test, row, platform) {
   try {
     if (!['web', 'arkui'].includes(platform)) return false;
     (platform === 'web' ? validateWeb : validateNative)(test);
+    test = normalized(test);
     const count = test.steps.filter(step => controls.includes(step.action)).length;
     const index = test.steps.findLastIndex(step => controls.includes(step.action));
     const step = test.steps[index];
     const last = row.lastAssertion;
     return row.id === test.id && row.status === 'PASS' && row.steps === test.steps.length && row.assertions === count &&
       artifactRef(row.trace).type === (platform === 'web' ? 'web/steps' : 'uitest/steps') &&
-      last.step === index + 1 && last.action === step.action && last.testId === step.testId &&
+      last.step === index + 1 && last.client === step.client && last.action === step.action && last.testId === step.testId &&
       last.expected === expected(step) && last.observed === last.expected &&
       (step.action === 'visible' || step.value === last.expected || last.valueHash === hash(step.value));
   } catch { return false; }
@@ -85,14 +120,44 @@ function validBlackboxEvidence(test, row, platform) {
 
 // Compare the actual sequence, including intermediate assertions, without
 // exposing values entered into controls or URLs with query strings.
-function checkedTrace(test, row, platform, artifacts) {
+function checkedTrace(test, row, platform, artifacts, candidateSha) {
   requireThat(validBlackboxEvidence(test, row, platform), '缺少用例断言');
+  test = normalized(test);
   const rows = JSON.parse(artifacts.get(row.trace));
   requireThat(Array.isArray(rows) && rows.length === test.steps.length, '步骤记录不完整');
+  const snapshots = new Set();
+  if (row.capture) {
+    requireThat(!candidateSha || row.capture.candidateSha === candidateSha, '步骤证据版本不匹配');
+    requireThat(artifactRef(row.log).type === 'test/log' && artifacts.get(row.log).length, '缺少操作日志');
+    requireThat(Array.isArray(row.frames) && row.frames.length <= rows.length + 1 &&
+      row.frames.every(ref => artifactRef(ref).type === 'image/png' &&
+        artifacts.get(ref).subarray(0, 8).toString('hex') === '89504e470d0a1a0a'), '缺少截图');
+    requireThat((row.capture.status === 'captured' && row.capture.initial === 0 && row.frames.length) ||
+      (platform === 'arkui' && row.capture.status === 'unavailable' && row.capture.reason &&
+       row.capture.code === 'SCREENSHOT_UNAVAILABLE'), '截图证据无效');
+  }
   for (const [index, step] of test.steps.entries()) {
     const result = rows[index];
     requireThat(result.step === index + 1 && result.status === 'PASS' && result.testId === step.testId &&
-      result.action === step.action && result.expected === brief(expected(step)), '步骤与用例不一致');
+      result.client === step.client && result.action === step.action && result.expected === brief(expected(step)), '步骤与用例不一致');
+    if (row.capture) {
+      requireThat(Number.isFinite(result.durationMs) && result.durationMs >= 0 && result.at, '步骤时间无效');
+      if (result.frame != null) requireThat(Number.isInteger(result.frame) && row.frames[result.frame], '截图引用无效');
+      if (step.testId) {
+        const { control, bounds } = result;
+        requireThat(control?.unique === true && control.visible === true &&
+          bounds?.length === 4 && bounds.every(Number.isFinite) && bounds[2] > bounds[0] && bounds[3] > bounds[1],
+          '缺少唯一可见控件的实际快照');
+        if (platform === 'arkui') {
+          requireThat(stable(control.snapshotId) && !snapshots.has(control.snapshotId), '设备控件快照重复或缺失');
+          snapshots.add(control.snapshotId);
+        }
+        if (['checked','enabled','selected'].includes(step.action))
+          requireThat(String(control[step.action]) === result.observed, '控件属性与断言不一致');
+      }
+      if (row.capture.status === 'captured' && (controls.includes(step.action) || index === rows.length - 1))
+        requireThat(result.frame != null, '关键步骤缺少截图');
+    }
     if (controls.includes(step.action)) {
       requireThat(result.observed === result.expected && (step.action === 'visible' || step.value === result.expected ||
         result.valueHash === hash(step.value)), '步骤断言不一致');
@@ -110,6 +175,7 @@ function routeKey(route) {
 // Keep the full sequence out of result JSON and agent prompts. Never copy
 // request bodies or user input from fill/select steps to traces or errors.
 function caseRecord(test, type, artifacts) {
+  test = normalized(test);
   const history = [];
   let lastAssertion;
   let assertions = 0;
@@ -117,7 +183,8 @@ function caseRecord(test, type, artifacts) {
     const index = history.length;
     const step = test.steps[index];
     const { observed, masked, bounds } = detail;
-    return { step: index + 1, action: step.action, testId: step.testId,
+    return { step: index + 1, action: step.action, testId: step.testId, client: step.client,
+      at: detail.at, durationMs: detail.durationMs, frame: detail.frame, control: detail.control,
       ...(detail.path && controls.includes(step.action) ? { routeKey: routeKey(detail.path) } : {}),
       expected: masked ? '[已隐藏]' : brief(expected(step)),
       observed: masked ? '[已隐藏]' : observed !== undefined ? brief(observed) : undefined, bounds };
@@ -135,7 +202,7 @@ function caseRecord(test, type, artifacts) {
         if (value !== row.observed) row.valueHash = hash(value);
         assertions++;
         lastAssertion = { ...row };
-        delete lastAssertion.bounds;
+        for (const key of ['bounds','frame','control','durationMs','at']) delete lastAssertion[key];
       }
       history.push({ ...row, status: 'PASS' });
     },
@@ -145,15 +212,15 @@ function caseRecord(test, type, artifacts) {
     },
     fail(error, unavailable = false) {
       const status = unavailable ? 'NOT_RUN' : 'FAIL';
-      const row = entry({ observed: error.observed ?? error.message, masked: error.masked });
+      const row = entry({ ...error.detail, observed: error.observed ?? error.message, masked: error.masked });
       const summary = unavailable ? brief(error.message, 300) : brief('第 ' + row.step + ' 步 ' + row.action +
         (row.testId ? ' · ' + row.testId : '') + '，预期「' + row.expected + '」，实际「' + row.observed + '」', 500);
       const timeout = error.name === 'TimeoutError';
       return { ...report(status, [...history, { ...row, status }]), ...row, summary,
-        category: unavailable ? 'DEVICE_UNAVAILABLE' : timeout ? 'STEP_TIMEOUT' : 'ASSERTION',
+        category: error.category || (unavailable ? 'DEVICE_UNAVAILABLE' : timeout ? 'STEP_TIMEOUT' : 'ASSERTION'),
         ...(timeout ? { timeout: true } : {}) };
     }
   };
 }
 
-module.exports = { validateWeb, validateNative, isBlackbox, validBlackboxEvidence, checkedTrace, routeKey, brief, caseRecord };
+module.exports = { controls, normalized, validateWeb, validateNative, isBlackbox, validBlackboxEvidence, checkedTrace, routeKey, brief, caseRecord };

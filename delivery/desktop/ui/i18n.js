@@ -380,6 +380,7 @@ export function setLang(lang) {
   const next = lang === 'en' ? 'en' : 'zh-CN';
   document.documentElement.lang = next;
   try { localStorage.setItem(LANG_KEY, next); } catch {}
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('devbaton:langchange'));
   return next;
 }
 

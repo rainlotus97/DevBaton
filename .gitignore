@@ -3,5 +3,10 @@ reports/
 .delivery-state/
 *.log
 .DS_Store
+web/dist/
 
 .uiforge-inbox/
+
+/output/playwright/
+
+/output/board/

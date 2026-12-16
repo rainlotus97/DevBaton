@@ -63,7 +63,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     return project;
   }
   // No active-project variable. A stale port or changed repository must never receive another project's data.
-  async function resolve(id){
+  async function resolve(id,{identityOnly=false}={}){
     const generation=active(id);
     const row=all.get(id);
     if(!row)return pin(designs.resolve(id),generation);
@@ -76,7 +76,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     client.workspaceKey=workspaceKey(config);
     requireThat(!row.key || row.key===client.workspaceKey,'项目绑定已改变，请重新连接桌面服务');
     let info;
-    try { info=await client.call('project_info'); }
+    try { info=identityOnly?await client.call('project_info',{identityOnly:true}).catch(()=>client.call('project_info')):await client.call('project_info'); }
     catch {throw new Error(id+' 未启动或项目绑定已变化，请检查工作流和端口');}
     requireThat(info.workspaceKey===client.workspaceKey && info.project===config.project && info.platform===config.platform,'工作流与注册项目不匹配，请更新并重启对应项目');
     // Use paths from our trusted local manifest only, never an MCP response.
@@ -99,7 +99,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     const workflows=await Promise.all([...all.values()].filter(row=>!only||row.id===only).map(async({id,label,example})=>{
       const meta=example?{id,label,example:true}:{id,label};
       try {
-        const {info}=await resolve(id);
+        const {info}=await resolve(id,{identityOnly:true});
         return {...meta,platform:info.platform,binding:info.workspaceKey,online:true,profile:info.profile};
       }catch {return {...meta,online:false};}
     }));

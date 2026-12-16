@@ -140,13 +140,14 @@ function normalizeRows(input = {}) {
     const mappedStatus = RESULT_MAP[rawStatus] || '';
     const remark = mode === 'with_results' ? String(rec?.summary || rec?.reason || rec?.remark || raw.remark || '') : '';
 
+    const categoryLabels = { functional: '功能', ui_visual: 'UI视觉', boundary_error: '边界异常' };
     return {
       cid: String(cid),
       ir,
       irName,
       sr,
       srDesc,
-      type: String(raw.caseType || raw.type || '功能'),
+      type: String(raw.caseType || raw.type || categoryLabels[raw.category] || '功能'),
       title: String(raw.title || raw.expected || cid),
       pre: String(raw.precondition || raw.pre || ''),
       steps: normalizeSteps(raw),

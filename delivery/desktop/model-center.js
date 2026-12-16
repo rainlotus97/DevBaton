@@ -3,7 +3,7 @@ const bi=(zh,en)=>typeof document!=='undefined'&&document.documentElement?.lang=
 // Role preferences are scoped to the project and snapshotted by a new run.
 // Only the desktop service may discover CLIs or persist the configuration.
 const defaults={planner:'high',developer:'medium',qa:'high',review:'high'};
-const providers={codex:'Codex',claude:'Claude'};
+const providers={codex:'Codex',claude:'Claude','agy-cli':'AGY CLI'};
 const levelLabel=key=>({low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
 const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
 
@@ -27,8 +27,8 @@ export function modelCenter({$,element,request}){
   const controls=Object.keys(defaults).map(role=>({
     role,provider:$(role+'Provider'),model:$(role+'Model'),effort:$(role+'Effort')
   }));
-  for(const {provider,effort} of controls){
-    for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
+  for(const {provider,effort,role} of controls){
+    for(const [id,name] of Object.entries(providers))if(id!=='agy-cli'||role==='developer')provider.add(new Option(name,id));
     for(const [id,name] of Object.entries(levels))effort.add(new Option(name,id));
   }
   // Put each stable selector on the interactive combobox, not its hidden select.
@@ -82,7 +82,7 @@ export function modelCenter({$,element,request}){
       const line=element('div','','modelRow');
       const provider=element('select',''),model=element('input',''),effort=element('select','');
       const entry={provider,model,effort};
-      for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
+      for(const [id,name] of Object.entries(providers))if(id!=='agy-cli'||role==='developer')provider.add(new Option(name,id));
       provider.value=item.provider;model.value=item.model;model.placeholder='备用模型';
       const prefix='models.'+role+'.backup.'+i;
       model.dataset.testid=prefix+'.model';
@@ -247,7 +247,7 @@ export function modelCenter({$,element,request}){
       if(ticket!==serial||!panel.open)return;
       catalogState.set(data);
       for(const id of Object.keys(providers)){
-        const provider=data[id];
+        const provider=data[id] || {models:[]};
         const list=$('catalog-'+id);
         list.replaceChildren(...provider.models.map(row=>new Option(row.id,row.id)));
         const chip=$('modelsProviders').querySelector('[data-cli="'+id+'"]');
@@ -262,7 +262,7 @@ export function modelCenter({$,element,request}){
         }
       }
       const summary=(name,row)=>name+' '+row.models.length+bi(' 个模型',' models')+(row.diagnostic?.message?' ('+row.diagnostic.message+')':'');
-      output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude);
+      output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude)+(data['agy-cli']?' · '+summary('AGY CLI',data['agy-cli']):'');
       window.UIForgeSelect.refresh();
       change();
     }catch(e){if(ticket===serial)output.textContent=bi('检测失败，可手动填写','Inspection failed; type a model ID');}

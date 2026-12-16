@@ -1,9 +1,32 @@
+const fs = require('node:fs');
+const path = require('node:path');
 const {object,string,integer,record,tool}=require('../mcp.cjs');
 const {requireThat}=require('../protocol.cjs');
 const {INBOX}=require('../inbox.cjs');
 const array=items=>({type:'array',items});
 const projectId=string;
 const scope={projectId,briefId:string,version:integer};
+
+function resolveWorkspaceFiles(repoRoot, filePaths = []) {
+  if (!Array.isArray(filePaths) || !filePaths.length) return [];
+  requireThat(repoRoot && fs.existsSync(repoRoot), '当前项目未绑定本地工作区目录，无法按路径读取文件');
+  const rootReal = fs.realpathSync(repoRoot);
+  const out = [];
+  let total = 0;
+  for (const raw of filePaths) {
+    requireThat(typeof raw === 'string' && raw.trim(), '文件路径无效');
+    const resolved = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(rootReal, raw);
+    let real;
+    try { real = fs.realpathSync(resolved); } catch { throw Error(`文件不存在或不可读: ${raw}`); }
+    requireThat(real === rootReal || real.startsWith(rootReal + path.sep), `禁止读取工作区外的文件: ${raw}`);
+    const stat = fs.statSync(real);
+    requireThat(stat.isFile(), `目标不是文件: ${raw}`);
+    total += stat.size;
+    requireThat(total <= 15 * 1024 * 1024, '工作区附件合计不能超过 15 MiB');
+    out.push({ name: path.basename(real), base64: fs.readFileSync(real).toString('base64') });
+  }
+  return out;
+}
 function summary(item,projectId){
   return {projectId,briefId:item.briefId,version:item.version,title:item.title,draftId:item.draftId,...(item.local?{local:true}:{}),
     proposed:!!item.proposed,decisions:item.decisions||[],openQuestions:item.openQuestions||[],
@@ -28,9 +51,11 @@ function workspaceTools(registry){
     design_preview:scoped('Card preview only. Do not send images to the language model.',{id:string},['id'],(p,args)=>p.call('inbox_preview',args)),
     design_manage:scoped('Organize selected SVGs. Move to collection, rename one item, or remove from the inbox only after explicit user confirmation. Stored briefs are preserved.',
       {ids:array(string),collection:string,name:string,remove:{type:'boolean'}},['ids'],(p,args)=>p.call('inbox_manage',args)),
-    compose_brief:scoped('整理需求说明、文档与设计稿为新讨论 / Pin notes, documents and SVGs as a new brief (use local:true for standalone inbox).',
-      {local:{type:'boolean'},targetProjectId:string,note:string,files:array(record),collection:string,designs:array(object({id:string,use:{type:'string',enum:['auto','page','component','existing']}},['id'])),references:array(record)},[],
-      async(p,{local=false,targetProjectId,note='',files=[],collection,designs,references=[]})=>{
+    compose_brief:scoped('整理需求说明、文档与设计稿为新讨论 / Pin notes, documents and SVGs as a new brief (use local:true for standalone inbox). Pass filePaths for workspace files to avoid base64 in chat.',
+      {local:{type:'boolean'},targetProjectId:string,note:string,files:array(record),filePaths:array(string),collection:string,designs:array(object({id:string,use:{type:'string',enum:['auto','page','component','existing']}},['id'])),references:array(record)},[],
+      async(p,{local=false,targetProjectId,note='',files=[],filePaths=[],collection,designs,references=[]})=>{
+        const mounted=resolveWorkspaceFiles(p.info?.repo||p.info?.root,filePaths);
+        files=[...(files||[]),...mounted];
         requireThat(typeof local==='boolean'&&(!local||(p.info?.profile==='inbox'&&targetProjectId===undefined)),
           '仅独立项目可保存本地需求，请勿同时指定目标工作流');
         if(collection){
@@ -87,14 +112,17 @@ function workspaceTools(registry){
         if(args.parent)guardRefs([{...args.parent,kind:'design'}]);
         return p.call('search_brief_resources',{...args,projectOnly:true});
       }),
-    read_reference:scoped('Follow more pointers in design_context. Use sourceId for design or document, otherwise name + rowId for read_brief_section. Optional offset.',
-      {briefId:string,version:integer,sourceId:string,name:string,rowId:string,offset:integer},['briefId','version'],
-      (p,{sourceId,briefId,version,offset,...args})=>sourceId?p.call('read_brief_source',{briefId,version,sourceId,offset}):p.call('read_brief_section',{briefId,version,offset,...args})),
-    design_turn:scoped('Append a user turn. Pass answered with exact resolved questions from this version to remove only those. Pass decisions only to replace the complete confirmed list after explicit user confirmation. Use references or files to supplement. No nested model.',
-      {...scope,message:string,answered:array(string),decisions:array(string),references:array(record),files:array(record)},['briefId','version','message'],
+    read_reference:scoped('sourceId reads document or design rows. Optional design detail: summary, region/crop (+node), delta (+compareSourceId), metrics, ir/svg/starter. Otherwise name + rowId. Continue at next offset.',
+      {briefId:string,version:integer,sourceId:string,name:string,rowId:string,offset:integer,detail:string,node:string,compareSourceId:string},['briefId','version'],
+      (p,{sourceId,briefId,version,offset,...args})=>sourceId?p.call('read_brief_source',{briefId,version,sourceId,offset,...args}):p.call('read_brief_section',{briefId,version,offset,...args})),
+    design_turn:scoped('Append a user turn. Pass answered with exact resolved questions from this version to remove only those. Pass decisions only to replace the complete confirmed list after explicit user confirmation. Use references, files, or workspace filePaths to supplement.',
+      {...scope,message:string,answered:array(string),decisions:array(string),references:array(record),files:array(record),filePaths:array(string)},['briefId','version','message'],
       async(p,args)=>{
         guardRefs(args.references||[]);
-        return summary(await p.call('brief_turn',args),p.id);
+        const mounted=resolveWorkspaceFiles(p.info?.repo||p.info?.root,args.filePaths);
+        const nextArgs={...args,files:[...(args.files||[]),...mounted]};
+        delete nextArgs.filePaths;
+        return summary(await p.call('brief_turn',nextArgs),p.id);
       }),
     propose_plan:scoped('Return {message,openQuestions?,plan?} or {message,openQuestions?,changes?} per design_context. Never auto-adopt.',
       {...scope,reply:record},['briefId','version','reply'],(p,args)=>p.call('answer_brief',{...args,compact:true})),
@@ -182,7 +210,7 @@ function workspaceTools(registry){
   };
   return tools;
 }
-const actions=['pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
+const actions=['run_digest','run_delta','workflow_settings','pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
 function guardRefs(refs) {
   for(const ref of refs) if(['design','ir'].includes(ref.kind) || ref.bundleId!=null) {
     requireThat(ref.sourceId || ref.bundleId===INBOX,'只能引用所选项目的设计');

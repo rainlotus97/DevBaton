@@ -3,20 +3,8 @@ const path = require('path');
 
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
-const CORE_SCRIPTS = [
-  'packages/ir2-core/utils.js',
-  'packages/ir2-core/style-parser.js',
-  'packages/ir2-core/l1-extractor.js',
-  'packages/ir2-core/layout-infer.js',
-  'packages/ir2-core/vlm-bridge.js',
-  'packages/ir2-core/validator.js',
-  'packages/emitters/html-emitter.js',
-  'packages/verifier/diff-engine.js'
-];
-
 const { emitHtmlDocument } = require('../emitters/html-emitter');
-const { applyStressTestTexts, applyVlmPatch } = require('../ir2-core/vlm-bridge');
-const { recognizeGlyphCrops } = require('../ir2-core/local-ocr');
+const { applyStressTestTexts } = require('../ir2-core/vlm-bridge');
 const { validateIR2 } = require('../ir2-core/validator');
 const {
   verifyFidelity,
@@ -42,44 +30,12 @@ async function launchBrowser(chromium) {
   throw new Error(`Failed to launch Chromium/Chrome/Edge via playwright-core: ${lastErr?.message}`);
 }
 
-async function injectIR2Runtime(page) {
-  for (const rel of CORE_SCRIPTS) {
-    const abs = path.join(ROOT_DIR, rel);
-    await page.addScriptTag({ content: fs.readFileSync(abs, 'utf8') });
-  }
-}
-
-async function parseSvgAndCaptureGroundTruth(browser, svgXml, sourcePlatform = 'svg') {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 });
-  try {
-    await page.setContent(`<!DOCTYPE html><html><body style="margin:0;padding:0;background:#0B1120;"><div id="mount" style="display:inline-block;">${svgXml}</div></body></html>`);
-    await injectIR2Runtime(page);
-
-    let irDoc = await page.evaluate((platform) => {
-      const svgEl = document.querySelector('#mount svg');
-      const l1 = window.IR2.L1Extractor.extractL1Scene(svgEl);
-      return window.IR2.LayoutInfer.buildIR2Document(l1, { sourcePlatform: platform });
-    }, sourcePlatform);
-
-    const crops = await page.evaluate(async (doc) => {
-      return await window.IR2.VlmBridge.renderOcrGlyphCrops(doc);
-    }, irDoc);
-    if (crops.length > 0) {
-      const ocrRes = await recognizeGlyphCrops(crops);
-      if (ocrRes.texts && Object.keys(ocrRes.texts).length > 0) {
-        const calibrated = await page.evaluate(async ({ doc, texts }) => {
-          return await window.IR2.VlmBridge.calibrateOutlinedTextTypography(doc, texts);
-        }, { doc: irDoc, texts: ocrRes.texts });
-        irDoc = applyVlmPatch(irDoc, calibrated).doc;
-      }
-    }
-
-    const svgLoc = page.locator('#mount svg');
-    const groundTruthPng = await svgLoc.screenshot({ type: 'png' });
-    return { irDoc, groundTruthPng };
-  } finally {
-    await page.close();
-  }
+async function parseSvgAndCaptureGroundTruth(browser, svgXml, sourcePlatform = 'svg', preprocess) {
+  // The importer and verifier must agree on validation, geometry, OCR provenance
+  // and when to capture the original (before any layer transformations).
+  const { renderDesign } = require('../../delivery/svg-capture.cjs');
+  const { ir, baseline } = await renderDesign(browser, svgXml, { sourcePlatform, preprocess, thumbnail: false });
+  return { irDoc: ir, groundTruthPng: baseline };
 }
 
 async function collectHtmlSnapshot(browser, irDoc, { viewportWidth = null, background = '#0B1120' } = {}) {
@@ -98,7 +54,7 @@ async function collectHtmlSnapshot(browser, irDoc, { viewportWidth = null, backg
     }, irDoc);
 
     const rootLoc = page.locator(`[data-ir-id="${irDoc.root.id}"]`);
-    const screenshot = await rootLoc.screenshot({ type: 'png' });
+    const screenshot = await rootLoc.screenshot({ type: 'png', omitBackground: background === 'transparent' });
     return { snap, screenshot };
   } finally {
     await page.close();
@@ -143,12 +99,12 @@ async function collectStateSnapshots(browser, irDoc, background = '#0B1120') {
 }
 
 /** Run full 4-mode closed-loop Web verification for a single SVG fixture */
-async function verifySvgFixtureWithPlaywright(browser, fixtureName, svgXml) {
-  const { irDoc, groundTruthPng } = await parseSvgAndCaptureGroundTruth(browser, svgXml, 'svg');
+async function verifySvgFixtureWithPlaywright(browser, fixtureName, svgXml, design = {}) {
+  const { irDoc, groundTruthPng } = await parseSvgAndCaptureGroundTruth(browser, svgXml, 'svg', design.preprocess);
   const validation = validateIR2(irDoc);
 
   // Mode 1: 1:1 Fidelity
-  const { snap: fidelitySnap, screenshot: actualPng } = await collectHtmlSnapshot(browser, irDoc);
+  const { snap: fidelitySnap, screenshot: actualPng } = await collectHtmlSnapshot(browser, irDoc, { background: 'transparent' });
   const fidelity = verifyFidelity(irDoc, fidelitySnap, {
     groundTruthPng,
     actualPng,

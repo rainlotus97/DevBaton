@@ -3,7 +3,9 @@
   "version": "2.2.0",
   "description": "DevBaton — project and task delivery with agents, independent review and UI verification",
   "private": true,
-  "bin": {"devbaton":"delivery/desktop/open.cjs"},
+  "bin": {
+    "devbaton": "delivery/desktop/open.cjs"
+  },
   "scripts": {
     "build:brand": "node scripts/brand.cjs",
     "export:ui": "node delivery/export-ui.cjs",
@@ -11,16 +13,21 @@
     "delivery": "node delivery/cli.cjs",
     "delivery:demo": "node delivery/examples/run-demo.cjs",
     "build:app": "node scripts/build-mcp-app.js",
-    "test": "node --test tests/*.test.js",
+    "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
+    "build:web": "vite build --config web/vite.config.mts",
+    "dev:web": "vite --config web/vite.config.mts",
+    "test": "node --test --test-concurrency=2 tests/*.test.js",
     "verify:web": "node packages/verifier/run-web-verify.js",
     "delivery:pilot": "node delivery/examples/local-pilot.cjs",
     "verify:delivery": "node delivery/examples/verify-local.cjs",
     "verify:panel": "node delivery/examples/verify-panel.cjs",
     "start": "node delivery/examples/run-demo.cjs --workspace",
+    "verify:workbench": "node delivery/examples/verify-v3-workbench.cjs",
     "verify:workspace": "node delivery/examples/verify-workspace.cjs",
     "stop": "node delivery/examples/run-demo.cjs --workspace --stop",
     "start:ohos": "node delivery/examples/openharmony.cjs",
     "stop:ohos": "node delivery/examples/openharmony.cjs --stop",
+    "verify:board": "node delivery/verify/board.cjs",
     "verify:ohos": "node delivery/examples/verify-openharmony.cjs",
     "verify:cases": "node delivery/page-ci.cjs",
     "verify:planning": "node delivery/examples/verify-planning.cjs",
@@ -37,14 +44,22 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "^2.5.0",
     "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
     "esbuild": "^0.28.2",
-    "playwright-core": "^1.65.2"
+    "playwright-core": "^1.65.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
   },
   "dependencies": {
     "@gutenye/ocr-browser": "^1.4.9",
     "cross-spawn": "^7.1.2",
     "fflate": "^0.8.4",
     "pdfjs-dist": "^5.7.284",
+    "pixelmatch": "^7.2.0",
     "saxes": "^6.0.0",
     "yaml": "^2.9.1"
   }

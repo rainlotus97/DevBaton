@@ -96,20 +96,32 @@
 
     const { list } = flattenIRNodes(irDoc.root);
     const missingCritical = [];
+    const invalidCritical = [];
     const geometryDrifts = [];
     const styleMismatches = [];
     const textMismatches = [];
 
     let totalChecked = 0;
     let passedGeometry = 0;
+    const required = options.criticalIds ? new Set([irDoc.root.id, ...options.criticalIds]) : null;
+    if (required) {
+      const known = new Set(list.map(node => node.id));
+      for (const id of required) if (!known.has(id)) invalidCritical.push({ id, reason: 'unknown_design_node' });
+    }
 
     for (const node of list) {
-      if (node.type === 'Spacer') continue;
+      if (node.type === 'Spacer' || (required && !required.has(node.id))) continue;
       const snapNode = snapshot.nodes?.[node.id];
       if (!snapNode) {
-        if (!isVirtualLayoutNode(node.id)) {
+        if (required || !isVirtualLayoutNode(node.id)) {
           missingCritical.push(node.id);
         }
+        continue;
+      }
+      if (snapNode.visible === false || snapNode.duplicate || !snapNode.bounds ||
+          snapNode.bounds.width <= 0 || snapNode.bounds.height <= 0 ||
+          !['x', 'y', 'width', 'height'].every(key => Number.isFinite(snapNode.bounds[key]))) {
+        invalidCritical.push({ id: node.id, reason: snapNode.duplicate ? 'duplicate' : 'not_visible' });
         continue;
       }
 
@@ -145,9 +157,9 @@
       }
 
       // Text check (skip placeholder text mismatch when lossless fallbackGlyphAssetId SVG is rendered)
-      if (node.type === 'Text' && !(node.meta?.needsOcr && node.text?.fallbackGlyphAssetId) && node.text?.content && snapNode.text !== undefined) {
+      if (node.type === 'Text' && !(node.meta?.needsOcr && node.text?.fallbackGlyphAssetId) && node.text?.content && (options.requireText || snapNode.text !== undefined)) {
         const expText = node.text.content.replace(/\s+/g, ' ').trim();
-        const actText = snapNode.text.replace(/\s+/g, ' ').trim();
+        const actText = String(snapNode.text ?? '').replace(/\s+/g, ' ').trim();
         if (expText !== actText) {
           textMismatches.push({ id: node.id, expected: expText, actual: actText });
         }
@@ -186,12 +198,26 @@
         }));
       pixelDiff = pngDiff.comparePngBuffers(options.groundTruthPng, options.actualPng, {
         regions,
-        dpr: options.dpr || 1
+        dpr: options.dpr || 1,
+        threshold: options.pixelThreshold,
       });
+      if (options.generateDiff && typeof pngDiff.generateDiffPng === 'function') {
+        const heatmap = pngDiff.generateDiffPng(options.groundTruthPng, options.actualPng, {
+          pixelThreshold: options.pixelThreshold,
+        });
+        pixelDiff = {
+          ...pixelDiff,
+          diffPngBuffer: heatmap.diffPngBuffer,
+          diffPercent: heatmap.diffPercent,
+          diffPixelCount: heatmap.diffPixelCount,
+        };
+      }
     }
 
-    const geometryScore = totalChecked > 0 ? round((passedGeometry / totalChecked) * 100) : 100;
-    const passed = missingCritical.length === 0 && textMismatches.length === 0 && geometryDrifts.length === 0;
+    const denominator = totalChecked + missingCritical.length + invalidCritical.length;
+    const geometryScore = denominator ? round((passedGeometry / denominator) * 100) : 0;
+    const passed = totalChecked > 0 && missingCritical.length === 0 && invalidCritical.length === 0 &&
+      textMismatches.length === 0 && geometryDrifts.length === 0;
 
     return {
       mode: 'fidelity',
@@ -200,6 +226,7 @@
       totalChecked,
       passedGeometry,
       missingCritical,
+      invalidCritical,
       geometryDrifts,
       styleMismatches,
       textMismatches,

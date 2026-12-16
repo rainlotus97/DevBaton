@@ -15,11 +15,23 @@ const description='Use the current workspace to select designs and documents, th
 let bundled;
 function html(){
   if(!bundled){
-    const js=require('esbuild').buildSync({entryPoints:[path.join(__dirname,'desktop/card.js')],bundle:true,minify:true,format:'iife',platform:'browser',write:false}).outputFiles[0].text;
+    const js=require('esbuild').buildSync({
+      entryPoints:[path.join(__dirname,'desktop/card.js')],
+      bundle:true,
+      minify:true,
+      format:'iife',
+      platform:'browser',
+      jsx:'automatic',
+      loader:{'.css':'empty'},
+      define:{'process.env.NODE_ENV':'"production"'},
+      write:false
+    }).outputFiles[0].text;
     const selectCss=fs.readFileSync(path.resolve(__dirname,'../extensions/svg-inbox/select.css'),'utf8');
     const deskCss=fs.readFileSync(path.join(__dirname,'desktop/workbench.css'),'utf8');
+    const tokenCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/tokens.css'),'utf8');
+    const compCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/components.css'),'utf8');
     bundled=fs.readFileSync(path.join(__dirname,'desktop/card.html'),'utf8')
-      .replace('</style>',()=>selectCss+'\n'+deskCss+'\n</style>').replace('/*CARD*/',()=>js.replace(/<\/script/gi,'<\\/script'));
+      .replace('</style>',()=>selectCss+'\n'+deskCss+'\n'+tokenCss+'\n'+compCss+'\n</style>').replace('/*CARD*/',()=>js.replace(/<\/script/gi,'<\\/script'));
   }
   return bundled;
 }
@@ -96,6 +108,11 @@ function session(registry,shared,origin=address.origin){
     }
     if(packet.method==='tools/call' && !result.isError){
       const name=packet.params.name;
+      if(name==='read_reference' && result.structuredContent?.type==='image/png' && result.structuredContent.base64){
+        const {base64,...info}=result.structuredContent;
+        result.structuredContent=info;
+        result.content=[{type:'image',mimeType:'image/png',data:base64}];
+      }
       if(name==='design_preview'){
         result._meta=result.structuredContent;
         result.structuredContent={id:result._meta.id};

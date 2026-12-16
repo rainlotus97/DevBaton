@@ -15,8 +15,11 @@ function initialRoles(config){
   const modes={};
   for(const [role,name] of Object.entries(names)){
     const agent=config.agents?.[name];
-    modes[role]=!agent?((role==='planner'||role==='qa')?'cli':'unbound'):['codex','claude'].includes(agent.provider)?'cli':'custom';
-    if(config.agents?.[name]?.provider==='claude')roles[role].provider='claude';
+    modes[role]=!agent?((role==='planner'||role==='qa')?'cli':'unbound'):require('./model-policy.cjs').providers.includes(agent.provider)?'cli':'custom';
+    if(modes[role]==='cli' && agent){
+      roles[role].provider=agent.provider;
+      if(agent.provider==='agy-cli')Object.assign(roles[role],{model:agent.model||'',effort:agent.effort||'medium'});
+    }
   }
   Object.defineProperty(roles,'modes',{value:modes});
   return roles;
@@ -43,18 +46,19 @@ function save(file,version,roles){
 let cached;
 function installed(){
   if(cached&&cached.until>Date.now())return cached.value;
-  const value=Promise.all(['codex','claude'].map(id=>new Promise(resolve=>{
+  const value=Promise.all(require('./model-policy.cjs').providers.map(id=>new Promise(resolve=>{
+    const command=id==='agy-cli'?'agy':id;
     const done=(error,out)=>resolve({id,installed:!error,version:error?'':out.match(/\b\d+\.\d+\.\d+[\w.-]*/)?.[0]||''});
     // No prompts, API keys, sign-in probes or billable inference.
     const opts={timeout:3000,maxBuffer:8192,windowsHide:true,cwd:require('node:os').homedir()};
     if(process.platform==='win32'){
-      const child=require('cross-spawn')(id,['--version'],opts);
+      const child=require('cross-spawn')(command,['--version'],opts);
       let out='';
       child.stdout?.on('data',chunk=>{if(out.length<8192)out+=chunk;});
       child.stderr?.resume();
       child.once('error',done);
       child.once('close',code=>done(code!==0,out));
-    }else execFile(id,['--version'],opts,done);
+    }else execFile(command,['--version'],opts,done);
   })));
   cached={until:Date.now()+60000,value};
   return value;

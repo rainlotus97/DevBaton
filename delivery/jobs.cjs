@@ -12,9 +12,9 @@ function database(root, name) {
   return db;
 }
 
-const privateEnvironment = new Set(['DELIVERY_PUBLISH_SECRET', 'DELIVERY_GITHUB_TOKEN']);
+const privateEnvironment = new Set(['DELIVERY_PUBLISH_SECRET', 'DELIVERY_GITHUB_TOKEN','DELIVERY_GITLAB_TOKEN','DELIVERY_GITEA_TOKEN','DELIVERY_GERRIT_TOKEN','DELIVERY_GITEE_TOKEN']);
 function protectEnvironment(config) {
-  for (const key of [config.caseLibrary?.tokenEnv, config.publishGrantEnv, config.github?.tokenEnv, config.github?.grantEnv]) if (key) privateEnvironment.add(key);
+  for (const key of [config.caseLibrary?.tokenEnv, config.publishGrantEnv, config.github?.tokenEnv, config.github?.grantEnv,config.release?.tokenEnv,config.release?.grantEnv]) if (key) privateEnvironment.add(key);
 }
 
 function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpawn, onStdout, maxCapture = 2 ** 20 } = {}) {

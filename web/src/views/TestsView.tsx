@@ -1,0 +1,513 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import type {
+  CaseVerdict,
+  DraftCase,
+  DraftDoc,
+  DraftSummary,
+  Project,
+  ProjectInfo,
+  RunDetail,
+  RunSummary,
+  WorkbenchViewDeps
+} from '../types';
+import { platformBadge } from '../types';
+import { downloadBase64File, requestJson } from '../lib/api';
+import { bi, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
+import { LoadingBar } from '../components/DetailModal';
+import { TestEvidence } from '../components/TestEvidence';
+
+interface TestsViewProps {
+  project: Project | null;
+  deps: WorkbenchViewDeps;
+  renderNonce: number;
+  langVersion: number;
+}
+
+interface TestsState {
+  projectId: string;
+  info: ProjectInfo | null;
+  drafts: DraftSummary[];
+  runs: RunSummary[];
+}
+
+export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce, langVersion: _lang }) => {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [snapshot, setSnapshot] = useState<TestsState | null>(null);
+  const [selectedDraftId, setSelectedDraftId] = useState('');
+
+  const [loadedDraft,setLoadedDraft]=useState('');
+  const selection=project?.id+'/'+selectedDraftId;
+  const selectionRef=React.useRef(selection);
+  selectionRef.current=selection;
+  const [draftDoc, setDraftDoc] = useState<DraftDoc | null>(null);
+  const [draftVersion, setDraftVersion] = useState<number>(1);
+  const [verdicts, setVerdicts] = useState<Record<string, CaseVerdict>>({});
+  const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
+  const [remarks, setRemarks] = useState<Record<string, string>>({});
+  const [selectedStatuses, setSelectedStatuses] = useState<Record<string, string>>({});
+  const [rowMessages, setRowMessages] = useState<Record<string, string>>({});
+  const [savingRow, setSavingRow] = useState<Record<string, boolean>>({});
+  const [statusMsg, setStatusMsg] = useState('');
+  const [runningHead, setRunningHead] = useState(false);
+
+  useEffect(() => {
+    const { $, wf } = deps;
+    const testKit = $('testKit');
+    const deliveryScope = $('deliveryScope');
+    const deliveryRefresh = $('deliveryRefresh');
+    const connection = $('connection');
+
+    if (testKit) testKit.hidden = false;
+    if (deliveryScope) deliveryScope.hidden = !project;
+    if (deliveryRefresh) deliveryRefresh.onclick = () => $('refresh')?.click();
+
+    if (!project) {
+      setLoading(false);
+      setSnapshot(null);
+      return;
+    }
+
+    const inbox = project.profile === 'inbox';
+    if (connection) {
+      connection.textContent = project.example
+        ? t('project.demo')
+        : !project.online
+          ? t('project.offline')
+          : inbox
+            ? t('project.inbox')
+            : project.profile === 'candidate'
+              ? t('project.candidate')
+              : t('project.connected');
+    }
+
+    if (!project.online) {
+      setLoading(false);
+      setSnapshot(null);
+      return;
+    }
+
+    let cancelled = false;
+    if (snapshot && snapshot.projectId !== project.id) {
+      setSnapshot(null);
+    }
+    setLoading(true);
+    setError('');
+    setStatusMsg('');
+
+    (async () => {
+      try {
+        const snap = inbox
+          ? { info: null, drafts: [], runs: [] }
+          : await wf.snapshot(project.id, { includeBriefs: false }).catch(() => ({ info: null, drafts: [], runs: [] }));
+        if (cancelled) return;
+        const drafts: DraftSummary[] = snap.drafts || [];
+        setSnapshot({ projectId: project.id, info: snap.info, drafts, runs: snap.runs || [] });
+        setSelectedDraftId((prev) => (prev && drafts.some((d) => d.id === prev) ? prev : drafts[0]?.id || ''));
+        setLoading(false);
+      } catch (e) {
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : 'Failed to load tests');
+          setLoading(false);
+        }
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, [project?.id, project?.online, project?.profile, deps, renderNonce]);
+
+  useEffect(() => {
+    if (!project || !snapshot || snapshot.projectId !== project.id || !selectedDraftId) {
+      setLoadedDraft('');
+      setDraftDoc(null);
+      setVerdicts({});
+      setRunDetail(null);
+      return;
+    }
+    let cancelled = false;
+    setStatusMsg('');
+    setRowMessages({});
+    const { wf } = deps;
+    const meta = snapshot.drafts.find((d) => d.id === selectedDraftId);
+
+    (async () => {
+      const [full, stored] = await Promise.all([
+        wf.invoke(project.id, 'get_draft', { draftId: selectedDraftId }).catch(async () => {
+          try {
+            const flow = await requestJson<any>('/delivery-flow', {
+              projectId: project.id,
+              draftId: selectedDraftId,
+              version: meta?.version || 1
+            });
+            return {
+              draftId: selectedDraftId,
+              draftVersion: meta?.version || 1,
+              draft: {
+                title: meta?.title || selectedDraftId,
+                tasks: (flow.tasks || []).map((x: any) => ({ id: x.id, title: x.title })),
+                cases: (flow.tasks || []).flatMap((x: any) => (x.cases || []).map((c: any) => ({ ...c, owner: x.id })))
+              }
+            };
+          } catch {
+            return { draftId: selectedDraftId, draftVersion: meta?.version || 1, draft: { title: meta?.title || selectedDraftId, tasks: [], cases: [] } };
+          }
+        }),
+        requestJson<{ results?: Record<string, CaseVerdict> }>('/case-results', {
+          projectId: project.id,
+          draftId: selectedDraftId,
+          draftVersion: meta?.version || 1,
+          action: 'get'
+        }).catch(() => ({ results: {} }))
+      ]);
+      if (cancelled) return;
+
+      const latestRun =
+        snapshot.runs.find((r) => r.draftId === selectedDraftId && r.draftVersion === full.draftVersion) ||
+        null;
+
+      let detail: RunDetail | null = null;
+      if (latestRun) {
+        detail = await wf.invoke(project.id, 'run_status', { runId: latestRun.id }).catch(() => null);
+        if (cancelled) return;
+      }
+
+      const revision=full.draftVersion || meta?.version || 1;
+      const records=revision===(meta?.version||1)?stored:await requestJson<{results?:Record<string,CaseVerdict>}>('/case-results',{
+        projectId:project.id,draftId:selectedDraftId,draftVersion:revision,action:'get'
+      }).catch(()=>({results:{}}));
+      if(cancelled)return;
+      const nextVerdicts: Record<string, CaseVerdict> = records.results || {};
+      const nextRemarks: Record<string, string> = {};
+      const nextStatuses: Record<string, string> = {};
+      for (const c of full.draft?.cases || []) {
+        nextRemarks[c.id] = nextVerdicts[c.id]?.remark || '';
+        nextStatuses[c.id] = nextVerdicts[c.id]?.status || '';
+      }
+
+      setLoadedDraft(selection);
+      setDraftDoc(full.draft || null);
+      setDraftVersion(full.draftVersion || meta?.version || 1);
+      setVerdicts(nextVerdicts);
+      setRemarks(nextRemarks);
+      setSelectedStatuses(nextStatuses);
+      setRunDetail(detail);
+    })();
+
+    return () => { cancelled = true; };
+  }, [project?.id, snapshot, selectedDraftId, deps]);
+
+  const cases: DraftCase[] = useMemo(() => {
+    if (!draftDoc?.cases) return [];
+    return draftDoc.cases.filter((c) => {
+      const ownerTask = draftDoc.tasks?.find((item) => item.id === c.owner);
+      return ownerTask?.execution?.mode !== 'skip';
+    });
+  }, [draftDoc]);
+
+  const gateStats = useMemo(() => {
+    let pass = 0;
+    let fail = 0;
+    let block = 0;
+    let pending = 0;
+    for (const c of cases) {
+      const s = runDetail?.evidence?.findLast(e => e.check === c.check)?.cases?.find(row=>row.id===c.id)?.status;
+      if (s === 'PASS') pass++;
+      else if (s === 'FAIL') fail++;
+      else if (s === 'BLOCK') block++;
+      else pending++;
+    }
+    const gate = fail ? bi('机测失败，待诊断', 'Failed · diagnose')
+      : pending || !cases.length ? bi('机测未完成', 'Checks incomplete')
+      : block ? bi('阻塞待核证，终验需豁免', 'Blocked · waiver required')
+      : bi('机测用例通过', 'Automated cases passed');
+    return { pass, fail, block, pending, gate };
+  }, [cases, runDetail]);
+
+  if (!project) return null;
+  if (!project.online) return <div className="wb-empty db-fade-in">{t('home.offline')}</div>;
+
+  const hasCurrentSnap = Boolean(snapshot && snapshot.projectId === project.id);
+  if (!hasCurrentSnap && loading) return <p className="wb-sub">{t('common.loading')}</p>;
+  if (error && !hasCurrentSnap) return <div className="wb-empty">{error}</div>;
+  if (!snapshot || snapshot.projectId !== project.id) return null;
+
+  const inbox = project.profile === 'inbox';
+  const info = snapshot.info || null;
+  const drafts = snapshot.drafts || [];
+  const runs = snapshot.runs || [];
+
+  if (!drafts.length) {
+    return (
+      <div className="wb-empty db-fade-in">
+        <h2>{t('tests.title')}</h2>
+        <p>
+          {inbox
+            ? bi('独立项目可在此导出 UI 测试代码，或接入本地仓库后自动运行黑盒用例与导出 .xlsx 测试单。', 'Standalone projects can export UI test code here, or connect a local Git repo to run automated checks and export .xlsx.')
+            : t('tests.empty')}
+        </p>
+        <div className="wb-actions">
+          <button type="button" className="primary" onClick={() => deps.go('plan', project.id)}>
+            {bi('前往任务编排', 'Open Planning')}
+          </button>
+          <button type="button" onClick={() => deps.go('task', project.id)}>
+            {t('home.newTask')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if(loadedDraft!==selection)return <p role="status" className="wb-sub">{t('common.loading')}</p>;
+  const latestRun = runs.find((r) => r.draftId === selectedDraftId && r.draftVersion === draftVersion);
+  const relatedRuns = runs.filter((r) => r.draftId === selectedDraftId || r.testOnly);
+  const plat = platformBadge(draftDoc?.platform || info?.platform);
+
+  const handleExportXlsx = async (mode: 'blank' | 'with_results') => {
+    setStatusMsg(bi('正在生成 .xlsx…', 'Exporting .xlsx…'));
+    try {
+      const res = await requestJson<{ filename: string; mime: string; base64: string; count: number }>('/export-xlsx', {
+        projectId: project.id,
+        draftId: selectedDraftId,
+        runId: latestRun?.id,
+        mode
+      });
+      downloadBase64File(res);
+      setStatusMsg(`${bi('已导出 ', 'Exported ')}${res.filename} (${res.count})`);
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : 'Export failed');
+    }
+  };
+
+  const handleExportUi = () => {
+    const rows = cases.filter((r) => r.steps?.length).map(({ id, expected, steps }) => ({ id, expected, steps }));
+    const caseInput = deps.$('caseInput') as HTMLTextAreaElement | null;
+    const exportSummary = deps.$('exportSummary');
+    if (caseInput) {
+      caseInput.value = rows.length ? JSON.stringify({ cases: rows }, null, 2) : '';
+    }
+    if (exportSummary) {
+      exportSummary.textContent = rows.length
+        ? `${bi('已带入 ', 'Loaded ')}${rows.length}${bi(' 条用例，请选择导出格式。', ' cases. Choose output format.')}`
+        : '';
+    }
+    deps.$('testKit')?.click();
+  };
+
+  const handleRunHead = async () => {
+    if (!info?.baseSha) return;
+    setRunningHead(true);
+    setStatusMsg(bi('正在启动当前提交测试…', 'Starting test run…'));
+    try {
+      const run = await deps.wf.invoke(project.id, 'test_draft', {
+        draftId: selectedDraftId,
+        version: draftVersion,
+        baseSha: info.baseSha
+      });
+      deps.store.state.planSelection = { kind: 'run', id: run.id };
+      deps.go('plan', project.id);
+    } catch (e) {
+      setStatusMsg(e instanceof Error ? e.message : 'Test run failed');
+      setRunningHead(false);
+    }
+  };
+
+  const handleSaveVerdict = async (caseId: string) => {
+    const nextStatus = selectedStatuses[caseId] || '';
+    const nextRemark = remarks[caseId] || '';
+    setSavingRow((prev) => ({ ...prev, [caseId]: true }));
+    setRowMessages((prev) => ({ ...prev, [caseId]: bi('保存中…', 'Saving…') }));
+    try {
+      const res = await requestJson<{ results: Record<string, CaseVerdict> }>('/case-results', {
+        projectId: project.id,
+        draftId: selectedDraftId,
+        draftVersion,
+        action: 'set',
+        caseId,
+        status: nextStatus,
+        remark: nextRemark
+      });
+      if(selectionRef.current!==selection)return;
+      setVerdicts(res.results || {});
+      setRowMessages((prev) => ({ ...prev, [caseId]: t('common.saved') }));
+    } catch (e) {
+      if(selectionRef.current!==selection)return;
+      setRowMessages((prev) => ({ ...prev, [caseId]: e instanceof Error ? e.message : 'Save failed' }));
+    } finally {
+      setSavingRow((prev) => ({ ...prev, [caseId]: false }));
+    }
+  };
+
+  return (
+    <div className="db-page-fill db-fade-in">
+      <LoadingBar active={loading} />
+      <section className="wb-card db-pane-card" style={{ marginTop: 0 }}>
+        <div className="wb-card-head" style={{ flex: 'none' }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <strong>{bi('选择草案：', 'Draft: ')}</strong>
+            <select value={selectedDraftId} onChange={(e) => setSelectedDraftId(e.target.value)}>
+              {drafts.map((d) => (
+                <option key={d.id} value={d.id}>{`${d.title || d.id} (v${d.version})`}</option>
+              ))}
+            </select>
+          </label>
+          <div className="db-gate-pills">
+            <span className={`db-badge ${plat.tone}`}>{plat.label}</span>
+            {info?.baseSha && (
+              <small className="wb-sub">
+                {[
+                  `${bi('基线 ', 'HEAD ')}${info.baseSha.slice(0, 10)}`,
+                  ...(info.testChecks || []).map((c) => labelCheck(c, info))
+                ].filter(Boolean).join(' · ')}
+              </small>
+            )}
+          </div>
+        </div>
+
+        <div className="wb-actions" style={{ flex: 'none' }}>
+          <button type="button" disabled={!cases.length} onClick={() => handleExportXlsx('blank')}>
+            {t('tests.exportBlank')}
+          </button>
+          <button type="button" disabled={!cases.length} onClick={() => handleExportXlsx('with_results')}>
+            {t('tests.exportResults')}
+          </button>
+          <button type="button" disabled={!cases.some(c=>c.steps?.length)} onClick={handleExportUi}>
+            {bi('用当前用例生成代码','Generate from these cases')}
+          </button>
+          <button type="button" className="primary" disabled={!info?.baseSha || runningHead} onClick={handleRunHead}>
+            {t('tests.runHead')}
+          </button>
+          {statusMsg && <small className="wb-sub">{statusMsg}</small>}
+        </div>
+
+        <div className="db-gate-bar">
+          <div className="db-gate-pills">
+            <span className="db-badge green">{`${gateStats.pass} ${bi('通过', 'PASS')}`}</span>
+            <span className="db-badge amber">{`${gateStats.block} ${bi('阻塞', 'BLOCK')}`}</span>
+            <span className="db-badge red">{`${gateStats.fail} ${bi('失败', 'FAIL')}`}</span>
+            <span className="db-badge neutral">{`${gateStats.pending} ${bi('未测', 'Pending')}`}</span>
+          </div>
+          <span className={`db-badge ${gateStats.fail > 0 ? 'red' : gateStats.block ? 'amber' : gateStats.pending === 0 && gateStats.pass > 0 ? 'green' : 'blue'}`}>
+            {gateStats.gate}
+          </span>
+        </div>
+
+        <div className="db-pane-scroll">
+          <div>
+            {!cases.length ? (
+              <p className="wb-sub">{bi('当前草案暂无用例。', 'No cases in this draft.')}</p>
+            ) : (
+              cases.map((c) => {
+                const saved = verdicts[c.id];
+                const autoCase = runDetail?.evidence?.findLast((e) => e.check === c.check)?.cases?.find((item) => item.id === c.id);
+                return (
+                  <details key={c.id} className="wb-case-item">
+                    <summary>
+                      <span>{`${c.id} · ${c.expected || bi('待补充预期结果', 'No expected text')}`}</span>
+                      {c.priority && <span className="db-badge blue">{c.priority}</span>}
+                      {c.category && (
+                        <span className="db-badge neutral">
+                          {c.category === 'ui_visual' ? bi('UI视觉', 'UI Visual')
+                            : c.category === 'boundary_error' ? bi('边界异常', 'Boundary')
+                              : bi('功能', 'Functional')}
+                        </span>
+                      )}
+                      {c.verifyMode && <span className="db-badge purple">{c.verifyMode}</span>}
+                      {autoCase?.status && (
+                        <span className={`db-badge ${autoCase.status === 'PASS' ? 'green' : autoCase.status === 'FAIL' ? 'red' : 'amber'}`}>
+                          {`${bi('机测 ', 'Auto ')}${labelUnitState(autoCase.status)}`}
+                        </span>
+                      )}
+                      {saved?.status && (
+                        <span className={`db-badge ${saved.status === 'FAIL' ? 'red' : saved.status === 'PASS' ? 'green' : 'amber'}`}>
+                          {bi('手工 ', 'Manual ')}{saved.status}
+                        </span>
+                      )}
+                      <small>
+                        {labelCheck(c.check, info)}
+                        {c.steps?.length ? ` · ${c.steps.length}${bi(' 步', ' steps')}` : ''}
+                      </small>
+                    </summary>
+
+                    {c.precondition && (
+                      <p className="wb-sub" style={{ margin: '6px 0 4px', fontSize: 12 }}>
+                        {`${bi('前置条件：', 'Precondition: ')}${c.precondition}`}
+                      </p>
+                    )}
+
+                    {c.steps && c.steps.length > 0 && (
+                      <ol className="wb-step-list">
+                        {c.steps.map((s, idx) => {
+                          const isAssert = s.action.startsWith('assert') || ['visible', 'text', 'value', 'response','checked','enabled','selected'].includes(s.action);
+                          return (
+                            <li key={idx}>
+                              <span className={`db-step-kind ${isAssert ? 'assert' : ''}`}>
+                                {isAssert ? bi('断言', 'Assert') : bi('操作', 'Action')}
+                              </span>
+                              <code>{s.action}</code>
+                              {(s.testId || s.path) && <> <code>{s.testId || s.path}</code></>}
+                              {s.value !== undefined && <> <strong>{String(s.value)}</strong></>}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+
+                    <div className="wb-verdict">
+                      <select
+                        value={selectedStatuses[c.id] ?? ''}
+                        onChange={(e) => setSelectedStatuses((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                      >
+                        <option value="">{bi('未测', 'Pending')}</option>
+                        <option value="PASS">PASS</option>
+                        <option value="FAIL">FAIL</option>
+                        <option value="BLOCK">BLOCK</option>
+                      </select>
+                      <input
+                        placeholder={bi('备注（BLOCK/FAIL 必填原因）', 'Remark (required for BLOCK/FAIL)')}
+                        value={remarks[c.id] ?? ''}
+                        onChange={(e) => setRemarks((prev) => ({ ...prev, [c.id]: e.target.value }))}
+                      />
+                      <button
+                        type="button"
+                        className="subtle"
+                        disabled={Boolean(savingRow[c.id])}
+                        onClick={() => handleSaveVerdict(c.id)}
+                      >
+                        {bi('保存打标', 'Save Verdict')}
+                      </button>
+                      {rowMessages[c.id] && <small className="wb-sub">{rowMessages[c.id]}</small>}
+                    </div>
+                  </details>
+                );
+              })
+            )}
+          </div>
+
+          {runDetail?.evidence?.map(ev=><TestEvidence key={ev.check} deps={deps} projectId={project.id} run={runDetail} check={ev}/>)}
+
+          {relatedRuns.length > 0 && (
+            <div className="wb-details">
+              <strong style={{ fontSize: 13 }}>{t('tests.recentRuns')}</strong>
+              <div className="wb-list" style={{ marginTop: 8 }}>
+                {relatedRuns.slice(0, 8).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="wb-list-item"
+                    onClick={() => {
+                      deps.store.state.planSelection = { kind: 'run', id: r.id };
+                      deps.go('plan', project.id);
+                    }}
+                  >
+                    <b>{`${r.title || r.id}${r.testOnly ? bi('（仅测试）', ' (Test-only)') : ''}`}</b>
+                    <small>{[runDisplayStatus(r), r.candidateSha?.slice(0, 10), formatStamp(r.createdAt, r.updatedAt)].filter(Boolean).join(' · ')}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+};

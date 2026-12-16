@@ -1,0 +1,260 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const net = require('node:net');
+const { once } = require('node:events');
+const path = require('node:path');
+const os = require('node:os');
+const { artifacts, verifyGate, VERSION } = require('../delivery/protocol.cjs');
+const { verifiedBlock } = require('../delivery/gates.cjs');
+const { runCases } = require('../delivery/uitest.cjs');
+const { webCases, testing } = require('../delivery/testing.cjs');
+const { validateNative, validateWeb, checkedTrace } = require('../delivery/blackbox.cjs');
+const { encodePng } = require('../packages/verifier/png-diff.js');
+const { git } = require('../delivery/git.cjs');
+const jobs = require('../delivery/jobs.cjs');
+
+const sha = 'c'.repeat(40);
+const steps = [
+  { action: 'click', target: 'switch' },
+  { action: 'assertChecked', target: 'switch', expected: false },
+  { action: 'relaunch' },
+  { action: 'assertChecked', target: 'switch', expected: false },
+  { action: 'assertEnabled', target: 'disabled', expected: false }
+];
+const approved = { id: 'TC-3', check: 'functional', steps };
+Object.freeze(steps);
+steps.forEach(Object.freeze);
+
+function fixture(t) {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-steps-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+  const store = artifacts(path.join(cwd, 'blobs'));
+  const context = { signal: AbortSignal.timeout(120000), cwd, candidateSha: sha,
+    evidence: { screenshots: 'all', recording: 'off', screenshotUnavailable: 'allow_verified_controls' } };
+  return { cwd, store, context };
+}
+
+async function native(t, mode) {
+  const { store, context, cwd } = fixture(t);
+  if (mode === 'block') context.evidence.screenshotUnavailable = 'block';
+  const calls = [], files = new Set();
+  let on = true;
+  const exec = async (exe, args) => {
+    assert.equal(exe, 'hdc');
+    assert.deepEqual(args.slice(0, 2), ['-t', 'board1']);
+    calls.push(args);
+    if (args[3] === 'pidof') return {code:0, stdout:'1234', stderr:''};
+    if (args[3] === 'hilog') return {code:0, stderr:'', stdout:
+      '12-16 10:52:30.444 1234 5678 I C03924/UI: error: PRIVATE\n12-16 10:52:30.448 8765 4321 I C00001/OTHER: failed'};
+    if (args[4] === 'screenCap' && ['denied','block','mismatch'].includes(mode)) {
+      return { code: 1, stdout: '', stderr: 'screenCap: Permission denied' };
+    }
+    if (args[4] === 'uiInput' && mode !== 'mismatch') on = false;
+    if (args[3] === 'recv') {
+      assert.ok(!files.has(args[4]));
+      files.add(args[4]);
+      if (args[4].endsWith('.png')) fs.writeFileSync(args[5], mode === 'corrupt' ? 'invalid' :
+        encodePng(8, 8, Buffer.alloc(8*8*4, on ? 10 : 200)));
+      else fs.writeFileSync(args[5], JSON.stringify({ children: [
+        { attributes: { id: 'switch', enabled: 'true', checked: String(on), bounds: '[0,0][4,4]' } },
+        { attributes: { id: 'disabled', enabled: false, bounds: '[4,4][8,8]' } },
+        { attributes: { id: 'private', text: 'PRIVATE' } }
+      ] }));
+    }
+    return { code: 0, stdout: 'success', stderr: '' };
+  };
+  const result = await runCases('board1', 'example.app', 'Main', [approved], context, cwd, store, exec);
+  assert.deepEqual(fs.readdirSync(cwd), ['blobs']);
+  assert.equal(calls.some(args => args.includes('record')), false);
+  assert.equal(calls.filter(args => args[4] === 'uiInput').length, 1);
+  return { result, store, row: result.cases[0], calls };
+}
+
+test('OpenHarmony works without video, verifies fresh controls and deduplicates screenshot bytes', async t => {
+  const { result, row, store } = await native(t, 'images');
+  assert.equal(result.status, 'PASS');
+  assert.equal(row.frames.length, 2);
+  const trace = checkedTrace(approved, row, 'arkui', store, sha);
+  assert.deepEqual(trace.map(r => r.frame), [1,1,1,1,1]);
+  assert.notEqual(trace[1].control.snapshotId, trace[3].control.snapshotId);
+  assert.ok(trace.every(r => r.durationMs >= 0 && r.at));
+  assert.doesNotMatch(store.get(row.trace).toString(), /PRIVATE/);
+  assert.doesNotMatch(JSON.stringify(result), /base64/);
+  assert.match(store.get(row.log).toString(), /checked switch OK/);
+  assert.match(store.get(row.log).toString(), /HiLog .* I C03924/);
+  assert.doesNotMatch(store.get(row.log).toString(), /PRIVATE|OTHER|C00001/);
+  assert.throws(() => checkedTrace(approved, row, 'arkui', store, 'a'.repeat(40)), /版本/);
+  trace[1].control.unique = false;
+  assert.throws(() => checkedTrace(approved, { ...row, trace: store.put('uitest/steps',trace) }, 'arkui', store, sha), /唯一/);
+});
+
+test('OpenHarmony explicit screenshot denial permits controlled assertion PASS, strict policy BLOCK', async t => {
+  const { row, store, calls } = await native(t,'denied');
+  assert.equal(row.status, 'PASS');
+  assert.equal(calls.filter(args => args[4] === 'screenCap').length, 1);
+  assert.deepEqual(row.frames, []);
+  assert.match(row.summary, /无截图/);
+  checkedTrace(approved, row, 'arkui', store, sha);
+  const strict = await native(t,'block');
+  assert.equal(strict.result.status, 'BLOCK');
+  assert.equal(verifiedBlock(strict.row, sha, strict.store), true);
+  assert.equal(verifiedBlock(strict.row, 'd'.repeat(40), strict.store), false);
+});
+
+test('OpenHarmony corrupt image cannot downgrade, wrong assertion despite permission denial fails', async t => {
+  const { row } = await native(t,'corrupt');
+  assert.equal(row.status, 'NOT_RUN');
+  assert.equal(row.category, 'CAPTURE_ERROR');
+  const wrong = await native(t,'mismatch');
+  assert.equal(wrong.result.status, 'FAIL');
+  assert.equal(wrong.row.observed, 'true');
+  assert.equal(wrong.row.expected, 'false');
+});
+
+test('unsupported actions, extra fields, invalid values and cross-client false positives fail preflight', () => {
+  for (const step of [
+    { action: 'fill', target: 'switch', value: 'hello;anything' },
+    { action: 'open', path: '/web' },
+    { action: 'scroll', target: 'switch', direction: 'side' },
+    { action: 'assertChecked', target: 'switch', expected: 'other' },
+    { action: 'click', target: 'switch', client: 'secondary' },
+    { action: 'click', target: 'switch', command: 'shell' }
+  ]) assert.throws(() => validateNative({ steps:[step, steps[1]] }));
+  assert.throws(() => validateWeb({ steps:[steps[0], { ...steps[1], client:'secondary' }] }), /断言/);
+});
+
+test('Chromium performs real actions, fresh page persistence, second client and per-step screenshot replay', async t => {
+  const { cwd, store, context } = fixture(t);
+  const socket = net.createServer().listen(0, '127.0.0.1');
+  await once(socket, 'listening');
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const html = `<!doctype html><input type=checkbox data-testid=switch>
+    <button disabled data-testid=disabled>Disabled</button>
+    <div role=tab aria-selected=true data-testid=tab>Active</div>
+    <p data-testid=state></p><script>
+    const box = document.querySelector('input');
+    box.checked = localStorage.off !== 'true';
+    (box.onchange = () => {
+      localStorage.off = !box.checked;
+      document.querySelector('p').innerText = box.checked ? 'on' : 'off';
+    })();
+    console.log("PRIVATE");
+    </script>`;
+  fs.writeFileSync(path.join(cwd, 'serve.cjs'), `
+    require('node:http').createServer((req, res) => res.end(${JSON.stringify(html)}))
+      .listen(Number(process.argv[2]), '127.0.0.1');`);
+  const flow = { ...approved, steps: [...steps,
+    { action: 'assertSelected', target: 'tab', expected: true },
+    { action: 'assertText', target: 'state', expected: 'off' },
+    { action: 'assertText', target: 'state', expected: 'on', client: 'secondary' }
+  ] };
+  const result = await webCases({ origin: 'http://127.0.0.1:' + port, start: ['node', 'serve.cjs', '{port}'] },
+    [flow], context, store);
+  const row = result.cases[0];
+  assert.equal(row.status, 'PASS', JSON.stringify(row));
+  assert.ok(row.frames.length >= 2 && row.frames.length < flow.steps.length);
+  const trace = checkedTrace(flow, row, 'web', store, sha);
+  assert.equal(trace.at(-1).client, 'secondary');
+  assert.equal(trace.at(-1).frame, row.capture.initial);
+  assert.equal(trace[0].control.checked, true);
+  assert.equal(trace[1].control.checked, false);
+  assert.doesNotMatch(store.get(row.log).toString(), /PRIVATE/);
+});
+
+test('a pinned missing board produces verified BLOCK, independent checks still execute', async t => {
+  const { cwd, context, store } = fixture(t);
+  const repo = path.join(cwd,'repo');
+  fs.mkdirSync(repo);
+  await git(repo, ['init', '-b', 'main']);
+  await git(repo, ['commit', '--allow-empty', '-m', 'initial']);
+  const candidateSha = await git(repo, ['rev-parse','HEAD']);
+  const local = jobs.runProcess;
+  t.mock.method(jobs, 'runProcess', (command, args, options) => {
+    if (command !== 'hdc') return local(command, args, options);
+    assert.deepEqual(args,['list','targets']);
+    return { code:0, stdout:'[Empty]', stderr:'' };
+  });
+  const checks = ['functional','lint'];
+  const config = { project:'test', platform:'arkui', repo, v3:{testing:{evidence:context.evidence}},
+    arkui:{ device:'real-board', bundle:'test.app', ability:'Main', hap:'app.hap', build:['node','build.js'] },
+    checks:{ functional:{mode:'arkui',uiTest:true}, lint:{mode:'command',command:['node','-e','console.log(1)']} } };
+  const run = testing(config, path.join(cwd,'state'), store);
+  const request = { project:config.project, platform:config.platform, version:VERSION, checks, cases:[approved],
+    revision:'a'.repeat(64), candidateSha, baseSha:candidateSha, includeQA:false };
+  const first = await run(request, {key:'probe',signal:context.signal});
+  assert.equal(first.status, 'BLOCK', JSON.stringify(first));
+  assert.deepEqual(first.checks.map(row => row.status), ['BLOCK','PASS']);
+  assert.deepEqual(verifyGate(request, first.checks, checks), []);
+  assert.ok(verifiedBlock(first.checks[0].cases[0], candidateSha, store));
+  config.checks.lint.command = ['node','-e','process.exit(1)'];
+  const second = await run({ ...request, checks:['lint','functional'] }, {key:'failure',signal:context.signal});
+  assert.equal(second.status,'FAIL');
+  assert.deepEqual(second.checks.map(row => row.status), ['FAIL','BLOCK']);
+});
+
+test('timeline in Chromium lazily reads traces, preserves original screenshots and changes steps', async t => {
+  const { store, row } = await native(t, 'images');
+  const { launchBrowser } = require('../packages/verifier/playwright-collector.js');
+  const browser = await launchBrowser(require('playwright-core').chromium);
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  const reads = [];
+  await page.exposeFunction('readStep', ref => {
+    reads.push(ref.type);
+    return ref.type === 'image/png' ? { url:'data:image/png;base64,' + store.get(ref).toString('base64') }
+      : { text:store.get(ref).toString() };
+  });
+  await page.setContent('<div id="root"></div>');
+  const bundle = require('esbuild').buildSync({ bundle:true, write:false, platform:'browser',
+    define:{'process.env.NODE_ENV':'"production"'},
+    stdin:{ resolveDir:path.resolve(__dirname,'..'), loader:'tsx', contents:`
+      import React from 'react';
+      import {createRoot} from 'react-dom/client';
+      import {StepTimeline} from './web/src/components/StepTimeline.tsx';
+      createRoot(document.getElementById('root')).render(<StepTimeline runId="fixture" cases={[${JSON.stringify(row)}]} loadArtifact={window.readStep}/>);
+    ` } });
+  await page.addScriptTag({content:bundle.outputFiles[0].text});
+  const scope = page.getByTestId('steps.timeline');
+  await scope.waitFor();
+  assert.deepEqual(reads, []);
+  await scope.locator(':scope > summary').click();
+  await scope.locator('svg circle').waitFor();
+  assert.deepEqual(reads, ['uitest/steps','image/png']);
+  await scope.getByRole('button', { name:/前后对比|Compare/ }).click();
+  await scope.locator('img').nth(1).waitFor();
+  await scope.getByRole('button', { name:/下一步|Next/ }).click();
+  await scope.getByText('checked switch', {exact:true}).waitFor();
+  await scope.getByText(/操作日志|Operation log/).click();
+  await scope.locator('pre').filter({hasText:'checked switch OK'}).waitFor();
+  assert.equal(reads.at(-1), 'test/log');
+});
+
+test('API 18 synthetic root can have empty opacity, explicit zero still hides children', () => {
+  const { locate } = require('../delivery/uitest.cjs');
+  const node = { attributes:{id:'power',bounds:'[769,96][887,237]',visible:'true',opacity:'1.000000'} };
+  for (const opacity of ['', ' ', undefined, null, '1.000000']) {
+    assert.deepEqual(locate({attributes:{opacity},children:[node]},'power').bounds,[769,96,887,237]);
+  }
+  for (const opacity of ['0.000000', 0]) {
+    assert.match(locate({attributes:{opacity},children:[node]},'power').reason,/不可见/);
+  }
+});
+
+test('board skill example is executable and rejects ambiguous targets, visibility-only checks and invalid inputs', () => {
+  const {validate,pickTarget} = require('../delivery/verify/board.cjs');
+  const md = require('node:fs').readFileSync(require('node:path').join(__dirname,'../skills/devbaton-board/SKILL.md'),'utf8');
+  const config = JSON.parse(md.split('```json')[1].split('```')[0]);
+  validate(config);
+  assert.throws(()=>validate({...config,bundle:'a/../b'}));
+  assert.throws(()=>validate({...config,cases:[{id:'one',steps:[{action:'visible',testId:'x'}]}]}));
+  assert.throws(()=>validate({...config,cases:config.cases.concat(config.cases)}));
+  assert.throws(()=>pickTarget('[Empty]'));
+  assert.throws(()=>pickTarget('one\ntwo'));
+  assert.equal(pickTarget('one\ntwo','two'),'two');
+  assert.equal(pickTarget('one\n'),'one');
+});

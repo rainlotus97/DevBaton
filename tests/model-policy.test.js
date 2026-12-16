@@ -148,3 +148,32 @@ test('a standalone planning turn advances only through explicitly configured mod
   assert.equal(result.code,0);
   assert.deepEqual(result.context.modelAttempts.map(row=>row.model),['A','B']);
 });
+
+test('official AGY adapter sends exactly one stdin task and reads only terminal metrics', {skip:process.platform==='win32'}, async t => {
+  const cwd=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-agy-'));
+  const old=process.env.PATH;
+  t.after(()=>{process.env.PATH=old;fs.rmSync(cwd,{recursive:true,force:true});});
+  fs.writeFileSync(path.join(cwd,'agy'),`#!/usr/bin/env node
+const fs=require('fs'), input=fs.readFileSync(0,'utf8');
+fs.writeFileSync('invocation',JSON.stringify({input:JSON.parse(input),args:process.argv.slice(2)}));
+console.log(JSON.stringify({event:'user',message:{content:'private'}}));
+console.log(JSON.stringify({event:'result',result:{conversation_id:'new-1',status:'SUCCESS',response:'done',usage:{input_tokens:1100,output_tokens:150,cache_read_tokens:500}}}));`,{mode:0o700});
+  process.env.PATH=cwd+path.delimiter+old;
+  const modelRoles=defaultRoles();
+  modelRoles.developer={provider:'agy-cli',model:'example',effort:'high'};
+  const config={agents:{dev:{provider:'codex',command:'custom',args:['--old']}},modelRoles};
+  const r=await invokeAgent(config,'dev','example\nsecond line',{cwd});
+  assert.equal(r.code,0);
+  assert.equal(r.message,'done');
+  assert.equal(r.sessionId,'new-1');
+  assert.deepEqual(r.tokens,{input:1100,output:150,cacheRead:500});
+  assert.ok(!r.log.includes('private'));
+  const {input,args}=JSON.parse(fs.readFileSync(path.join(cwd,'invocation')));
+  assert.deepEqual(input,{event:'user',message:{content:'example\nsecond line'}});
+  assert.deepEqual(args,['--print','--input-format','stream-json','--output-format','stream-json','--sandbox','--mode','accept-edits','--disable-slash-commands','--effort','high','--model','example']);
+  for(const extra of [{command:'wrapper'},{args:['--other']},{resumeArgs:['{session}']},{readOnly:true}])
+    assert.throws(()=>assertAgentRole({agents:{dev:{provider:'agy-cli',...extra}}},'dev','developer'));
+  assert.throws(()=>validateRoles({...modelRoles,qa:modelRoles.developer}));
+  const info=await require('../delivery/model-catalog.cjs').discoverAgy(async()=>({code:0,stdout:'Fetching available models...\nalpha-1\tAlpha\n--unsafe\tbad\nalpha-1\tAlpha'}));
+  assert.deepEqual(info.models,[{id:'alpha-1'}]);
+});

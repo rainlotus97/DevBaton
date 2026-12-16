@@ -1,6 +1,6 @@
 const { id, isRecord, requireThat, artifactRef } = require('./protocol.cjs');
 
-const roles = ['developer', 'qa', 'review', 'planner'];
+const roles = ['developer', 'qa', 'review', 'planner', 'test-dev'];
 const { providers, resolveAgent } = require('./model-policy.cjs');
 
 // A profile identifies a role, not a vendor. Two independent profiles may
@@ -11,7 +11,7 @@ function assertAgentRole(config, name, role, assignments = {}) {
   const raw = config.agents?.[name];
   requireThat(Object.hasOwn(config.agents || {}, name) && isRecord(raw), 'Agent profile is not configured: ' + name);
   const primary = { developer: config.defaultAgent, qa: config.qaAgent,
-    review: config.reviewAgent, planner: config.planningAgent };
+    review: config.reviewAgent, planner: config.planningAgent, 'test-dev': config.testDevAgent };
   const fallback = config.fallbackAgents?.includes(name);
   // Role preferences apply to the primary profile, or to a direct invocation
   // without an alias. A reassignment must keep its own vendor, model and CLI.
@@ -22,7 +22,7 @@ function assertAgentRole(config, name, role, assignments = {}) {
     (!fallback || role === 'developer') &&
     !Object.entries(primary).some(([owner, agent]) => agent === name && owner !== role),
     name + ': 开发、QA、评审必须使用独立的具名执行器，不能跨角色接力 (' + role + ')');
-  if (role === 'developer') requireThat(!spec.readOnly, name + ': choose a writable development agent');
+  if (role === 'developer' || role === 'test-dev') requireThat(!spec.readOnly, name + ': choose a writable development agent');
   else requireThat(providers.includes(spec.provider) || spec.readOnly === true, name + ': read-only profile required');
   // Session routing belongs to the runner. Never accept a persistent or
   // "latest" conversation selected in the fixed CLI arguments.
@@ -46,6 +46,7 @@ function validateAgentRoles(config) {
   }
   if (checks.includes('qa')) assertAgentRole(config, config.qaAgent, 'qa');
   if (checks.includes('review')) assertAgentRole(config, config.reviewAgent, 'review');
+  if (config.testDevAgent) assertAgentRole(config, config.testDevAgent, 'test-dev');
 }
 
 function supportsResume(spec) {
@@ -88,4 +89,4 @@ function independentGaps(config, required, evidence, expected = {}, assignments)
   });
 }
 
-module.exports = { assertAgentRole, validateAgentRoles, supportsResume, validAgentReceipt, independentGaps };
+module.exports = { roles, assertAgentRole, validateAgentRoles, supportsResume, validAgentReceipt, independentGaps };

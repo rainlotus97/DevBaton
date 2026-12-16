@@ -23,10 +23,25 @@ function parseConfig(configPath) {
   }
   config.state ||= path.join(dir, '.delivery-state');
   for (const check of Object.values(config.checks || {})) {
+    if (check.mode === 'builtin-visual') check.mode='visual';
     if (check.verifier) check.verifier = path.resolve(dir, check.verifier);
   }
-  Object.defineProperty(config, 'configFile', { value: filename });
-  return config;
+  const effective = require('./workflow-config.cjs').load(config);
+  Object.defineProperty(effective, 'configFile', { value: filename });
+  return effective;
+}
+
+// Embedded stages can use a private artifact directory, just like standalone
+// services. Both expose the same digest-checked, bounded chunk reader.
+function artifactReader(blobs) {
+  return tool('Read a chunk of an exported artifact.', object({ ref: record, offset: integer }, ['ref']),
+    ({ ref, offset = 0 }) => {
+      const bytes = blobs.get(ref);
+      requireThat(offset >= 0 && offset <= bytes.length, 'Invalid artifact offset');
+      const next = Math.min(bytes.length, offset + 49152);
+      return { ref, offset, size: bytes.length, nextOffset: next < bytes.length ? next : null,
+        base64: bytes.subarray(offset, next).toString('base64') };
+    });
 }
 
 function stageTools(stage, config, database, blobs, state, cleanup = []) {
@@ -44,7 +59,7 @@ function stageTools(stage, config, database, blobs, state, cleanup = []) {
     review: [config.reviewNeeds, roles, config.requiredChecks, config.checks],
     publish: [config.github, config.requiredChecks, config.checks, roles]
   };
-  const contract = revisionFor([stage, config.project, config.platform, config.repo, selectedSettings[stage]]);
+  const contract = revisionFor([stage, config.project, config.platform, config.repo, selectedSettings[stage], config.release, config.v3, config.projectRules]);
   const runDefault = implementations[stage](config);
   const jobs = stageJobs(database, (request, ...args) => {
     if (!request.modelRoles || stage === 'publish') return runDefault(request, ...args);
@@ -57,6 +72,7 @@ function stageTools(stage, config, database, blobs, state, cleanup = []) {
   cleanup.push(jobs.close);
   const jobSchema = object({ jobId: string }, ['jobId']);
   return {
+    read_artifact: artifactReader(blobs),
     describe_stage: tool('Describe this service and its configured checks.', object(), () => ({
       version: VERSION, stage, project: config.project, platform: config.platform, contract,
       checks: stage === 'test' ? [...Object.keys(config.checks || {}), ...(config.qaAgent ? ['qa'] : [])]
@@ -125,14 +141,7 @@ function main() {
     timer.unref();
     cleanup.push(() => clearInterval(timer), runner.close);
   } else tools = stageTools(stage, config, db, blobs, state, cleanup);
-  tools.read_artifact = tool('Read a chunk of an exported artifact.', object({ ref: record, offset: integer }, ['ref']),
-    ({ ref, offset = 0 }) => {
-      const bytes = blobs.get(ref);
-      requireThat(offset >= 0 && offset <= bytes.length, 'Invalid artifact offset');
-      const next = Math.min(bytes.length, offset + 49152);
-      return { ref, offset, size: bytes.length, nextOffset: next < bytes.length ? next : null,
-        base64: bytes.subarray(offset, next).toString('base64') };
-    });
+  tools.read_artifact ??= artifactReader(blobs);
   const server = serve(stage + '-mcp', tools, { port, panel, workspaceKey:require('./inbox.cjs').workspaceKey(config) });
   const shutdown = async () => {
     server?.close();

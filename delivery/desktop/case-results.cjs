@@ -31,9 +31,13 @@ function summarize(cases, resultsMap) {
     else if (status === 'BLOCK') block++;
     else notRun++;
   }
-  // PASS + BLOCK is allowed; any FAIL blocks acceptance; all NOT_RUN is pending.
-  const overall = fail > 0 ? 'FAIL' : (pass + block > 0 && notRun === 0 ? 'PASS' : 'PENDING');
+  const overall = fail ? 'FAIL' : notRun || !cases.length ? 'PENDING' : block ? 'BLOCK' : 'PASS';
   return { total: cases.length, pass, fail, block, notRun, overall };
+}
+
+function resultKey(id, version=1) {
+  requireThat(Number.isSafeInteger(version) && version>0,'草案版本错误');
+  return version===1?id:id+'@'+version;
 }
 
 function handleCaseResults(payload, root = defaultDir) {
@@ -42,13 +46,14 @@ function handleCaseResults(payload, root = defaultDir) {
   checkId(projectId, 'projectId');
   checkId(draftId, 'draftId');
   const all = readAll(projectId, root);
-  const current = isRecord(all[draftId]) ? { ...all[draftId] } : {};
+  const key=resultKey(draftId,payload.draftVersion);
+  const current = isRecord(all[key]) ? { ...all[key] } : {};
 
   if (action === 'get') {
     return { projectId, draftId, results: current };
   }
   if (action === 'clear') {
-    delete all[draftId];
+    delete all[key];
     fs.mkdirSync(root, { recursive: true });
     writeAtomic(storeFile(projectId, root), JSON.stringify(all, null, 2));
     return { projectId, draftId, results: {} };
@@ -70,7 +75,7 @@ function handleCaseResults(payload, root = defaultDir) {
         updatedAt: new Date().toISOString()
       };
     }
-    all[draftId] = current;
+    all[key] = current;
     fs.mkdirSync(root, { recursive: true });
     writeAtomic(storeFile(projectId, root), JSON.stringify(all, null, 2));
     return { projectId, draftId, results: current };
@@ -93,38 +98,25 @@ async function resolveDraftExportData(registry, payload, root = defaultDir) {
 
   const mergedResults = {};
   if (mode === 'with_results') {
-    // 1. Pull latest run results if available
-    try {
-      let targetRunId = runId;
-      if (!targetRunId) {
-        const runs = await project.call('list_runs');
-        const matched = (runs.runs || []).find(r => r.draftId === targetDraftId && r.draftVersion === draftVersion)
-          || (runs.runs || []).find(r => r.draftId === targetDraftId)
-          || runs.runs?.[0];
-        targetRunId = matched?.id;
-      }
-      if (targetRunId) {
-        const run = await project.call('run_status', { runId: targetRunId });
-        for (const ev of run.evidence || []) {
-          for (const c of ev.cases || []) {
-            if (c?.id && ['PASS', 'FAIL', 'BLOCK'].includes(c.status)) {
-              mergedResults[c.id] = { id: c.id, status: c.status, summary: c.summary || c.reason || '' };
-            }
-          }
-          for (const a of ev.assessments || []) {
-            if (a?.id && ['PASS', 'FAIL', 'BLOCK'].includes(a.status) && !mergedResults[a.id]) {
-              mergedResults[a.id] = { id: a.id, status: a.status, summary: a.reason || '' };
-            }
-          }
+    const {runs=[]}=await project.call('list_runs');
+    const matched=runs.find(r=>r.draftId===targetDraftId && r.draftVersion===draftVersion && (!runId||runId===r.id));
+    requireThat(!runId||matched,'运行记录与当前草案版本不匹配');
+    if (matched) {
+      const run = await project.call('run_status', {runId:matched.id});
+      for(const ev of run.evidence||[]) {
+        for(const row of [...(ev.assessments||[]),...(ev.cases||[])]) {
+          if(!row?.id)continue;
+          mergedResults[row.id]={id:row.id,status:VALID_STATUSES.has(row.status)?row.status:'NOT_RUN',
+            summary:row.summary||row.reason||row.status||''};
         }
       }
-    } catch {}
-    // 2. Overlay manual Test Center verdicts (allows marking BLOCK/PASS/FAIL in workbench)
-    const manual = readAll(projectId, root)[targetDraftId] || {};
-    for (const [cid, entry] of Object.entries(manual)) {
-      if (isRecord(entry) && VALID_STATUSES.has(entry.status)) {
-        mergedResults[cid] = { id: cid, status: entry.status, summary: entry.remark || '' };
-      }
+    }
+    const manual=readAll(projectId,root)[resultKey(targetDraftId,draftVersion)]||{};
+    for(const [id,entry] of Object.entries(manual)){
+      if(!isRecord(entry)||!VALID_STATUSES.has(entry.status))continue;
+      const note='[手工 '+entry.status+'] '+(entry.remark||'');
+      if(mergedResults[id])mergedResults[id].summary=[mergedResults[id].summary,note].filter(Boolean).join('\n');
+      else mergedResults[id]={id,status:entry.status,summary:note};
     }
   }
 

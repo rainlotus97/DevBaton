@@ -1,7 +1,7 @@
 const { isRecord, requireThat } = require('./protocol.cjs');
 
 const efforts = { planner: 'high', developer: 'medium', qa: 'high', review: 'high' };
-const providers = Object.freeze(['codex', 'claude']);
+const providers = Object.freeze(['codex', 'claude', 'agy-cli']);
 
 function defaultRoles() {
   return Object.fromEntries(Object.entries(efforts).map(([role, effort]) =>
@@ -12,7 +12,7 @@ function validateChoice(row, role, primary=false) {
   const keys = primary ? ['provider','model','effort','fallbacks','binding'] : ['provider','model','effort'];
   requireThat(isRecord(row) && Object.keys(row).every(k => keys.includes(k)),
     role + ' 需要独立的执行器、模型和推理强度设置');
-  requireThat(providers.includes(row.provider), role + ' 仅支持 Codex 或 Claude');
+  requireThat(providers.includes(row.provider) && (row.provider !== 'agy-cli' || role === 'developer'), role + ' 不支持此执行器');
   const levels = row.provider==='codex' ? ['low','medium','high','xhigh','max','ultra'] : ['low','medium','high'];
   requireThat(levels.includes(row.effort), role + ' 推理强度无效');
   requireThat(typeof row.model === 'string' && (!row.model.trim() || /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,127}$/.test(row.model.trim())),
@@ -49,25 +49,36 @@ function validateRoles(roles) {
 // Reject disabled providers even when a profile uses an absolute CLI path,
 // a Windows command shim, or an interpreter with a packaged CLI entry.
 function assertAllowedAgent(spec) {
+  if (spec.provider === 'agy-cli') {
+    requireThat(!('command' in spec || 'args' in spec || 'resumeArgs' in spec || spec.readOnly),
+      '官方 AGY 执行器不接受自定义命令、参数或只读角色');
+    validateChoice({provider:'agy-cli',model:spec.model ?? '',effort:spec.effort ?? 'medium'}, 'developer');
+  }
   for (const token of [spec.provider, spec.command, ...(spec.args || []), ...(spec.resumeArgs || [])]) {
     if (typeof token !== 'string') continue;
     const name = token.trim().replace(/^["']|["']$/g,'').split(/[\\/]/).pop();
     requireThat(!/^(?:agy|antigravity)(?:\.(?:cmd|exe|bat|ps1|sh|[mc]?js))?$/i.test(name),
-      '已禁用 Antigravity 第三方调用，请改用 Codex 或 Claude');
+      '已禁用 Antigravity 自定义代理命令，请在开发角色选用官方 AGY CLI');
   }
 }
 
 function resolveAgent(spec, role, roles) {
   assertAllowedAgent(spec);
-  requireThat(Object.hasOwn(efforts, role), '未知的 Agent 角色');
-  if (roles === undefined || (!providers.includes(spec.provider) && roles[role]?.binding!=='cli')) return spec;
-  const { provider, model, effort } = validateRoles(roles)[role];
+  requireThat(spec.provider !== 'agy-cli' || role === 'developer', 'AGY 仅可用于独立开发任务');
+  requireThat(Object.hasOwn(efforts, role) || role === 'test-dev', '未知的 Agent 角色');
+  if (roles === undefined || (!providers.includes(spec.provider) && roles[role]?.binding !== 'cli' && (role !== 'test-dev' || roles.developer?.binding !== 'cli'))) return spec;
+  const effectiveRole = Object.hasOwn(efforts, role) ? role : 'developer';
+  const { provider, model, effort } = validateRoles(roles)[effectiveRole];
   // Never run provider-specific flags or a custom executable as another CLI.
   const result = { ...spec, provider };
   if (provider !== spec.provider) {
     delete result.command;
     delete result.resumeArgs;
     delete result.args;
+  }
+  if (provider === 'agy-cli') {
+    requireThat(role === 'developer', 'AGY 仅可用于独立开发任务');
+    return { ...result, model, effort };
   }
   const args = result.args || [];
   requireThat(!args.some(arg => /^(?:--model|--effort|-m)(?:=|$)|^model(?:_reasoning_effort)?\s*=/.test(arg)),

@@ -104,7 +104,7 @@ test('independent quality gates all run on failure, preserve logs and reject ove
   const { store, start } = await project(t, checks);
   const result = await start('over');
   assert.equal(result.status, 'FAIL');
-  assert.deepEqual(result.checks.map(row => row.status), ['FAIL', 'NOT_RUN', 'FAIL', 'FAIL', 'FAIL', 'FAIL']);
+  assert.deepEqual(result.checks.map(row => row.status), ['FAIL', 'PASS', 'FAIL', 'FAIL', 'FAIL', 'FAIL']);
   const [lint, , slow, huge] = result.checks;
   assert.equal(lint.metrics.exitCode, 2);
   assert.match(store.get(lint.log).toString(), /bad line 2/);

@@ -81,7 +81,10 @@ test('M-DEFAULTS / M-CANCEL: independent role settings fit a narrow panel and ca
   assert.ok(await ui(page, 'panel').evaluate(el => el.scrollWidth <= el.clientWidth));
   await ui(page, 'developer.provider').click();
   const providers = await page.locator('.uf-options [data-value]').evaluateAll(rows => rows.map(row => row.dataset.value));
-  assert.deepEqual(providers.sort(), ['claude', 'codex']);
+  assert.deepEqual(providers.sort(), ['agy-cli', 'claude', 'codex']);
+  await page.keyboard.press('Escape');
+  await ui(page, 'review.provider').click();
+  assert.deepEqual((await page.locator('.uf-options [data-value]').evaluateAll(rows => rows.map(row => row.dataset.value))).sort(), ['claude','codex']);
   await page.keyboard.press('Escape');
   await choose(page, 'review.effort', 'medium');
   assert.equal(await ui(page, 'review.effort').innerText(), '中');

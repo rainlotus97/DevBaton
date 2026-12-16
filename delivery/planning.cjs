@@ -127,7 +127,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   }
   function irSource(item) {
     const manifest = JSON.parse(blobs.get(item.ref));
-    const ir = JSON.parse(blobs.get(manifest.files.ir));
+    const bytes = blobs.get(manifest.files.ir);
+    const ir = JSON.parse(bytes);
     const rows = [];
     function walk(n, parent) {
       if (!n) return;
@@ -139,6 +140,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     }
     walk(ir.root);
     return { id: item.id, name: item.name, type: item.use || 'auto', root: ir.root.id, count: rows.length,
+      svgBytes: manifest.files.svg ? blobs.get(manifest.files.svg).length : 0, irBytes: bytes.length,
       ref: blobs.put('planning/ir', Buffer.from(rows.map(v => JSON.stringify(v)).join('\n'))), raw: manifest.files.ir };
   }
   async function documents(files) {
@@ -199,10 +201,12 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     const input = sourcesOf(item).find(source => source.id === sourceId);
     requireThat(input && Number.isInteger(offset) && offset >= 0, '找不到指定资料或区段');
     const data = blobs.get(raw ? input.raw : input.ref);
+    if (raw) catalog.recordRead(item, input, 'ir', data.subarray(offset, offset+48000));
     if (raw) return { base64: data.subarray(offset, offset+48000).toString('base64'), next: offset+48000 < data.length ? offset+48000 : null };
     const text = data.toString();
     let end = offset+6000;
     if (/[\uD800-\uDBFF]/.test(text[end-1])) end--;
+    catalog.recordRead(item, input, 'rows', text.slice(offset,end));
     return { text: text.slice(offset,end), next: end < text.length ? end : null };
   }
   function rowIndex(rows) {
@@ -232,8 +236,12 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     const controls = config.testIds ? (await require('./test-ids.cjs').getTestIds(config,info)).items : [];
     const inputs = sourcesOf(item);
     const sources = inputs.map(({ id, name, type, root, count, ref }, index) => {
-      const data = blobs.get(ref).toString();
       let size = Math.max(80, Math.floor((item.plan ? 1800 : 6500)/inputs.length));
+      if (root && !dir) {
+        const { text, revision } = catalog.readDesign(item, { sourceId:id, detail:'summary', maxChars:size });
+        return { id,name,type,root,count,revision,preview:text,more:'read_brief_source',offset:0 };
+      }
+      const data = blobs.get(ref).toString();
       if (/[\uD800-\uDBFF]/.test(data[size-1])) size--;
       const file = 'source-' + index + '.txt';
       if (dir) fs.writeFileSync(path.join(dir,file), data);
@@ -242,6 +250,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     const previous = messages.slice(0,-8);
     if (dir && previous.length) fs.writeFileSync(path.join(dir,'history.json'), json(previous));
     const card = { decisions:item.decisions||[],openQuestions:item.openQuestions||[],briefId:item.briefId, version:item.version, project:config.project, platform:config.platform, baseSha:info, note:original.note,
+      ...(inputs.some(s=>s.root) ? { designUsage:catalog.designUsage(item) } : {}),
       sources, messages:messages.slice(-8).map(({role,text})=>({role,text})), history:previous.length ? (dir ? 'history.json' : 'get_brief') : undefined,
       developers: Object.keys(config.agents || {}).filter(name => {
         try { assertAgentRole(config,name,'developer'); return true; } catch { return false; }
@@ -413,7 +422,10 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         ...row, ...(createdAt && { createdAt }), ...(updatedAt && { updatedAt })
       }))
     })),
-    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),read),
+    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),args=>{
+      const item=read(args);
+      return sourcesOf(item).some(s=>s.root)?{...item,designUsage:catalog.designUsage(item)}:item;
+    }),
     brief_context:tool('Read compact planning inputs, pinned UI IDs, source previews and response format. Follow rules and return via answer_brief.',
       object(fields,key),args=>context(read(args))),
     read_brief_section:tool('Read one indexed plan row, case library entry, note, messages or openapi. Follow more references in brief_context.',
@@ -437,8 +449,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         return {type:png?'image/png':'image/svg+xml',base64:data.toString('base64')};
       }),
     read_brief_source:tool('Read original document text or IR node rows in chunks. Raw mode returns original file bytes.',
-      object({briefId:string,version:integer,sourceId:string,offset:integer,raw:{type:'boolean'}},['briefId','sourceId']),
-      args=>readSource(read(args),args.sourceId,args.offset,args.raw)),
+      object({briefId:string,version:integer,sourceId:string,offset:integer,raw:{type:'boolean'},detail:string,node:string,compareSourceId:string},['briefId','sourceId']),
+      args=>args.detail?catalog.readDesign(read(args),args):readSource(read(args),args.sourceId,args.offset,args.raw)),
     brief_turn:tool('Append a user decision. By default wait for the desktop agent. Only specify a local planner after explicit user selection.',
       object({...fields,message:string,agent:string,answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
         const item = idle(args);

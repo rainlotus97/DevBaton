@@ -10,6 +10,24 @@ const { taskCard } = require('./context.cjs');
 const { plannerEvents } = require('./planner-events.cjs');
 
 function parseAgent(output, provider) {
+  if (provider === 'agy-cli') {
+    const results = [];
+    for (const line of output.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const packet = JSON.parse(line);
+        if (packet.event === 'result') results.push(packet.result);
+      } catch { results.push(null); }
+    }
+    const result = results[0];
+    if (results.length !== 1 || !result || result.status !== 'SUCCESS' || result.error ||
+        !result.conversation_id || typeof result.response !== 'string') {
+      return {status:'ERROR',message:'',failure:classifyModelError(result?.error || 'AGY invalid terminal result')};
+    }
+    const usage = result.usage || {};
+    return parseAgent(JSON.stringify({type:'result',conversation_id:result.conversation_id,response:result.response,
+      usage:{...usage,cached_input_tokens:usage.cache_read_tokens}}));
+  }
   let failure;
   let streamError;
   let sessionId;
@@ -78,12 +96,14 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
   requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
   requireThat(!sessionId || (!readOnly && supportsResume(options) && typeof sessionId === 'string' &&
     /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(sessionId)), 'Only development may resume an existing session');
-  const context = { role, mode, promptBytes: Buffer.byteLength(prompt), resumeRequested: !!sessionId, resumed: false };
+  const modelArg = (options.args||[]).findIndex(a=>a==='--model'||a==='-m');
+  const model = options.model || (modelArg>=0?options.args[modelArg+1]:options.args?.find(a=>a.startsWith('--model='))?.slice(8));
+  const context = { role, mode, agent:profile, provider:options.provider, ...(model&&{model}), promptBytes: Buffer.byteLength(prompt), resumeRequested: !!sessionId, resumed: false };
   if (require('./dispatch-info.cjs').desktopStatus(options) === false) {
     const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
     return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
   }
-  const command = options.command || options.provider;
+  const command = options.provider === 'agy-cli' ? 'agy' : options.command || options.provider;
   const common = options.args || [];
   // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
   const stream = onEvent && plannerEvents(event => { if (!signal?.aborted) onEvent(event); });
@@ -101,6 +121,12 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     commandArgs = ['exec', '--json', '--sandbox', readOnly ? 'read-only' : 'workspace-write', ...common,
       ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
+  } else if (options.provider === 'agy-cli') {
+    requireThat(role === 'developer' && !readOnly, 'AGY 仅可用于独立开发任务');
+    commandArgs = ['--print','--input-format','stream-json','--output-format','stream-json',
+      '--sandbox','--mode','accept-edits','--disable-slash-commands','--effort', options.effort ?? 'medium',
+      ...(model ? ['--model',model] : []), ...(sessionId ? ['--conversation',sessionId] : [])];
+    input = JSON.stringify({event:'user',message:{content:prompt}})+'\n';
   } else if (options.provider === 'claude') {
     commandArgs = ['-p', '--output-format', ...(stream ? ['stream-json', '--verbose', '--include-partial-messages'] : ['json']),
       '--permission-mode', readOnly ? 'plan' : 'acceptEdits', ...common,
@@ -134,7 +160,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
   const text = `${processResult.stdout}\n${processResult.stderr}`;
   const failure = code !== 0 ? processResult.failure || parsed.failure || classifyModelError(processResult.stderr || text) : undefined;
   return {
-    ...parsed, ...(failure ? { failure, message: '' } : {}), log: failure ? JSON.stringify(failure) : text, code, context: { ...context, ...(parsed.tokens ? { tokens: parsed.tokens } : {}),
+    ...parsed, ...(failure ? { failure, message: '' } : {}), log: failure ? JSON.stringify(failure) : options.provider === 'agy-cli' ? JSON.stringify(parsed) : text, code, context: { ...context, ...(parsed.tokens ? { tokens: parsed.tokens } : {}),
       resumed: !!sessionId && parsed.sessionId === sessionId },
     limited: failure?.code === 'QUOTA' || failure?.code === 'RATE_LIMIT'
   };
@@ -153,7 +179,7 @@ async function mountComponents(request, stateDir, artifacts) {
     const item = path.join(directory, id(component.id, 'component instance'));
     const local = {};
     for (const [name, ref] of [
-      ...(files.ir ? [['ir.json',files.ir]] : []), ['blueprint.json', files.blueprint], ['baseline.png', files.baseline], ['handoff.md', files.handoff],
+      ...(files.summary ? [['summary.json',files.summary]] : []), ...(files.ir ? [['ir.json',files.ir]] : []), ['blueprint.json', files.blueprint], ['baseline.png', files.baseline], ['handoff.md', files.handoff],
       [request.platform === 'arkui' ? 'starter.ets' : 'starter.html', files.code[request.platform === 'arkui' ? 'arkui' : 'html']],
       ...files.assets.map(asset => [`asset-${path.basename(asset.name)}`, asset.ref])
     ]) {
