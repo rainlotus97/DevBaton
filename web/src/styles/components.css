@@ -1083,3 +1083,34 @@ body.full #homeScopeBadge { max-width:100%; white-space:normal; overflow-wrap:an
 .db-usage-history summary {cursor:pointer; font-weight:600}
 .db-usage-history button {width:100%; display:flex; justify-content:space-between; gap:8px; font-size:12px}
 .db-usage-history button span {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+
+.db-idle, .db-preview > header {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+}
+.db-idle p,.db-preview p {margin:5px 0 0; font-size:13px; color:var(--muted)}
+.db-idle button,.db-preview > header button {flex:none}
+dialog.db-preview {
+  width:min(1440px,96vw); height:94dvh; max-width:96vw; max-height:94dvh;
+  padding:0; margin:auto; border:1px solid var(--line); border-radius:16px;
+  background:var(--paper); color:var(--ink); overflow:hidden;
+}
+dialog.db-preview[open] {display:flex;flex-direction:column}
+.db-preview::backdrop {background:rgba(12,16,25,.5)}
+.db-preview > header {padding:14px 20px;border-bottom:1px solid var(--line)}
+.db-preview code {margin-left:10px;color:var(--muted);font-size:12px}
+.db-preview iframe {border:0; width:100%; min-height:0; flex:1; background:var(--paper)}
+
+/* Project sidebars and preview frames reduce available width independently
+   of the viewport. Keep stage names readable even with six columns. */
+.db-pipeline-card {container-type:inline-size}
+@container (max-width:950px) {
+  .db-pipeline-canvas {column-gap:16px; padding-inline:12px}
+  .db-pipeline-canvas .db-station {justify-content:center;text-align:center;padding-inline:5px}
+  .db-station-symbol {display:none}
+  .db-station-text :is(strong,small) {white-space:normal;overflow-wrap:anywhere}
+}
+@container (max-width:565px) {
+  .db-pipeline-canvas {grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .db-station {grid-area:auto!important}
+  .db-pipeline-wires {display:none}
+}

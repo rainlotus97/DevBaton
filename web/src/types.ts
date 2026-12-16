@@ -12,6 +12,9 @@ export type BadgeTone =
 export type PipelineStageKey =
   | 'plan'
   | 'develop'
+  | 'integrate'
+  | 'visual'
+  | 'api'
   | 'quality'
   | 'test'
   | 'review'
@@ -297,6 +300,7 @@ export interface RunDigest {
 }
 
 export interface RunSummary {
+  simulation?: boolean;
   tokens?: {input:number;output:number;cacheRead:number;total:number};
   id: string;
   title?: string;

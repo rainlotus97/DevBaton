@@ -45,7 +45,7 @@ async function check() {
     assert.deepEqual(packet.actions, ['local']);
     assert.equal(packet.round, 2);
     await click('打开在线预览');
-    const address = await page.getByTestId('preview.candidate').getAttribute('href');
+    const address = await page.getByTestId('preview.candidate').getAttribute('src');
     const a = await browser.newPage();
     const b = await browser.newPage();
     await Promise.all([a.goto(address), b.goto(address)]);

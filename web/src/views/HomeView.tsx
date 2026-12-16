@@ -17,7 +17,6 @@ import type {
 } from '../types';
 import {
   bi,
-  classifyDeliveryStatus,
   labelCheck,
   labelDeliveryStatus,
   labelProgress,
@@ -25,6 +24,7 @@ import {
   runDisplayStatus,
   t
 } from '../lib/i18n';
+import { draftState, homeFocus } from '../lib/workQueue';
 import { AgentRosterCard } from '../components/AgentRosterCard';
 import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips, formatCompactDate, shortDepLabel } from '../components/CardPrimitives';
@@ -56,6 +56,7 @@ type HomeTab = 'tasks' | 'cases' | 'runs' | 'drafts' | 'tickets';
 
 function scopeText(project: Project, info: ProjectInfo | null): string {
   if (!project.online) return t('project.offline');
+  if (project.preview) return bi('模拟预览 · 数据隔离','Simulation · Isolated data');
   if (project.example || info?.simulatedPR) return t('project.demo');
   if (project.profile === 'inbox') return t('project.inbox');
   if (project.profile === 'candidate') return t('project.candidate');
@@ -132,20 +133,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
             ? call('design_catalog', { projectId: project.id, limit: 1 })
                 .then((r) => ({ info: null, briefs: r.briefs || [], drafts: [], runs: [] }))
                 .catch(() => ({ info: null, briefs: [], drafts: [], runs: [] }))
-            : wf.snapshot(project.id).catch(() => ({ info: null, briefs: [], drafts: [], runs: [] }))
+            : wf.snapshot(project.id)
         ]);
         if (cancelled) return;
 
         if (badge) badge.textContent = scopeText(project, snap.info);
-        const deliveryRuns = (snap.runs || []).filter((r: RunSummary) => !r.testOnly && r.profile !== 'candidate');
-        const activeRuns = deliveryRuns.filter((r: RunSummary) => r.phase !== 'complete');
-        const focus =
-          activeRuns.find((r: RunSummary) => r.phase === 'awaiting_acceptance' || r.phase === 'manual') ||
-          activeRuns.find((r: RunSummary) => r.paused || r.reason) ||
-          activeRuns[0] ||
-          null;
-
-        const targetDraftId = focus?.draftId || snap.drafts?.[0]?.id;
+        const { run: focus, draft } = homeFocus(snap.runs || [], snap.drafts || []);
+        const targetDraftId = draft?.id;
         const [focusDetail, focusDraftRes] = await Promise.all([
           focus ? wf.invoke(project.id, 'run_status', { runId: focus.id }).catch(() => null) : Promise.resolve(null),
           !inbox && targetDraftId
@@ -159,10 +153,10 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
           info: snap.info,
           briefs: snap.briefs || [],
           drafts: snap.drafts || [],
-          runs: snap.runs || [],
+          runs: (snap.runs || []).map((r: RunSummary) => r.id === focusDetail?.id ? { ...r, ...focusDetail } : r),
           tickets: ticketRes.items || [],
           focusDetail,
-          focusDraft: focusDraftRes?.draft || null
+          focusDraft: focusDetail?.phase === 'complete' || (draft && focusDraftRes?.draftVersion != null && focusDraftRes.draftVersion !== draft.version) ? null : focusDraftRes?.draft || null
         };
         setData(nextData);
 
@@ -174,6 +168,11 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
               : 'develop'
           );
           setActiveTab(focusDetail?.tasks?.length || focusDraftRes?.draft?.tasks?.length ? 'tasks' : 'drafts');
+        } else if (!draft && !nextData.briefs.some((b) => !nextData.drafts.some(d => d.briefId === b.id)) &&
+          nextData.runs.some(r => r.phase === 'complete' && !r.testOnly && r.profile !== 'candidate') &&
+          !nextData.tickets.some(t => !t.draftId && t.status !== 'done')) {
+          setSelectedStage('plan');
+          setActiveTab('runs');
         } else if (inbox || (!snap.drafts?.length && !snap.briefs?.length)) {
           setSelectedStage('plan');
           setActiveTab('tickets');
@@ -198,22 +197,12 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   const computed = useMemo(() => {
     if (!data || data.projectId !== project.id) return null;
     const { info, briefs, drafts, runs, tickets, focusDetail, focusDraft } = data;
-    const deliveryRuns = runs.filter((r) => !r.testOnly && r.profile !== 'candidate');
-    const activeRuns = deliveryRuns.filter((r) => r.phase !== 'complete');
-    const focusRun =
-      activeRuns.find((r) => r.phase === 'awaiting_acceptance' || r.phase === 'manual') ||
-      activeRuns.find((r) => r.paused || r.reason) ||
-      activeRuns[0] ||
-      null;
-
+    const { deliveries: deliveryRuns, run: focusRun, draft: targetDraft } = homeFocus(runs, drafts);
     const activeItems: Array<{ kind: 'run' | 'draft' | 'brief'; id: string; title: string; meta: string; tone: BadgeTone; statusLabel: string }> = [];
     for (const d of drafts) {
-      const related = deliveryRuns.filter((r) => r.draftId === d.id);
-      const aRun = related.find((r) => r.phase !== 'complete');
-      const dRun = related.find((r) => r.draftVersion === d.version && r.phase === 'complete');
-      const r = aRun || dRun || null;
-      const status = classifyDeliveryStatus(d, r);
-      if (status === 'DONE' || status === 'ARCHIVED') continue;
+      const { run: r, status, settled } = draftState(d, deliveryRuns);
+      if (settled || r?.simulation) continue;
+      const aRun = r && r.phase !== 'complete' ? r : null;
       const statusLabel = labelDeliveryStatus(status);
       activeItems.push({
         kind: aRun ? 'run' : 'draft',
@@ -226,7 +215,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
     }
     for (const b of briefs) {
       if (drafts.some((d) => d.briefId === b.id)) continue;
-      const statusLabel = b.proposed ? bi('待确认提案', 'Proposed') : bi('讨论中', 'Discussing');
+      const statusLabel = project.preview ? bi('模拟需求','Sample brief') : b.proposed ? bi('待确认提案', 'Proposed') : bi('讨论中', 'Discussing');
       activeItems.push({
         kind: 'brief',
         id: b.id,
@@ -241,13 +230,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
     const doneTickets = tickets.filter((item) => item.status === 'done');
     const settledCount = deliveryRuns.filter((r) => r.phase === 'complete').length + doneTickets.length;
 
-    const focusTasks: DraftTask[] = focusDetail?.tasks || focusDraft?.tasks || [];
+    const focusTasks: DraftTask[] = (focusRun ? focusDetail?.tasks : undefined) || focusDraft?.tasks || [];
     const focusCases: DraftCase[] = focusDraft?.cases || [];
     const isEmpty = !drafts.length && !deliveryRuns.length && !openTickets.length && !briefs.length && !doneTickets.length;
 
     return {
       info,
-      drafts,
+      targetDraft,
       focusRun,
       focusDetail,
       focusDraft,
@@ -260,7 +249,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
       settledCount,
       isEmpty
     };
-  }, [data, project.id]);
+  }, [data, project.id, project.preview]);
 
   if (!project.online) {
     return (
@@ -285,7 +274,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   if (!computed) return null;
 
   const inbox = project.profile === 'inbox';
-  const { info, drafts, focusRun, focusDetail, focusDraft, focusTasks, focusCases, activeItems, deliveryRuns, openTickets, doneTickets, settledCount, isEmpty } = computed;
+  const { info, targetDraft, focusRun, focusDetail, focusDraft, focusTasks, focusCases, activeItems, deliveryRuns, openTickets, doneTickets, settledCount, isEmpty } = computed;
 
   const workflowSettings=!inbox && <>
     <button className="subtle" type="button" onClick={()=>setSettings(true)}>{bi('项目设置','Project settings')}</button>
@@ -325,7 +314,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
   }
 
   const showPipeline = Boolean(focusRun || (!inbox && focusDraft));
-  const stages = showPipeline ? buildPipelineStages(focusRun, focusDraft) : [];
+  const stages = showPipeline ? buildPipelineStages(focusRun, focusDraft, info) : [];
   const focusTone: BadgeTone = !focusRun
     ? 'blue'
     : (focusRun.paused || focusRun.reason)
@@ -347,8 +336,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
 
   const handleSelectStage = (stage: PipelineStageKey) => {
     setSelectedStage(stage);
-    if (stage === 'develop' && focusTasks.length > 0) setActiveTab('tasks');
-    else if ((stage === 'quality' || stage === 'test') && focusCases.length > 0) setActiveTab('cases');
+    if ((stage === 'develop' || stage === 'integrate') && focusTasks.length > 0) setActiveTab('tasks');
+    else if ((['quality','test','api','visual'].includes(stage)) && focusCases.length > 0) setActiveTab('cases');
     else if ((stage === 'review' || stage === 'release') && deliveryRuns.length > 0) setActiveTab('runs');
     else if (stage === 'plan' && activeItems.length > 0) setActiveTab('drafts');
   };
@@ -358,6 +347,14 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
       <LoadingBar active={loading} />
 
       {projectMenu}
+      {!showPipeline && !activeItems.length && !openTickets.length && !project.preview && (
+        <section className="wb-card db-idle" data-testid="home.idle">
+          <div><strong>{bi('暂无待办交付', 'No pending deliveries')}</strong>
+            <p className="wb-sub">{bi('所有交付已结束，可在运行记录中查看详情。','No deliveries are queued, running or awaiting acceptance.')}</p></div>
+          {settledCount > 0 && <button type="button" onClick={() => deps.go('archive', project.id)}>
+            {bi('查看归档', 'View archive')} · {settledCount}</button>}
+        </section>
+      )}
       {showPipeline && (
         <PipelineGraph
           testId={focusRun ? 'home.focusRun' : undefined}
@@ -379,8 +376,8 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
           onAction={() => {
             if (focusRun) {
               deps.store.state.planSelection = { kind: 'run', id: focusRun.id };
-            } else if (drafts[0]) {
-              deps.store.state.planSelection = { kind: 'draft', id: drafts[0].id };
+            } else if (targetDraft) {
+              deps.store.state.planSelection = { kind: 'draft', id: targetDraft.id };
             }
             deps.go('plan', project.id);
           }}
@@ -403,14 +400,14 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
                 {tab.label}
               </button>
             ))}
-            <button
+            {showPipeline && <button
               type="button"
               className="subtle"
               style={{ marginLeft: 'auto', padding: '4px 8px' }}
               onClick={() => deps.go('plan', project.id)}
             >
               {bi('编辑计划', 'Edit Plan')}
-            </button>
+            </button>}
           </div>
 
           <div className="db-pane-scroll">
@@ -426,7 +423,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
                       className="db-task-row wb-list-item"
                       onClick={() => {
                         if (focusRun) deps.store.state.planSelection = { kind: 'run', id: focusRun.id };
-                        else if (drafts[0]) deps.store.state.planSelection = { kind: 'draft', id: drafts[0].id };
+                        else if (targetDraft) deps.store.state.planSelection = { kind: 'draft', id: targetDraft.id };
                         deps.go('plan', project.id);
                       }}
                     >
@@ -536,7 +533,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
                       <b className="db-clamp-2" title={r.title || r.id}>{r.title || r.id}</b>
                       <small>{[r.candidateSha?.slice(0, 8), formatCompactDate(r.createdAt, r.updatedAt)].filter(Boolean).join(' · ')}</small>
                     </span>
-                    <span className={`db-badge ${r.phase === 'complete' ? 'green' : r.paused ? 'amber' : 'purple'}`}>
+                    <span className={`db-badge ${r.simulation ? 'neutral' : r.phase === 'complete' ? 'green' : r.paused ? 'amber' : 'purple'}`}>
                       {runDisplayStatus(r)}
                     </span>
                     <IconChevron />

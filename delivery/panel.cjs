@@ -72,7 +72,7 @@ function panelAsset(res, pathname) {
   const content = fs.readFileSync(path.join(__dirname, 'panel', file));
   res.writeHead(200, {
     'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'self'"
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; frame-src 'self' http://127.0.0.1:*"
   });
   res.end(content);
   return true;

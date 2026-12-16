@@ -379,7 +379,15 @@ test('plan loads a pinned run graph, checks, returns and PR without exposing raw
   const planText=await page.innerText('#planContent');
   assert.match(planText,/Favorites/);
   for(const word of ['已创建 PR #42','自动打回 1 次','验收打回 save','功能验证 · save · 通过','依赖 Card v2、Save'])assert.ok(planText.includes(word),planText);
-  assert.equal(await page.getAttribute('#planContent a','href'),'/workflows/shop/?run=r#status');
+  const originalUrl=page.url();
+  assert.equal(await page.locator('#planContent a[href*="/workflows/"]').count(),0);
+  await page.getByTestId('pool.viewRun').click();
+  await page.getByTestId('run.history').waitFor();
+  const history=await page.getByTestId('run.history').innerText();
+  assert.match(history,/CHANGES_REQUESTED.*save/);
+  assert.doesNotMatch(history,/private/);
+  assert.equal(page.url(),originalUrl);
+  await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:'查看草案 v3'}).click();
   await page.locator('#planContent .wb-list-item b').filter({hasText:'Card v3'}).waitFor();

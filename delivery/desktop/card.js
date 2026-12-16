@@ -13,7 +13,8 @@ const element=(tag,value,cls='')=>{
   node.className=cls;
   return node;
 };
-const embedded=window.parent!==window;
+// Preview frames have their own local transport. Only MCP cards need a host handshake.
+const embedded=window.parent!==window&&!document.body.hasAttribute('data-standalone-preview');
 const app=embedded?new App({name:'DevBaton',version:'1.0.0'},{}):null;
 const selections=new Map();
 const mac=/Mac|iPhone|iPad/i.test(navigator.userAgentData?.platform||navigator.platform);

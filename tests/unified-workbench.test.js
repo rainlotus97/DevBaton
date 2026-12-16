@@ -19,6 +19,14 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   const activeRunId = 'run-' + 'c'.repeat(24);
   let runPhase = 'develop';
   const decisions=[];
+  let previewStops=0;
+  let draftVersion=1;
+  let checks=['build','functional','qa','review'];
+  const preview=bridge({previewProject:'sample',list:async()=>[
+    {id:'sample',label:'Isolated candidate',profile:'inbox',online:true,preview:true}
+  ],tasks:{call:()=>({items:[]})},resolve:async()=>({info:{profile:'inbox'}})},0);
+  await once(preview,'listening');
+  t.after(()=>{preview.closeAllConnections();preview.close()});
   const config = {
     project: 'devbaton', platform: 'web', profile: 'local',
     agents: { dev: {}, qa: {}, review: {} },
@@ -32,13 +40,15 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     policy: { concurrency: 2, maxAttempts: 32, maxRepairs: 3, maxMinutes: 90, fallbackAgents: [] }
   };
   const handlers = {
+    start_preview: ({candidateSha})=>({url:'http://127.0.0.1:'+preview.address().port+'/?projectId=sample',candidateSha,simulation:true}),
+    stop_preview: ()=>{previewStops++; return {stopped:true}},
     accept_candidate: input=>{decisions.push(input);return {ok:true};},
     project_info: () => info,
     list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
-    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: ['build', 'functional', 'qa', 'review'], qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
-      ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
-    list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: 1, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
-    get_draft: () => ({ draftId: 'draft-active', draftVersion: 1, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
+    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: checks, qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
+      ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{previewAvailable:true,acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
+    list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: draftVersion, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
+    get_draft: () => ({ draftId: 'draft-active', draftVersion, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
     validate_draft: () => ({ revision: revisionFor(poolDraft), planHash: 'p'.repeat(64), order: poolDraft.tasks.map(t => t.id), policy: info.policy, requiredChecks: info.requiredChecks, qualityChecks: [], defaultAgent: 'dev', reviewAgent: 'review', dispatch: [] }),
     list_briefs: () => ({ briefs: [{ id: 'brief-active', title: poolDraft.title, version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], planners: [] }),
     list_components: () => ({ bundles: [] })
@@ -116,12 +126,23 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.keyboard.press('Escape');
 
   // An app-level confirmation must be cancellable without spending an acceptance key.
+  checks=['api','visual','review'];
   runPhase='awaiting_acceptance';
   await page.click('#planNav');
   await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
   await page.getByTestId('pool.viewRun').click();
   const accept=page.getByRole('button',{name:'验收通过，保留本地'});
   page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+  await page.getByTestId('accept.preview').click();
+  await page.frameLocator('iframe[data-testid="preview.candidate"]').locator('#home').waitFor();
+  assert.equal(page.context().pages().length,1);
+  assert.equal(await page.locator('#planContent [data-stage="test"]').count(),0);
+  for(const kind of ['api','visual'])assert.equal(await page.locator('#planContent [data-stage="'+kind+'"]').count(),1);
+  await page.getByRole('button',{name:'返回验收'}).click();
+  await page.getByTestId('preview.candidate').waitFor({state:'detached'});
+  await page.getByRole('button',{name:'预览候选版本'}).waitFor();
+  assert.equal(previewStops,1);
+  assert.equal(decisions.length,0);
   await accept.click();
   await page.getByTestId('run.confirm').waitFor();
   await page.keyboard.press('Escape');
@@ -146,6 +167,20 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.getByTestId('pool.viewRun').waitFor();
   assert.equal(await page.getByTestId('pool.state').innerText(), '已交付归档');
   assert.equal(await page.getByTestId('pool.viewRun').innerText(), '查看运行 →');
+
+  // A settled draft must never be resurrected by the home page. A new version still needs planning.
+  const home = await browser.newPage();
+  await home.goto(origin);
+  await home.locator('#homeContent .db-home-columns').waitFor();
+  assert.doesNotMatch(await home.locator('#homeContent').innerText(),/待排期|进入编排|编辑计划|验收用例 ·/);
+  assert.equal(await home.locator('#homeContent #pipeline').count(),0);
+  draftVersion=2;
+  await home.reload();
+  await home.locator('#homeContent #pipeline').waitFor();
+  assert.match(await home.locator('#homeContent').innerText(),/待排期/);
+  assert.equal(await home.locator('#homeContent [data-stage]').count(),1);
+  draftVersion=1;
+  await home.close();
 
   // Dark / light theme applies cleanly to the unified workbench with no nested white iframe
   await page.click('#moreMenu summary');

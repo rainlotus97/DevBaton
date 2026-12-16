@@ -44,3 +44,4 @@
 .manual-card summary { font-size:.95rem; }
 .manual-card a[hidden],.manual-card button[hidden] { display:none; }
 .manual-card .actions { margin:0; flex-wrap:wrap; }
+.candidate-frame iframe {display:block;width:100%;height:62vh;border:0;border-radius:10px}

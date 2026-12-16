@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useRef, useState } from 'react';
-import type { BadgeTone, DraftDoc, PipelineStage, PipelineStageKey, RunSummary, StageState } from '../types';
+import type { BadgeTone, DraftDoc, PipelineStage, PipelineStageKey, ProjectInfo, RunDetail, StageState } from '../types';
 import { platformBadge } from '../types';
 import { bi, labelUnitState } from '../lib/i18n';
 import { IconBranch, IconCheck, IconCode, IconDraft, IconEye, IconScreen, IconShield } from './Icons';
@@ -37,148 +37,88 @@ function StageIcon({ kind }: { kind: PipelineStage['icon'] }) {
   return <IconCheck />;
 }
 
-const PHASE_INDEX: Record<string, number> = {
-  preflight: 1,
-  develop: 1,
-  integrate: 1,
-  test: 2,
-  review: 3,
-  awaiting_acceptance: 4,
-  manual: 4,
-  publish: 4,
-  complete: 5
-};
+export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | null, info?: ProjectInfo | null): PipelineStage[] {
+  // An unvalidated draft has no frozen execution plan.
+  if (!run) return draft ? [{
+    key: 'plan', label: bi('需求计划', 'Requirements'), sublabel: bi('待排期', 'Pending'),
+    state: 'pending', tone: 'blue', icon: 'draft', col: 1, row: 1
+  }] : [];
 
-export function buildPipelineStages(run?: RunSummary | null, draft?: DraftDoc | null): PipelineStage[] {
-  const only = Boolean(run?.testOnly || run?.profile === 'candidate');
-  const blocked = Boolean(run?.paused || run?.hold || run?.reason);
-  const phaseIdx = run ? (PHASE_INDEX[run.phase] ?? 1) : 0;
-  const hasQuality = Boolean(run?.qualityChecks?.length) || !only;
-  const hasReview = !run || Boolean(run.requiredChecks?.includes('review'));
-  const isDelivery = run?.profile === 'delivery' || Boolean(run?.pr);
-
-  const stateFor = (stageIdx: number, passedDone = false): StageState => {
-    if (!run) return stageIdx === 0 ? 'passed' : 'pending';
-    if (run.phase === 'complete') return 'passed';
-    if (phaseIdx > stageIdx || passedDone) return 'passed';
-    if (phaseIdx === stageIdx) return blocked ? 'blocked' : 'current';
-    return 'pending';
+  const only = run.testOnly || run.profile === 'candidate';
+  const closed = run.closed || run.decision?.action === 'closed';
+  const blocked = run.paused || run.hold || run.reason || run.waiting?.manual?.length;
+  const phases = ['preflight','develop','integrate','test','review','awaiting_acceptance','manual','publish','complete'];
+  const phase = phases.indexOf(run.phase);
+  const stateAt = (name: string): StageState => {
+    const at = phases.indexOf(name);
+    if (closed) return 'pending';
+    if (phase > at) return 'passed';
+    if (phase !== at || run.simulation || run.waiting?.scheduled?.length) return 'pending';
+    return blocked ? 'blocked' : 'current';
   };
-
-  const labelFor = (state: StageState, activeText: string, passedText: string, pendingText: string): string => {
-    if (state === 'passed') return passedText;
-    if (state === 'blocked') return bi('已阻塞', 'Blocked');
-    if (state === 'failed') return bi('未通过', 'Failed');
-    if (state === 'current') return activeText;
-    return pendingText;
-  };
-
   const stages: PipelineStage[] = [];
   let col = 1;
-
-  const planState: StageState = run ? 'passed' : draft ? 'current' : 'pending';
-  stages.push({
-    key: 'plan',
-    label: bi('需求计划', 'Requirements'),
-    sublabel: labelFor(planState, bi('待排期', 'Ready'), bi('已确认', 'Confirmed'), bi('待规划', 'Drafting')),
-    state: planState,
-    tone: 'blue',
-    icon: 'draft',
-    col: col++,
-    row: 1,
-    rowSpan: 2
-  });
-
+  function add(key: PipelineStageKey, label: string, state: StageState, tone: BadgeTone,
+    icon: PipelineStage['icon'], active: string, sublabel?: string) {
+    const text = { passed: bi('已通过','Passed'), current: active, blocked: bi('已阻塞','Blocked'),
+      failed: bi('未通过','Failed'), pending: closed ? bi('已终止','Closed') : run?.simulation ? bi('未演练','Not simulated') : bi('等待中','Pending') };
+    stages.push({ key, label, state, tone, icon, sublabel: sublabel || text[state], col, row: 1 });
+  }
+  add('plan', only ? bi('测试范围','Test scope') : bi('需求计划','Requirements'), 'passed', 'blue', 'draft', '', bi('已确认','Confirmed'));
+  col++;
   if (!only) {
-    const devState = stateFor(1);
-    stages.push({
-      key: 'develop',
-      label: bi('开发', 'Implement'),
-      sublabel: labelFor(devState, bi('开发中', 'Coding'), bi('已通过', 'Passed'), bi('等待中', 'Queued')),
-      state: devState,
-      tone: 'purple',
-      icon: 'code',
-      col: col++,
-      row: 1,
-      rowSpan: 2
-    });
-  }
-
-  const testState = stateFor(2);
-  if (hasQuality) {
-    stages.push({
-      key: 'quality',
-      label: bi('质量检查', 'Quality Gate'),
-      sublabel: labelFor(testState, bi('检查中', 'Checking'), bi('已通过', 'Passed'), bi('待检查', 'Pending')),
-      state: testState,
-      tone: 'amber',
-      icon: 'shield',
-      col,
-      row: 1
-    });
-    stages.push({
-      key: 'test',
-      label: bi('功能测试', 'Functional & UI'),
-      sublabel: labelFor(testState, bi('验证中', 'Testing'), bi('已通过', 'Passed'), bi('待验证', 'Pending')),
-      state: testState,
-      tone: 'teal',
-      icon: 'screen',
-      col,
-      row: 2
-    });
+    const units = Object.values(run.units || {});
+    const done = units.length > 0 && units.every(u => u.state === 'PASS');
+    add('develop', bi('开发','Implement'), done ? 'passed' : stateAt('develop'), 'purple', 'code', bi('开发中','Coding'),
+      run.phase === 'preflight' && !closed ? bi('准备检查','Preflight') : undefined);
     col++;
-  } else {
-    stages.push({
-      key: 'test',
-      label: bi('功能测试', 'Functional & UI'),
-      sublabel: labelFor(testState, bi('验证中', 'Testing'), bi('已通过', 'Passed'), bi('待验证', 'Pending')),
-      state: testState,
-      tone: 'teal',
-      icon: 'screen',
-      col: col++,
-      row: 1,
-      rowSpan: 2
-    });
+    if (!run.sessionMode && (run.phase === 'integrate' || (run.tasks?.length || 0) > 1)) {
+      add('integrate', bi('集成','Integration'), stateAt('integrate'), 'purple', 'branch', bi('集成中','Integrating'),
+        run.simulation && run.phase === 'integrate' ? bi('演练停留点','Snapshot') : undefined);
+      col++;
+    }
   }
 
-  if (hasReview) {
-    const reviewState = stateFor(3);
-    stages.push({
-      key: 'review',
-      label: bi('独立评审', 'Independent Review'),
-      sublabel: labelFor(reviewState, bi('评审中', 'Reviewing'), bi('已通过', 'Approved'), bi('待评审', 'Pending')),
-      state: reviewState,
-      tone: 'sky',
-      icon: 'eye',
-      col: col++,
-      row: 1,
-      rowSpan: 2
-    });
+  // The run owns the check list. Project modes only help name custom checks.
+  const required = run.requiredChecks || [];
+  const groups = new Map<PipelineStageKey, string[]>();
+  for (const name of required) {
+    if (name === 'review') continue;
+    const mode = info?.checkModes?.[name];
+    const key = name === 'visual' || mode === 'visual' || mode === 'builtin-visual' ? 'visual'
+      : name === 'api' ? 'api'
+      : ['functional','qa'].includes(name) || mode === 'web' || mode === 'arkui' ? 'test' : 'quality';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(name);
   }
-
-  const releaseState: StageState = run?.phase === 'complete'
-    ? 'passed'
-    : phaseIdx >= 4
-      ? (blocked ? 'blocked' : 'current')
-      : 'pending';
-  const releaseSub = run?.pr?.number
-    ? `#${run.pr.number}`
-    : run?.decision?.action === 'closed'
-      ? bi('已终止', 'Closed')
-      : labelFor(releaseState, bi('待验收', 'Awaiting'), bi('已完成', 'Completed'), bi('待交付', 'Pending'));
-
-  stages.push({
-    key: 'release',
-    label: isDelivery ? 'Draft PR' : bi('验收交付', 'Delivery'),
-    sublabel: releaseSub,
-    state: releaseState,
-    tone: isDelivery ? 'pink' : 'green',
-    icon: isDelivery ? 'branch' : 'check',
-    col,
-    row: 1,
-    rowSpan: 2
-  });
-
+  const rows = Math.max(1, groups.size);
+  let row = 0;
+  for (const [key, names] of groups) {
+    const results = names.map(name => run.evidence?.findLast(e => e.check === name)?.status);
+    const stage: StageState = results.some(s => s === 'FAIL' || s === 'INVALID') ? 'failed'
+      : results.some(s => s === 'BLOCK' || s === 'UNAVAILABLE') ? 'blocked'
+      : results.every(s => s === 'PASS') ? 'passed' : stateAt('test') === 'passed' ? 'pending' : stateAt('test');
+    const label = key === 'visual' ? bi('视觉验收','Visual tests') : key === 'api' ? bi('接口测试','API tests')
+      : key === 'test' ? bi('功能测试','Functional tests')
+      : names.length === 1 && names[0] === 'build' ? bi('构建','Build') : bi('质量检查','Quality checks');
+    add(key, label, stage, key === 'quality' ? 'amber' : 'teal', key === 'quality' ? 'shield' : 'screen', bi('验证中','Testing'));
+    stages[stages.length - 1].row = ++row;
+  }
+  const checksCol = col;
+  if (row) col++;
+  if (required.includes('review')) {
+    const result = run.evidence?.findLast(e => e.check === 'review')?.status;
+    add('review', bi('独立评审','Independent review'), result === 'FAIL' ? 'failed' : result === 'PASS' ? 'passed' : stateAt('review'),
+      'sky', 'eye', bi('评审中','Reviewing'));
+    col++;
+  }
+  if (!only) {
+    const release = closed ? 'blocked' : run.phase === 'complete' ? 'passed' : phase >= 5 && !run.simulation ? 'current' : 'pending';
+    add('release', run.pr ? 'PR' : bi('验收交付','Delivery'), release, 'green', 'check', bi('待验收','Awaiting acceptance'),
+      closed ? bi('已终止','Closed') : run.pr?.number ? '#' + run.pr.number : run.phase === 'publish' ? bi('发布中','Publishing')
+        : release === 'passed' ? bi('已完成','Completed') : undefined);
+  }
+  for (const stage of stages) if (stage.col !== checksCol || !row) stage.rowSpan = rows;
   return stages;
 }
 

@@ -17,6 +17,7 @@ import {
 } from '../lib/i18n';
 import { formatCompactDate, SidebarItemCard } from '../components/CardPrimitives';
 import { LoadingBar, PageLoading } from '../components/DetailModal';
+import { draftState } from '../lib/workQueue';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { BriefStudio } from './BriefStudio';
 import { DraftDetail } from './DraftDetail';
@@ -98,7 +99,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
     const inbox = project.profile === 'inbox';
     if (scopeBadge) {
       scopeBadge.hidden = false;
-      scopeBadge.textContent = inbox
+      scopeBadge.textContent = project.preview ? bi('模拟预览 · 数据隔离','Simulation · Isolated data') : inbox
         ? t('project.inbox')
         : project.profile === 'candidate'
           ? t('project.candidate')
@@ -145,7 +146,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
         ? deps.call('design_catalog', { projectId: project.id, limit: 1 })
             .then((r) => ({ info: null, briefs: r.briefs || [], drafts: [], runs: [] }))
             .catch(() => ({ info: null, briefs: [], drafts: [], runs: [] }))
-        : deps.wf.snapshot(project.id).catch(() => ({ info: null, briefs: [], drafts: [], runs: [] }))
+        : deps.wf.snapshot(project.id)
     ]).then(([ticketRes, wfSnap]) => {
       if (cancelled) return;
       const openTickets = (ticketRes.items || []).filter((item: TaskRecord) => !item.draftId && item.status !== 'done');
@@ -161,11 +162,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
       const deliveryRuns = nextSnap.runs.filter((r) => !r.testOnly && r.profile !== 'candidate');
       const entries: SidebarEntry[] = [];
       for (const d of nextSnap.drafts) {
-        const related = deliveryRuns.filter((r) => r.draftId === d.id);
-        const activeRun = related.find((r) => r.phase !== 'complete');
-        const versionRun = related.find((r) => r.draftVersion === d.version && r.phase === 'complete');
-        const run = activeRun || versionRun || null;
-        const status = classifyDeliveryStatus(d, run);
+        const { run, status } = draftState(d, deliveryRuns);
         entries.push({
           kind: 'draft',
           id: d.id,
@@ -231,11 +228,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
 
   const entries: SidebarEntry[] = [];
   for (const d of drafts) {
-    const related = deliveryRuns.filter((r) => r.draftId === d.id);
-    const activeRun = related.find((r) => r.phase !== 'complete');
-    const versionRun = related.find((r) => r.draftVersion === d.version && r.phase === 'complete');
-    const run = activeRun || versionRun || null;
-    const status = classifyDeliveryStatus(d, run);
+    const { run, status } = draftState(d, deliveryRuns);
     entries.push({
       kind: 'draft',
       id: d.id,
@@ -320,7 +313,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
                     <SidebarItemCard
                       key={`brief:${b.id}`}
                       title={b.planTitle || b.title || b.id}
-                      statusLabel={b.proposed ? bi('待确认提案', 'Proposed') : bi('讨论中', 'Discussing')}
+                      statusLabel={project.preview ? bi('模拟需求','Sample brief') : b.proposed ? bi('待确认提案', 'Proposed') : bi('讨论中', 'Discussing')}
                       statusTone={b.proposed ? 'green' : 'blue'}
                       versionLabel={b.version ? `v${b.version}` : undefined}
                       timestamp={formatCompactDate(b.createdAt, b.updatedAt)}

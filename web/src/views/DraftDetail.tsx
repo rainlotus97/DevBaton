@@ -105,6 +105,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
   const [rawJson, setRawJson] = useState('');
   const [dirty, setDirty] = useState(creating);
   const [validated, setValidated] = useState<any>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const [flowFallback, setFlowFallback] = useState<any>(null);
   const [statusLine, setStatusLine] = useState('');
   const [busy, setBusy] = useState(false);
@@ -134,6 +135,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
     setLoading(true);
     setValidated(null);
     setStatusLine('');
+    setShowHistory(false);
     setInspectTaskId(null);
     setEditorModal(null);
 
@@ -230,7 +232,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
 
   const badgeLabel = creating
     ? bi('新建', 'New')
-    : lockedRun
+    : project.preview ? bi('模拟草案','Sample draft') : lockedRun
       ? (lockedDone ? (lockedRun.closed ? bi('已终止归档', 'Closed') : bi('已交付归档', 'Delivered')) : runDisplayStatus(lockedRun))
       : bi('待排期', 'Pending');
 
@@ -373,14 +375,6 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
 
         {/* Top compact action bar — accessible without scrolling */}
         <div className="wb-actions db-draft-tools">
-          {flowFallback?.run && (() => {
-            const matchedRun = runs.find((r) => r.draftId === draftId && r.draftVersion === draftVersion);
-            return matchedRun ? (
-              <a href={`/workflows/${encodeURIComponent(project.id)}/?run=${encodeURIComponent(matchedRun.id)}#status`}>
-                {bi('查看运行详情 →', 'View Run →')}
-              </a>
-            ) : null;
-          })()}
           {flowFallback && flowDraft && flowDraft.version !== draftVersion && (
             <button
               type="button"
@@ -474,7 +468,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
         {lockedRun && (
           <div className="wb-summary-bar">
             <span>
-              {lockedDone
+              {lockedRun.simulation ? bi('演练快照仅供查看。','Read-only simulation.') : lockedDone
                 ? bi('该版本已完成交付并归档，不再重复执行。如需继续迭代，请「另存为新草案」。', 'This revision is already settled. Fork a new draft for further changes.')
                 : bi(`当前草案已有进行中的运行（${runDisplayStatus(lockedRun)}），已锁定派发避免重复执行。`, 'Active run in progress; execution locked to prevent duplicates.')}
             </span>
@@ -483,15 +477,34 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
               className="primary"
               data-testid="pool.viewRun"
               onClick={() => {
+                if (flowFallback?.run) {
+                  setShowHistory(true);
+                  return;
+                }
                 deps.store.state.planSelection = { kind: 'run', id: lockedRun.id };
                 onReload();
               }}
             >
-              {lockedRun.phase === 'awaiting_acceptance' ? t('home.goAccept') : t('home.viewRun')}
+              {!flowFallback && !lockedRun.simulation && lockedRun.phase === 'awaiting_acceptance' ? t('home.goAccept') : t('home.viewRun')}
             </button>
           </div>
         )}
 
+        {flowFallback?.run && showHistory && (
+          <DetailModal open title={bi('运行记录','Run history')} onClose={()=>setShowHistory(false)}
+            subtitle={`v${draftVersion} · ${labelPhase(flowFallback.run.phase)}`}>
+            <div className="wb-col" data-testid="run.history">
+              {flowFallback.tasks.map((task: any) => (
+                <section className="wb-details" key={task.id}>
+                  <strong>{task.title || task.id}</strong> · {labelUnitState(task.state || 'NOT_RUN')}
+                  {task.cases.map((c: any) => <p key={c.id}>{labelCheck(c.check,info)} · {c.id} · {labelUnitState(c.status || 'NOT_RUN')}</p>)}
+                </section>
+              ))}
+              {flowFallback.run.events.map((e: any, i: number) =>
+                <small key={i}>{[e.at, e.kind, e.unit, e.caseId, e.status].filter(Boolean).join(' · ')}</small>)}
+            </div>
+          </DetailModal>
+        )}
         {flowFallback?.run && (
           <div className="wb-summary-bar">
             <span>

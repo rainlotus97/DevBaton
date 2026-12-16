@@ -451,6 +451,7 @@ export function labelPhase(phase) {
 
 export function labelDeliveryStatus(status) {
   const map = {
+    SIMULATION: ['演练快照', 'Simulation'],
     DRAFTING: ['规划中', 'Drafting'],
     PENDING: ['待排期', 'Pending'],
     SCHEDULED: ['已预约', 'Scheduled'],
@@ -508,6 +509,7 @@ export function labelCheck(name, projectInfo) {
 }
 
 export function runDisplayStatus(run) {
+  if (run?.simulation) return labelDeliveryStatus('SIMULATION');
   if (!run) return '';
   if (run.phase === 'manual') return bi('人工验收中', 'Manual Acceptance');
   if (run.decision?.action === 'closed' || run.closed) return bi('已终止归档', 'Closed');
@@ -524,6 +526,7 @@ export function runDisplayStatus(run) {
 }
 
 export function classifyDeliveryStatus(draft, run) {
+  if (run?.simulation || draft?.simulation) return 'SIMULATION';
   if (run && (run.phase !== 'complete' || !draft || run.draftVersion === draft.version)) {
     if (run.deliveryStatus) return run.deliveryStatus;
     if (run.phase === 'complete') return (run.closed || run.manualAccepted) ? 'ARCHIVED' : 'DONE';

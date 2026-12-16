@@ -72,8 +72,8 @@ export function createWorkflowClient({ standalone, call }) {
       const [info, briefRes, draftRes, runRes] = await Promise.all([
         standalone?invoke(projectId,'project_info').then(details=>({...binding,...details})).catch(()=>binding):binding,
         includeBriefs ? invoke(projectId, 'list_briefs').catch(() => ({ briefs: [] })) : Promise.resolve({ briefs: [] }),
-        invoke(projectId, 'list_drafts').catch(() => ({ drafts: [] })),
-        invoke(projectId, 'list_runs').catch(() => ({ runs: [] }))
+        invoke(projectId, 'list_drafts'),
+        invoke(projectId, 'list_runs')
       ]);
       return {
         direct: true,
@@ -84,6 +84,7 @@ export function createWorkflowClient({ standalone, call }) {
       };
     } catch {
       const idx = await requestJson('/delivery-index', { projectId });
+      if (!Array.isArray(idx.runs) || !Array.isArray(idx.drafts)) throw Error('暂时无法核对草案与运行记录，请刷新重试。');
       return {
         direct: false,
         info: idx,

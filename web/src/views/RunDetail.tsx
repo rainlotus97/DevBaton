@@ -10,6 +10,7 @@ import type {
   WorkbenchViewDeps
 } from '../types';
 import { bi, fmtTokens, formatDate, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
+import { CandidatePreview } from '../components/CandidatePreview';
 import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips } from '../components/CardPrimitives';
 import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
@@ -73,6 +74,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   runId,
   info,
   runsMeta,
+  draftsMeta,
   deps,
   onReload,
   onFallbackDraft
@@ -124,7 +126,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
           setReturnCaseId((prev) => prev || res.acceptance!.cases![0].id);
         }
         const stage: PipelineStageKey =
-          res.phase === 'test' ? 'test'
+          res.phase === 'integrate' ? 'integrate' : res.phase === 'test' ? 'test'
             : res.phase === 'review' ? 'review'
             : res.phase === 'awaiting_acceptance' || res.phase === 'publish' || res.phase === 'complete' ? 'release'
             : 'develop';
@@ -135,7 +137,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
           else setActiveTab('tasks');
         }
         setLoading(false);
-        if (res.phase !== 'complete') {
+        if (res.phase !== 'complete' && !res.simulation) {
           repeat();
         }
       } catch (e) {
@@ -161,7 +163,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   if ((!run||run.id!==runId) && loading) return <PageLoading />;
   if ((error && !run) || !run) return <div className="wb-card"><p className="wb-sub">{error || 'Run not found'}</p></div>;
 
-  const stages = buildPipelineStages(run);
+  const stages = buildPipelineStages(run, null, info);
   const tone = (run.paused || run.reason)
     ? 'amber'
     : run.phase === 'complete'
@@ -172,7 +174,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
 
   const handleSelectStage = (key: PipelineStageKey) => {
     setSelectedStage(key);
-    if (key === 'develop' && run.tasks?.length && run.profile !== 'candidate') setActiveTab('tasks');
+    if ((key === 'develop' || key === 'integrate') && run.tasks?.length && run.profile !== 'candidate') setActiveTab('tasks');
     else if (key === 'release' && run.acceptance && run.phase === 'awaiting_acceptance') setActiveTab('acceptance');
     else setActiveTab('checks');
   };
@@ -230,7 +232,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     tabs.push({ key: 'tasks', label: `${bi('任务单元', 'Task Units')} · ${run.tasks.length}` });
   }
   tabs.push({ key: 'checks', label: `${bi('检查与证据', 'Checks & Evidence')} · ${run.requiredChecks?.length || 0}` });
-  if (acc && run.phase === 'awaiting_acceptance') {
+  if (acc && !run.simulation && run.phase === 'awaiting_acceptance') {
     tabs.push({ key: 'acceptance', label: bi('候选验收与发布', 'Acceptance') });
   }
   const ask=(action:Decision)=>setDecision({action,key:decisionKey});
@@ -273,7 +275,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         statusTone={tone}
         commitSha={run.candidateSha}
         platform={run.platform || info?.platform}
-        modeBadge={run.sessionMode ? bi('当前会话运行', 'Session Run') : bi('CLI 运行', 'CLI Run')}
+        modeBadge={run.simulation ? bi('模拟数据','Simulation') : run.sessionMode ? bi('当前会话运行', 'Session Run') : bi('CLI 运行', 'CLI Run')}
         stages={stages}
         selectedStage={selectedStage}
         onSelectStage={handleSelectStage}
@@ -297,18 +299,18 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                 {`${bi('时间线', 'Timeline')} · ${run.events.length}`}
               </button>
             )}
-            {run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>补测当前提交</button>}
-            {run.phase !== 'complete' && !run.sessionMode && (
+            {!run.simulation&&run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>补测当前提交</button>}
+            {!run.simulation && run.phase !== 'complete' && !run.sessionMode && (
               <button type="button" disabled={busy} onClick={handleTogglePause}>
                 {run.paused ? bi('恢复派发', 'Resume') : bi('暂停派发', 'Pause')}
               </button>
             )}
-            {run.phase !== 'complete' && (
+            {!run.simulation && run.phase !== 'complete' && (
               <button type="button" className="danger" disabled={busy} onClick={()=>ask('close')}>
                 {bi('终止并归档', 'Close Run')}
               </button>
             )}
-            {run.draftId && (
+            {run.draftId && (!run.simulation || draftsMeta.some(d=>d.id===run.draftId)) && (
               <button
                 type="button"
                 className="subtle"
@@ -439,25 +441,8 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                 </div>
               ))}
               <div className="wb-actions">
-                {acc.previewAvailable && (
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={async () => {
-                      setBusy(true);
-                      try {
-                        const { url } = await deps.wf.invoke(project.id, 'start_preview', accKey);
-                        window.open(url, '_blank', 'noopener,noreferrer');
-                      } catch (e) {
-                        setAccMsg(e instanceof Error ? e.message : 'Preview failed');
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {bi('打开在线预览', 'Start Preview')}
-                  </button>
-                )}
+                {acc.previewAvailable && acc.actions?.length !== 0 &&
+                  <CandidatePreview key={decisionKey} projectId={project.id} deps={deps} request={accKey} busy={busy}/>}
                 {acc.actions?.length===0&&<span className="wb-sub">{bi('此记录仅供查看，请在原工作台完成验收。','Read-only record. Accept in the original workspace.')}</span>}
                 {acc.actions?.includes('local')!==false&&<button
                   type="button"

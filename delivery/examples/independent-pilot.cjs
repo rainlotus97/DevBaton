@@ -35,6 +35,16 @@ async function start(port,selection='ab,cf,e'){
     const fixture=loaded[key]=await require('./accept-'+key+'.cjs').scenarios();
     Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
   }
+  // A scenario is an observation, even when its captured phase is active.
+  const snapshot = run => ({...run,simulation:true});
+  const drafts=handlers.list_drafts;
+  handlers.list_drafts=async args=>{
+    const list=await drafts(args);
+    return {...list,drafts:list.drafts.map(snapshot)};
+  };
+  handlers.list_runs=()=>({runs:Object.values(runs).map(snapshot)});
+  const status=handlers.run_status;
+  handlers.run_status=async args=>snapshot(await status(args));
   const tools=Object.fromEntries(Object.entries(handlers).map(([name,fn])=>[name,tool(name,record,fn)]));
   const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
   await once(server,'listening');
@@ -47,6 +57,7 @@ async function start(port,selection='ab,cf,e'){
   fs.writeFileSync(file,'{"projects":[]}');
   const local=require('../desktop/projects.cjs').projects(file);
   const desktop=bridge({
+    previewProject:project,
     root:local.root,scope:local.scope,manage:local.manage,recycle:local.recycle,isInbox:local.isInbox,
     list:async only=>[...projects.filter(p=>!only||p.id===only),...await local.list(only)].map(p=>({...p,preview:true})),
     async resolve(id){
