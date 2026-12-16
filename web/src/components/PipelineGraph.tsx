@@ -93,23 +93,34 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
   }
   const rows = Math.max(1, groups.size);
   let row = 0;
+  // Reaching manual acceptance says nothing about checks that never ran.
+  function checkState(names: string[], name: 'test' | 'review'): StageState {
+    const results = names.map(check => run?.evidence?.findLast(e => e.check === check)?.status);
+    if (results.some(s => s === 'FAIL' || s === 'INVALID')) return 'failed';
+    if (results.some(s => s === 'BLOCK' || s === 'UNAVAILABLE')) return 'blocked';
+    if (results.every(s => s === 'PASS')) return 'passed';
+    const state = stateAt(name);
+    return state === 'passed' ? 'pending' : state;
+  }
+  const missingLabel = (state: StageState, names: string[]) =>
+    state === 'pending' && !closed && stateAt('test') === 'passed' && !run.simulation
+      ? names.some(name => run.evidence?.some(e => e.check === name && e.status === 'PASS'))
+        ? bi('部分未执行','Incomplete') : bi('未执行','Not run')
+      : undefined;
   for (const [key, names] of groups) {
-    const results = names.map(name => run.evidence?.findLast(e => e.check === name)?.status);
-    const stage: StageState = results.some(s => s === 'FAIL' || s === 'INVALID') ? 'failed'
-      : results.some(s => s === 'BLOCK' || s === 'UNAVAILABLE') ? 'blocked'
-      : results.every(s => s === 'PASS') ? 'passed' : stateAt('test') === 'passed' ? 'pending' : stateAt('test');
+    const stage = checkState(names, 'test');
     const label = key === 'visual' ? bi('视觉验收','Visual tests') : key === 'api' ? bi('接口测试','API tests')
       : key === 'test' ? bi('功能测试','Functional tests')
       : names.length === 1 && names[0] === 'build' ? bi('构建','Build') : bi('质量检查','Quality checks');
-    add(key, label, stage, key === 'quality' ? 'amber' : 'teal', key === 'quality' ? 'shield' : 'screen', bi('验证中','Testing'));
+    add(key, label, stage, key === 'quality' ? 'amber' : 'teal', key === 'quality' ? 'shield' : 'screen', bi('验证中','Testing'), missingLabel(stage, names));
     stages[stages.length - 1].row = ++row;
   }
   const checksCol = col;
   if (row) col++;
   if (required.includes('review')) {
-    const result = run.evidence?.findLast(e => e.check === 'review')?.status;
-    add('review', bi('独立评审','Independent review'), result === 'FAIL' ? 'failed' : result === 'PASS' ? 'passed' : stateAt('review'),
-      'sky', 'eye', bi('评审中','Reviewing'));
+    const stage = checkState(['review'], 'review');
+    add('review', bi('独立评审','Independent review'), stage,
+      'sky', 'eye', bi('评审中','Reviewing'), missingLabel(stage, ['review']));
     col++;
   }
   if (!only) {

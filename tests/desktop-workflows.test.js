@@ -208,3 +208,28 @@ test('UI export transfers only selected saved page cases, without losing edits o
   assert.deepEqual(received,{cases:[{id,expected,steps}]});
   assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','get_draft','list_components','list_briefs','get_page_cases'].includes(name)),methods.join(', '));
 });
+
+test('manual verification does not mark missing review or tests as passed',async t=>{
+  const {first}=await setup(t);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const run={id:'r1',title:'本地核验',draftId:'d1',draftVersion:1,phase:'manual',sessionMode:true,
+    paused:true,requiredChecks:['review','functional'],tasks:[],evidence:[],candidateSha:'a'.repeat(40),
+    manual:{key:'v1',note:'',steps:[],checked:[]}};
+  await page.route(first+'mcp',async route=>{
+    const {id,params:{name}}=route.request().postDataJSON();
+    const data={list_runs:{runs:[run]},list_drafts:{drafts:[{id:'d1',title:run.title,version:1}]},
+      list_briefs:{briefs:[]},run_delta:{run,seq:1},run_status:run}[name];
+    if(!data)return route.continue();
+    await route.fulfill({json:{jsonrpc:'2.0',id,result:{structuredContent:data}}});
+  });
+  await page.goto(first+'?run=r1');
+  await page.getByTestId('local.verification').waitFor();
+  for(const label of ['独立评审','功能测试'])await page.getByTitle(label+' · 未执行',{exact:true}).waitFor();
+  await page.getByTitle('独立评审 · 未执行').click();
+  assert.equal(await page.getByTestId('local.verification').count(),0);
+  await page.getByText('本地人工核验',{exact:true}).click();
+  await page.getByTestId('local.verification').waitFor();
+});

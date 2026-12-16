@@ -156,11 +156,11 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         const stage: PipelineStageKey =
           res.phase === 'integrate' ? 'integrate' : res.phase === 'test' ? 'test'
             : res.phase === 'review' ? 'review'
-            : res.phase === 'awaiting_acceptance' || res.phase === 'publish' || res.phase === 'complete' ? 'release'
+            : res.phase === 'manual' || res.phase === 'awaiting_acceptance' || res.phase === 'publish' || res.phase === 'complete' ? 'release'
             : 'develop';
         if (initial) {
           setSelectedStage(stage);
-          if (res.phase === 'awaiting_acceptance' && res.acceptance) setActiveTab('acceptance');
+          if ((res.phase === 'manual' && res.manual) || (res.phase === 'awaiting_acceptance' && res.acceptance)) setActiveTab('acceptance');
           else if (res.phase === 'test' || res.phase === 'review' || !res.tasks?.length || res.profile === 'candidate') setActiveTab('checks');
           else setActiveTab('tasks');
         }
@@ -203,7 +203,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   const handleSelectStage = (key: PipelineStageKey) => {
     setSelectedStage(key);
     if ((key === 'develop' || key === 'integrate') && run.tasks?.length && run.profile !== 'candidate') setActiveTab('tasks');
-    else if (key === 'release' && run.acceptance && run.phase === 'awaiting_acceptance') setActiveTab('acceptance');
+    else if (key === 'release' && ((run.phase === 'manual' && run.manual) || (run.acceptance && run.phase === 'awaiting_acceptance'))) setActiveTab('acceptance');
     else setActiveTab('checks');
   };
 
@@ -260,7 +260,9 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     tabs.push({ key: 'tasks', label: `${bi('任务单元', 'Task Units')} · ${run.tasks.length}` });
   }
   tabs.push({ key: 'checks', label: `${bi('检查与证据', 'Checks & Evidence')} · ${run.requiredChecks?.length || 0}` });
-  if (acc && !run.simulation && run.phase === 'awaiting_acceptance') {
+  if (run.phase === 'manual' && run.manual) {
+    tabs.push({ key: 'acceptance', label: bi('本地人工核验', 'Local verification') });
+  } else if (acc && !run.simulation && run.phase === 'awaiting_acceptance') {
     tabs.push({ key: 'acceptance', label: bi('候选验收与发布', 'Acceptance') });
   }
   const ask=(action:Decision)=>setDecision({action,key:decisionKey});
@@ -368,7 +370,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         </div>
 
         <div className="db-pane-scroll">
-          {run.phase==='manual'&&run.manual&&<LocalVerification run={run} key={run.manual.key} submit={async data=>{
+          {currentTab==='acceptance'&&run.phase==='manual'&&run.manual&&<LocalVerification run={run} key={run.manual.key} submit={async data=>{
             const next=await deps.wf.invoke(project.id,'manual_record',data);
             setRun(next);onReload();
           }}/>}
