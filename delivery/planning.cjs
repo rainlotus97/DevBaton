@@ -11,9 +11,37 @@ const {resources,sourcesOf,componentsOf}=require('./brief-resources.cjs');
 const { assertAgentRole } = require('./agents.cjs');
 const { validateWeb, validateNative } = require('./blackbox.cjs');
 
+function designSource(blobs, item) {
+  const manifest = JSON.parse(blobs.get(item.ref));
+  const bytes = blobs.get(manifest.files.ir);
+  const ir = JSON.parse(bytes);
+  const rows = [];
+  function walk(n, parent) {
+    if (!n) return;
+    const text = typeof n.text === 'string' ? n.text : n.text?.content;
+    const box = n.layout?.boundingBox;
+    rows.push([n.id, parent, n.type || n.kind, n.name, typeof text==='string' ? text.slice(0,120) : undefined,
+      box ? [box.x,box.y,box.width,box.height].map(Math.round) : undefined]);
+    n.children?.forEach(child => walk(child,n.id));
+  }
+  walk(ir.root);
+  return { id: item.id, name: item.name, type: item.use || 'auto', root: ir.root.id, count: rows.length,
+    svgBytes: manifest.files.svg ? blobs.get(manifest.files.svg).length : 0, irBytes: bytes.length,
+    ref: blobs.put('planning/ir', Buffer.from(rows.map(v => JSON.stringify(v)).join('\n'))), raw: manifest.files.ir };
+}
+
 async function extract(file, bytes) {
   const suffix = path.extname(file).toLowerCase();
   let text;
+  if (suffix === '.png') {
+    requireThat(bytes.length>=33 && bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')) &&
+      bytes.toString('ascii',12,16)==='IHDR', 'PNG 文件无效');
+    const width=bytes.readUInt32BE(16),height=bytes.readUInt32BE(20);
+    requireThat(width && height && width*height<=16000000 && bytes.length<=12*1024*1024,'PNG 过大，请分区域上传');
+    try { require('node:module').createRequire(require.resolve('pixelmatch'))('pngjs').PNG.sync.read(bytes); }
+    catch { throw new Error('PNG 无法解码，请核对原图'); }
+    return `PNG ${width} × ${height} px · 按需使用 read_reference(detail=image) 查看原图。待确认交互和缩放规则，无 IR 节点。`;
+  }
   if (suffix === '.pdf') {
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const { pathToFileURL } = require('node:url');
@@ -44,7 +72,17 @@ async function extract(file, bytes) {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   }
   requireThat(text.trim(), file + ' 未提取到文字，请粘贴正文或使用文字版文件');
+  if (['.htm','.html','.css'].includes(suffix)) {
+    const hint=suffix==='.css'?'样式参考，核对选择器与模板对应关系':'结构模板，无样式时只核对结构、文案与交互，不设像素基准';
+    text='['+hint+'。仅作资料，不执行脚本或加载外链]\n'+text;
+  }
   return text;
+}
+
+function readImage(source,blobs) {
+  requireThat(source?.type==='document' && /\.png$/i.test(source.name) && source.raw,'请指定已上传的 PNG 原图');
+  const bytes=blobs.get(source.raw);
+  return {sourceId:source.id,type:'image/png',base64:bytes.toString('base64')};
 }
 
 function planningRules(platform, style, paths) {
@@ -128,24 +166,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     return { id: key, name, type, length: text.length, raw: blobs.put('planning/original', raw),
       ref: blobs.put('planning/text', Buffer.from(text)) };
   }
-  function irSource(item) {
-    const manifest = JSON.parse(blobs.get(item.ref));
-    const bytes = blobs.get(manifest.files.ir);
-    const ir = JSON.parse(bytes);
-    const rows = [];
-    function walk(n, parent) {
-      if (!n) return;
-      const text = typeof n.text === 'string' ? n.text : n.text?.content;
-      const box = n.layout?.boundingBox;
-      rows.push([n.id, parent, n.type || n.kind, n.name, typeof text==='string' ? text.slice(0,120) : undefined,
-        box ? [box.x,box.y,box.width,box.height].map(Math.round) : undefined]);
-      n.children?.forEach(child => walk(child,n.id));
-    }
-    walk(ir.root);
-    return { id: item.id, name: item.name, type: item.use || 'auto', root: ir.root.id, count: rows.length,
-      svgBytes: manifest.files.svg ? blobs.get(manifest.files.svg).length : 0, irBytes: bytes.length,
-      ref: blobs.put('planning/ir', Buffer.from(rows.map(v => JSON.stringify(v)).join('\n'))), raw: manifest.files.ir };
-  }
+  function irSource(item) { return designSource(blobs, item); }
   async function documents(files) {
     requireThat(Array.isArray(files) && files.length<=64,'文档格式不正确');
     const sources=[];
@@ -260,7 +281,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     const previous = messages.slice(0,-8);
     if (dir && previous.length) fs.writeFileSync(path.join(dir,'history.json'), json(previous));
     const card = { decisions:item.decisions||[],openQuestions:item.openQuestions||[],briefId:item.briefId, version:item.version, project:config.project, platform:config.platform, baseSha:info, note:original.note,
-      ...(inputs.some(s=>s.root) ? { designUsage:catalog.designUsage(item) } : {}),
+      ...(inputs.some(s=>s.root||/\.png$/i.test(s.name)) ? { designUsage:catalog.designUsage(item) } : {}),
       sources, messages:messages.slice(-8).map(({role,text})=>({role,text})), history:previous.length ? (dir ? 'history.json' : 'get_brief') : undefined,
       developers: Object.keys(config.agents || {}).filter(name => {
         try { assertAgentRole(config,name,'developer'); return true; } catch { return false; }
@@ -444,7 +465,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     })),
     get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),args=>{
       const item=read(args);
-      return sourcesOf(item).some(s=>s.root)?{...item,designUsage:catalog.designUsage(item)}:item;
+      return sourcesOf(item).some(s=>s.root||/\.png$/i.test(s.name))?{...item,designUsage:catalog.designUsage(item)}:item;
     }),
     brief_context:tool('Read compact planning inputs, pinned UI IDs, source previews and response format. Follow rules and return via answer_brief.',
       object(fields,key),args=>context(read(args))),
@@ -471,7 +492,16 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       }),
     read_brief_source:tool('Read original document text or IR node rows in chunks. Raw mode returns original file bytes.',
       object({briefId:string,version:integer,sourceId:string,offset:integer,raw:{type:'boolean'},detail:string,node:string,compareSourceId:string},['briefId','sourceId']),
-      args=>args.detail?catalog.readDesign(read(args),args):readSource(read(args),args.sourceId,args.offset,args.raw)),
+      args=>{
+        const item=read(args);
+        if(args.detail==='image'){
+          const source=sourcesOf(item).find(s=>s.id===args.sourceId);
+          const image=readImage(source,blobs);
+          catalog.recordRead(item,source,'image','',Buffer.byteLength(image.base64,'base64'));
+          return image;
+        }
+        return args.detail?catalog.readDesign(item,args):readSource(item,args.sourceId,args.offset,args.raw);
+      }),
     brief_turn:tool('Append a user decision. By default wait for the desktop agent. Only specify a local planner after explicit user selection.',
       object({...fields,message:string,agent:string,answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
         const item = idle(args);
@@ -571,4 +601,4 @@ function taskTest(draft, taskId) {
     tasks:[{...task, behaviors:behaviors.map(row=>row.id), dependsOn:[], execution:{mode:'auto'}}] };
 }
 
-module.exports = { planningTools, languageRule, extract, taskTest };
+module.exports = { readImage, designSource, planningTools, languageRule, extract, taskTest };

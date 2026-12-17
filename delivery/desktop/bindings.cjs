@@ -206,7 +206,20 @@ function bindings({ root, all, designs, refreshManaged }) {
     // customers or branches. Only an explicit binding may join them.
     return null;
   }
-  return { list, set, match, automatic };
+  // git init changes checkout identity. Permit explicit upgrade preview for
+  // that exact stale inbox only. Ordinary session lookup must still fail.
+  function forUpgrade(directory, sourceId) {
+    try { return match(directory); }
+    catch(error) {
+      if(error.message!==stale || !sourceId) throw error;
+      const dir=canonical(directory);
+      const row=access(db=>db.prepare(`SELECT d.*,v.version FROM directory_bindings d
+        JOIN binding_versions v USING(location) WHERE d.location=?`).get(key(dir)));
+      requireThat(row && row.projectId===sourceId && !all.has(sourceId) && project(sourceId).target===row.target,stale);
+      return {directory:dir,projectId:sourceId,identity:revisionFor([identity(dir),row.version]),stale:true};
+    }
+  }
+  return { list, set, match, automatic, forUpgrade };
 }
 
 module.exports = { bindings };

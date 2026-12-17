@@ -63,6 +63,7 @@ async function start(port,selection='ab,cf,e'){
   const local=require('../desktop/projects.cjs').projects(file);
   const desktop=bridge({
     previewProject:project,
+    bindings:{list:()=>[],automatic:()=>[],set(){throw Error('模拟预览不修改本机目录绑定');}},
     root:local.root,scope:local.scope,manage:local.manage,recycle:local.recycle,isInbox:local.isInbox,
     list:async only=>[...projects.filter(p=>!only||p.id===only),...await local.list(only)].map(p=>({...p,preview:true})),
     async resolve(id){

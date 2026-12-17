@@ -117,7 +117,7 @@ test('detectProject and onboardProject auto-detect stacks without manual YAML an
 
   const detectedPy = await detectProject(pyRepo, [detectedNode.config]);
   assert.equal(detectedPy.id, 'p-123-data-tool');
-  assert.deepEqual(detectedPy.config.checks.standards.command, ['git', 'diff', '--check']);
+  assert.deepEqual(detectedPy.config.checks.standards.command, ['git', 'show', '--check', '--format=short', 'HEAD']);
   assert.deepEqual(detectedPy.config.checks.build.command, ['pytest']);
   assert.notEqual(detectedPy.config.port, detectedNode.config.port);
 
@@ -310,4 +310,65 @@ test('timestamps: briefs, drafts, runs and brief-derived tasks preserve immutabl
   const tsRun = listedRuns.find(r => r.id === run.id);
   assert.equal(tsRun.createdAt, run.createdAt);
   assert.equal(tsRun.updatedAt, run.updatedAt);
+});
+
+test('standalone upgrade binds after verification, preserves pinned design, history and retries', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(),'upgrade-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const directory=path.join(root,'store');
+  fs.mkdirSync(directory);
+  await git(directory,['init','-b','main']);
+  await git(directory,['-c','user.name=Test','-c','user.email=test@example.org','commit','--allow-empty','-m','base']);
+  const file=path.join(root,'registry.json');
+  fs.writeFileSync(file,'{"projects":[]}');
+  const registry=projects(file);
+  const old=await registry.resolve(registry.manage({action:'create',label:'临时'}).project.id);
+  registry.bindings.set({directory,projectId:old.id});
+  const id=(await old.call('inbox_add',{name:'A',collection:'test',svg:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="20" height="20" fill="red"/></svg>'})).id;
+  const {briefId}=await old.call('create_brief',{input:{note:'示例',files:[{name:'a.md',text:'input'}],
+    designs:[{bundleId:'@project-inbox',itemId:id}]}});
+  await old.call('brief_turn',{briefId,version:1,message:'第二轮',decisions:['已确认'],files:[{name:'style.css',text:'body{color: red}'}]});
+  const create={action:'create',note:'组件',briefId,briefVersion:2,designs:[{id}],requestId:'retry'};
+  const first=registry.tasks.call(old,create);
+  const second=registry.tasks.call(old,{...create,note:'页面',requestId:'second',dependsOn:[first.taskId]});
+  const preview=async()=> (await onboardProject(registry,{directory})).migration;
+  const stale=await preview();
+  registry.tasks.call(old,{action:'update',taskId:second.taskId,version:1,status:'doing',message:'执行中'});
+  const apply=migrationDigest=>onboardProject(registry,{directory,apply:true,migrationDigest});
+  await assert.rejects(apply(stale.digest),/预览/);
+  await assert.rejects(apply(),/预览/);
+  const current=await preview();
+  assert.deepEqual([current.tasks,current.events,current.designs,current.briefs,current.documents],[2,3,1,1,2]);
+  const original=await old.call('get_brief',{briefId});
+  const blob=path.join(registry.root,old.id,'artifacts',original.original.sources[0].raw.sha256);
+  fs.writeFileSync(blob,'corrupt');
+  await assert.rejects(apply(current.digest),/checksum/);
+  assert.equal(registry.bindings.match(directory).projectId,old.id);
+  assert.equal(registry.registeredConfigs().length,0);
+  fs.writeFileSync(blob,'input');
+  const register=registry.registerManaged;
+  registry.registerManaged=()=>{throw Error('模拟注册失败');};
+  await assert.rejects(apply(current.digest),/模拟注册失败/);
+  assert.equal(registry.bindings.match(directory).projectId,old.id);
+  assert.equal(registry.registeredConfigs().length,0);
+  registry.registerManaged=register;
+  const done=await apply(current.digest);
+  assert.equal(registry.bindings.match(directory).projectId,done.projectId);
+  const config=registry.registeredConfigs()[0];
+  const project={id:done.projectId,info:{workspaceKey:require('../delivery/inbox.cjs').workspaceKey(config)}};
+  assert.deepEqual(registry.tasks.exportSnapshot(project),registry.tasks.exportSnapshot(old));
+  assert.equal(registry.tasks.call(project,create).taskId,first.taskId);
+  const db=require('../delivery/jobs.cjs').database(path.join(config.state,'workflow'),'delivery');
+  t.after(()=>db.close());
+  const store=require('../delivery/protocol.cjs').artifacts(path.join(config.state,'artifacts'));
+  const runner=createRunner(db,config,store);
+  const result=await runner.tools.get_brief.call({briefId});
+  assert.equal(result.version,2);
+  assert.deepEqual(result.messages,original.messages);
+  assert.deepEqual(result.decisions,['已确认']);
+  assert.equal(store.get(result.supplements[0].raw).toString(),'body{color: red}');
+  assert.equal(result.original.components[0].id,id);
+  assert.equal((await runner.tools.inbox_list.call({})).items[0].id,id);
+  assert.deepEqual(await old.call('get_brief',{briefId}),original);
+  await assert.rejects(apply(current.digest),/已接入/);
 });

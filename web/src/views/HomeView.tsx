@@ -91,7 +91,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
 
   useEffect(() => {
     let cancelled = false;
-    const { $, call, wf, openBindings } = deps;
+    const { $, call, wf } = deps;
     const notice = $('homeNotice');
     const badge = $('homeScopeBadge');
     const connectBtn = $('homeConnectRepo');
@@ -111,7 +111,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
     }
     if (connectBtn) {
       connectBtn.hidden = project.profile !== 'inbox' || !!project.preview;
-      connectBtn.onclick = () => openBindings?.();
+      connectBtn.onclick = () => $('bindings')?.dispatchEvent(new CustomEvent('upgrade',{detail:project.id}));
     }
     if (newAction) newAction.hidden = !project.online;
 
@@ -384,7 +384,7 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
         </section>
       )}
       {showPipeline && (
-        <PipelineGraph
+        <PipelineGraph run={focusRun} draft={focusDraft}
           testId={focusRun ? 'home.focusRun' : undefined}
           title={focusRun?.title || focusDraft?.title || t('home.focusRun')}
           statusLabel={focusRun ? runDisplayStatus(focusRun) : bi('待排期', 'Pending')}

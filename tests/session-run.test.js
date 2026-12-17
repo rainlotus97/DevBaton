@@ -110,8 +110,8 @@ function makeRunnerFixture(t, v3) {
   return { runner, dir, baseSha, clients, config };
 }
 
-test('session run supports start -> task PASS -> PASS+BLOCK candidate -> acceptance_packet -> accept_candidate', async (t) => {
-  const { runner, dir, baseSha } = makeRunnerFixture(t);
+test('legacy PASS and BLOCK reports queue real checks and cannot impersonate independent review', async (t) => {
+  const { runner, dir, baseSha, clients } = makeRunnerFixture(t);
 
   const started = await runner.tools.start_session_run.call({ draftId: 'd1', version: 1 });
   assert.equal(started.sessionMode, true);
@@ -131,8 +131,9 @@ test('session run supports start -> task PASS -> PASS+BLOCK candidate -> accepta
   assert.equal(updated.attempts, 1);
   assert.ok(updated.events.some(e => e.kind === 'SESSION_TASK_UPDATED'));
 
-  fs.writeFileSync(path.join(dir, 'README.md'), 'changed\n');
-  execFileSync('git', ['add', '.'], { cwd: dir });
+  fs.mkdirSync(path.join(dir,'src'));
+  fs.writeFileSync(path.join(dir, 'src/index.js'), 'changed\n');
+  execFileSync('git', ['add', 'src/index.js'], { cwd: dir });
   execFileSync('git', ['commit', '-m', 'impl'], { cwd: dir });
   const candidateSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim();
 
@@ -145,27 +146,33 @@ test('session run supports start -> task PASS -> PASS+BLOCK candidate -> accepta
     ],
     reviewSummary: '当前会话完成核验，PASS+BLOCK 放行'
   });
-  assert.equal(submitted.phase, 'awaiting_acceptance');
-  assert.equal(submitted.candidateSha, candidateSha);
-  assert.ok(submitted.events.some(e => e.kind === 'SESSION_READY_FOR_ACCEPTANCE'));
+  assert.equal(submitted.phase, 'test');
+  assert.equal(submitted.sessionMode,false);
+  assert.equal(submitted.legacyLocalOnly,true);
+  assert.equal(submitted.candidateSha,candidateSha);
+  assert.deepEqual(submitted.evidence,[]);
+  assert.ok(submitted.events.some(e=>e.kind==='SESSION_CHECKS_QUEUED'));
+  assert.throws(()=>runner.tools.accept_candidate.call({runId:started.id,candidateSha,action:'local'}), /not awaiting/);
+  const {evidence}=require('../delivery/protocol.cjs');
+  const dispatched=[];
+  clients.set('local:test',{async call(action,{request}){
+    dispatched.push(action);
+    const cases=request.cases.map(c=>({id:c.id,status:'PASS'}));
+    return {state:'FINISHED',result:{status:'PASS',checks:[evidence(request,'build','PASS',{cases})]}};
+  }});
+  clients.set('local:review',{async call(action,{request}){
+    dispatched.push(request.agent);
+    return {state:'FINISHED',result:{status:'PASS',check:evidence(request,'review','PASS',{summary:'自检不能代替评审'})}};
+  }});
+  for(let n=0;n<3;n++)await runner.tick();
+  const checked=await runner.tools.run_status.call({runId:started.id});
+  assert.deepEqual(dispatched,['start','rev']);
+  assert.notEqual(checked.phase,'awaiting_acceptance');
+  assert.ok(checked.paused || checked.phase==='develop');
 
-  const pkt = await runner.tools.acceptance_packet.call({ runId: started.id });
-  assert.equal(pkt.cases.find(c => c.id === 'c1').status, 'PASS');
-  assert.equal(pkt.cases.find(c => c.id === 'c2').status, 'BLOCK');
-
-  assert.throws(()=>runner.tools.accept_candidate.call({runId:started.id,candidateSha,acceptanceKey:pkt.acceptanceKey,action:'local'}),/豁免/);
-  const accepted = await runner.tools.accept_candidate.call({
-    waiveBlocks: true,
-    runId: started.id,
-    candidateSha,
-    acceptanceKey: pkt.acceptanceKey,
-    action: 'local'
-  });
-  assert.equal(accepted.phase, 'complete');
-  assert.equal(accepted.decision.action, 'local');
 });
 
-test('session run halts at test phase when any case is FAIL', async (t) => {
+test('session run halts before dispatch when any case is FAIL', async (t) => {
   const { runner, baseSha } = makeRunnerFixture(t);
   const started = await runner.tools.start_session_run.call({ draftId: 'd1', version: 1 });
   await runner.tools.record_session_task.call({
@@ -182,7 +189,7 @@ test('session run halts at test phase when any case is FAIL', async (t) => {
       { id: 'c2', status: 'BLOCK', summary: '无法构造异常' }
     ]
   });
-  assert.equal(failed.phase, 'test');
+  assert.equal(failed.phase, 'develop');
   assert.equal(failed.paused, true);
   assert.match(failed.hold.message, /按钮无响应/);
   assert.ok(failed.events.some(e => e.kind === 'SESSION_TEST_FAILED'));
@@ -292,4 +299,13 @@ test('a pre-upgrade local-only record accepts a PR mode change without relaxing 
   assert.equal(result.decision.action,'local');
   assert.equal(result.pr,undefined);
   assert.equal(config.release.prMode,'ready_pr');
+});
+
+test('digest reports missing checks and does not count historical self-approval',()=>{
+  const digest=require('../delivery/runners/digest.cjs').buildRunDigest({
+    id:'old',sessionMode:true,requiredChecks:['qa','review','build'],
+    evidence:[{check:'build',status:'PASS'},{check:'review',status:'PASS',summary:'本地自检'}]
+  });
+  assert.equal(digest.checksPassed,0);
+  assert.equal(digest.checksTotal,3);
 });

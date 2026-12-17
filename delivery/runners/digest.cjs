@@ -39,7 +39,14 @@ function buildRunDigest(run, config = {}) {
   }
 
   const checks = run?.evidence || run?.checks || [];
-  const passedChecks = checks.filter((c) => c.status === 'PASS').length;
+  const scheduled = new Set(run.requiredChecks || checks.map(row=>row.check));
+  const verified = [...scheduled].filter(name=>{
+    const rows=checks.filter(row=>row.check===name);
+    if(rows.length!==1 || rows[0].status!=='PASS')return false;
+    if(['qa','review'].includes(name))return !!rows[0].agent && rows[0].context?.mode==='fresh';
+    return !run.sessionMode || !!run.manual;
+  });
+  const passedChecks = verified.length;
   const failedChecks = checks.filter((c) => c.status === 'FAIL').length;
 
   const modelHint = run?.agent || config?.defaultAgent || '';
@@ -48,7 +55,7 @@ function buildRunDigest(run, config = {}) {
   const status = run?.phase || run?.status || 'UNKNOWN';
   const usage = costSummary.source==='unknown'||!costSummary.total ? 'usage unknown'
     : (costSummary.source==='partial'?'partial ':'') + costSummary.total+' tok (~$'+costSummary.estimatedUsd+')';
-  const headline = `${status} · round ${run?.round ?? 0} · tasks ${doneTasks}/${tasks.length}${failedTasks ? ` (${failedTasks} failed)` : ''} · checks ${passedChecks}/${checks.length}${failedChecks ? ` (${failedChecks} failed)` : ''} · ${usage}`;
+  const headline = `${status} · round ${run?.round ?? 0} · tasks ${doneTasks}/${tasks.length}${failedTasks ? ` (${failedTasks} failed)` : ''} · checks ${passedChecks}/${scheduled.size}${failedChecks ? ` (${failedChecks} failed)` : ''} · ${usage}`;
 
   return {
     runId: run?.id || null,
@@ -58,7 +65,7 @@ function buildRunDigest(run, config = {}) {
     tasksDone: doneTasks,
     tasksTotal: tasks.length,
     checksPassed: passedChecks,
-    checksTotal: checks.length,
+    checksTotal: scheduled.size,
     blockers,
     fingerprints:run?.hold?.signatures || [],
     blockedCases:require('../gates.cjs').blocks(run).map(row=>row.id),

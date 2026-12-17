@@ -112,7 +112,7 @@ function workspaceTools(registry){
         if(args.parent)guardRefs([{...args.parent,kind:'design'}]);
         return p.call('search_brief_resources',{...args,projectOnly:true});
       }),
-    read_reference:scoped('sourceId reads document or design rows. Optional design detail: summary, region/crop (+node), delta (+compareSourceId), metrics, ir/svg/starter. Otherwise name + rowId. Continue at next offset.',
+    read_reference:scoped('sourceId reads document or design rows. Optional design detail: image (PNG), summary, region/crop (+node), delta (+compareSourceId), metrics, ir/svg/starter. Otherwise name + rowId. Continue at next offset.',
       {briefId:string,version:integer,sourceId:string,name:string,rowId:string,offset:integer,detail:string,node:string,compareSourceId:string},['briefId','version'],
       (p,{sourceId,briefId,version,offset,...args})=>sourceId?p.call('read_brief_source',{briefId,version,sourceId,offset,...args}):p.call('read_brief_section',{briefId,version,offset,...args})),
     design_turn:scoped('Append a user turn. Pass answered with exact resolved questions from this version to remove only those. Pass decisions only to replace the complete confirmed list after explicit user confirmation. Use references, files, or workspace filePaths to supplement.',
@@ -138,9 +138,9 @@ function workspaceTools(registry){
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
         return describe?p.schema(action):p.call(action,input);
       }),
-    setup_project:tool('自动识别本地 Git 仓库并接入 DevBaton，无需手写 YAML / Auto-detect a local Git repository and onboard into DevBaton without YAML.',
+    setup_project:tool('预览本地 Git 接入。如返回 migration，用户确认后带 migrationDigest 和 apply:true 复制资产并保留原件 / Auto-detect a local Git repository and onboard into DevBaton without YAML.',
       object({
-        directory:string,id:string,label:string,prUrl:string,repository:string,target:string,
+        directory:string,id:string,label:string,migrationDigest:string,prUrl:string,repository:string,target:string,
         profile:{type:'string',enum:['local','delivery']},apply:{type:'boolean'},start:{type:'boolean'}
       },['directory']),
       args=>require('../project-auto.cjs').onboardProject(registry,args)),

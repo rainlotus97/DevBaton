@@ -1,0 +1,77 @@
+import type {DraftDoc,PipelineStage,RunDetail,UsageRow} from '../types';
+import {bi,labelUnitState} from '../lib/i18n';
+
+export function verifiedEvidence(run:RunDetail|null|undefined, name:string) {
+  if(!run) return;
+  const row=run.evidence?.findLast(e=>e.check===name);
+  // Old session submissions contained generated PASS rows, with no runner jobs.
+  if(row?.status==='PASS' && ((['review','qa'].includes(name) && (!row.agent || row.context?.mode!=='fresh'))
+    || (run.sessionMode && !run.manual && !row.agent))) return;
+  return row;
+}
+
+function Usage({row}:{row?:UsageRow}) {
+  return <span className="wb-sub">{row?.hasUsage ? (row.total ?? 0).toLocaleString()+' Token' : bi('Token 未上报','Token usage unavailable')}
+    {row?.hasUsage && !!row.unknownAttempts && bi(` · 另有 ${row.unknownAttempts} 次未上报`,` · ${row.unknownAttempts} unreported`)}
+    {!!row?.promptBytes && bi(` · 提示词 ${row.promptBytes.toLocaleString()} 字节`,` · Prompt ${row.promptBytes.toLocaleString()} bytes`)}</span>;
+}
+
+export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:RunDetail|null;draft?:DraftDoc|null;close:()=>void}) {
+  const key=stage.key, checks=stage.checks||[];
+  const plan=run ? run.planBehaviors || run.manual?.steps : draft?.behaviors;
+  const tasks=run ? run.tasks : draft?.tasks;
+  const scope=run?.testOnly || run?.profile==='candidate';
+  const active=Object.values(run?.jobs||{}).filter(job=>key==='develop'?job.stage==='implement' && job.unit:
+    key==='integrate'?job.stage==='implement' && !job.unit:key==='review'?job.stage==='review':checks.length && job.stage==='test');
+  const role=key==='review'?'review':key==='develop'?'developer':checks.includes('qa')?'qa':undefined;
+  return <section className="db-stage-details" data-testid={'stage.detail.'+key} aria-label={stage.label}>
+    <header><strong>{stage.label} · {stage.sublabel}</strong>
+      {role && <Usage row={run?.tokenSummary?.byStage?.[role]}/>}
+      <button type="button" className="subtle" onClick={close}>{bi('收起','Collapse')}</button></header>
+    {active.map((job,i)=><p key={i}>{job.unit||job.stage} · {job.state||job.status} {job.tools?.at(-1)?.name} {job.error}</p>)}
+    {run?.hold?.message && <p>{run.hold.message}</p>}
+    {key==='plan' && <>
+      {run?.draftId && <small>{bi('关联草案','Draft')} v{run.draftVersion} · {run.draftId}</small>}
+      {scope && <p>{bi('仅验证所选用例，不执行开发与交付。','Test only. No development or delivery.')}</p>}
+      {!scope && !plan?.length && <p>{bi('未取得本次需求明细，不能确认需求覆盖。','No requirement details available for this run.')}</p>}
+      {plan?.map(b=><article key={b.id}><strong>{b.id} · {b.requirement}</strong><p>{b.flow}</p>
+        <small>{bi('关联用例','Cases')} · {b.cases?.join(', ') || bi('未关联','None')}</small></article>)}
+      {scope && run?.caseExpectations?.map(c=><article key={c.id}>{c.id} · {c.expected}</article>)}
+    </>}
+    {(key==='develop'||key==='integrate') && <>
+      {!tasks?.length && <p>{bi('没有任务明细','No task records')}</p>}
+      {tasks?.map(task=>{
+        const unit=run?.units?.[task.id];
+        const recent=unit?.attempts?.at(-1);
+        const event=run?.events?.findLast(e=>e.data?.unit===task.id && e.data.summary);
+        const agent=unit?.agent||recent?.agent||task.agent;
+        return <article key={task.id}><strong>{task.id} · {task.title} · {labelUnitState(unit?.state||'NOT_RUN')}</strong>
+          <p>{agent && agent+' · '}{bi('尝试','Attempts')} {unit?.attempts?.length||0} · <Usage row={run?.tokenSummary?.byUnit?.[task.id]}/></p>
+          <p>{recent?.result?.summary||event?.data?.summary||recent?.reason}</p>
+          <small>{task.paths?.join(', ')} {unit?.commit?.slice(0,10)} {task.dependsOn?.length ? bi('前置','Depends on')+' '+task.dependsOn.join(', '):null}</small></article>;
+      })}
+    </>}
+    {checks.map(name=>{
+      const row=run && verifiedEvidence(run,name);
+      const base=run?.preflightEvidence?.findLast(e=>e.check===name);
+      const self=run?.evidence?.some(e=>e.check===name) && !row;
+      return <article key={name}>
+        <strong>{name} · {self ? bi('仅自报，缺少独立执行证据','Unverified self-report') : labelUnitState(row?.status||'NOT_RUN')}</strong>
+        {!row && !self && name==='review' && <p>{run?.manual?.localOnly ? bi('本地人工核验未执行独立评审。','Local verification did not run independent review.') :
+          run?.phase==='review' ? bi('等待独立评审返回结论和日志。','Awaiting review verdict and log.') :
+          bi('本次没有评审结果。评审在前置检查通过后执行。','No verdict. Review follows prerequisite checks.')}</p>}
+        {base && <p>{bi('基线','Baseline')} · {base.status} · {base.summary}</p>}
+        <p>{row?.agent} {row?.candidateSha?.slice(0,10)} {row?.summary}</p>
+        {row?.findings?.map((f,i)=><p key={i}>{f.severity} {f.path} {f.line} · {f.summary}</p>)}
+        {run?.caseExpectations?.filter(c=>c.check===name).map(c=>{
+          const result=row?.cases?.find(item=>item.id===c.id);
+          return <p key={c.id}>{c.id} · {c.expected} → {result?.status||bi('未执行','Not run')} {result?.summary}</p>;
+        })}
+      </article>;
+    })}
+    {key==='release' && <p>{run?.candidateSha && run.candidateSha.slice(0,10)+' · '}{run?.manual?.localOnly
+      ? bi('仅本地人工核验，不包含独立评审或远程发布。','Local verification without independent review or publishing.')
+      : !run?.requiredChecks?.includes('review') ? bi('本次计划未要求独立评审。','Independent review was not required.')
+      : bi('独立评审','Independent review')+' · '+(verifiedEvidence(run,'review')?.status||bi('缺少证据','Missing evidence'))}</p>}
+  </section>;
+}

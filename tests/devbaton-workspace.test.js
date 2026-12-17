@@ -414,3 +414,78 @@ test('plan loads a pinned run graph, checks, returns and PR without exposing raw
   assert.doesNotMatch(await page.innerText('#planContent .wb-col'),/已创建 PR|自动打回/);
   assert.ok(calls.every(name=>['list_drafts','list_briefs','list_runs','get_draft','run_status'].includes(name)));
 });
+
+test('connect from a temporary project previews that project, upgrades and reopens the copied task',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'db-connect-'));
+  const file=path.join(root,'registry.json');
+  const directory=path.join(root,'new-repo');
+  const child=require('node:child_process');
+  const git=args=>child.execFileSync('git',args,{cwd:directory,stdio:'pipe'});
+  fs.mkdirSync(directory);
+  fs.writeFileSync(file,'{"projects":[]}');
+  const registry=projects(file);
+  const old=await registry.resolve(registry.manage({action:'create',label:'临时订单'}).project.id);
+  registry.bindings.set({directory,projectId:old.id});
+  git(['init','-b','main']);
+  git(['-c','user.name=test','-c','user.email=test@example.org','commit','--allow-empty','-m','initialize']);
+  assert.throws(()=>registry.bindings.match(directory),/失效/);
+  registry.tasks.call(old,{action:'create',note:'订单号必填'});
+  const server=bridge(registry,0);
+  await once(server,'listening');
+  t.after(()=>{
+    server.closeAllConnections();server.close();
+    const config=path.join(registry.managedDir,'new-repo','project.json');
+    if(fs.existsSync(config))child.execFileSync(process.execPath,['delivery/cli.cjs','down','-c',config],{stdio:'pipe',timeout:20000});
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1260,height:850}});
+  page.setDefaultTimeout(9000);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?view=home&projectId='+old.id);
+  await page.click('#homeConnectRepo');
+  await page.waitForSelector('#onboardRepo');
+  assert.equal(await page.inputValue('#sourceProject'),old.id);
+  await page.fill('#directory',directory);
+  await page.click('#onboardRepo');
+  await page.locator('#migrationPreview').filter({hasText:'1 项任务'}).waitFor();
+  assert.match(await page.innerText('#migrationPreview'),/Git 身份已变化/);
+  assert.equal(registry.registeredConfigs().length,0);
+  await page.click('#onboardRepo');
+  await page.waitForURL(/projectId=new-repo/,{timeout:30000});
+  await page.locator('#homeContent').filter({hasText:'订单号必填'}).waitFor();
+  const current=await registry.resolve('new-repo');
+  assert.deepEqual(registry.tasks.exportSnapshot(current),registry.tasks.exportSnapshot(old));
+  assert.equal(current.info.requiredChecks.includes('build'),false);
+  assert.equal(current.info.requiredChecks.includes('review'),true);
+});
+
+test('stage selection shows frozen inputs, scoped findings and reported usage without crediting self checks',async t=>{
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:900,height:650}});
+  page.setDefaultTimeout(4000);
+  const code=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {PipelineGraph,buildPipelineStages} from './web/src/components/PipelineGraph';
+    const run={id:'r',draftId:'d',phase:'complete',sessionMode:true,
+      planBehaviors:[{id:'buy',requirement:'检查订单号'}],
+      tasks:[{id:'t',title:'保存订单'}],units:{t:{state:'PASS'}},
+      tokenSummary:{byStage:{developer:{total:1250,hasUsage:true}}},
+      requiredChecks:['build','functional','review'],evidence:[{check:'review',status:'PASS',summary:'仅自检'}],
+      caseExpectations:[{check:'functional',id:'c',expected:'订单已保存'}]};
+    function Graph(){
+      const [selectedStage,onSelectStage]=React.useState();
+      return <PipelineGraph run={run} title="test" stages={buildPipelineStages(run)} selectedStage={selectedStage} onSelectStage={onSelectStage}/>;
+    }
+    createRoot(document.body).render(<Graph/>);`},bundle:true,write:false,jsx:'automatic',platform:'browser',define:{'process.env.NODE_ENV':'"production"'}});
+  await page.addScriptTag({content:code.outputFiles[0].text});
+  for(const [name,pattern] of Object.entries({plan:/检查订单号/,develop:/1,?250 Token/,quality:/build/,test:/订单已保存/,review:/仅自检|仅自报/})){
+    await page.locator('[data-stage="'+name+'"]').click();
+    const detail=page.getByTestId('stage.detail.'+name);
+    assert.match(await detail.innerText(),pattern);
+    assert.equal(await page.locator('.db-stage-details').count(),1);
+    if(name==='quality')assert.doesNotMatch(await detail.innerText(),/订单已保存/);
+  }
+});

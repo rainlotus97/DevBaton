@@ -373,7 +373,11 @@ function setup(data){
     button.onclick=()=>openPanel({chooseProject:true,projectId:p.id});
     $('boundChoices').append(button);
   }
-  $('openBindings').hidden=embedded||pairedKey!==null||projects.some(p=>p.preview);
+  $('openBindings').hidden=embedded||pairedKey!==null;
+  if(projects.some(p=>p.preview)){
+    $('newWorkflow').disabled=$('newBinding').disabled=true;
+    $('bindingChoices').hidden=true;
+  }
   const active=chooseBound?null:projects.find(p=>p.id===scoped)||(projects.length===1?projects[0]:null);
   if(!mode&&canWorkbench(active))mode='workbench';
   if(focused&&embedded&&data.workflowUrl){
@@ -517,7 +521,7 @@ async function browse(start=0){
     grid.classList.toggle('list',!design);
     grid.replaceChildren();
     if(!data.items.length){
-      const tips={design:'还没有设计稿\n'+$('capture').title,document:'可添加 PDF、DOCX 或文本文件',case:'当前项目暂无可引用用例'};
+      const tips={design:'还没有设计稿\n'+$('capture').title,document:'可添加 PNG、HTML、CSS、PDF、DOCX 或文本文件',case:'当前项目暂无可引用用例'};
       grid.append(element('div',data.warnings?.[0]||(query||design&&collection?'没有匹配项':tips[kind]),'empty'));
       return;
     }

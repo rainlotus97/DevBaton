@@ -41,6 +41,7 @@ function resources({config,blobs,service,read,importComponent,irSource,db,owner,
       usage.svgBytes += source.svgBytes ?? (files.svg ? blobs.get(files.svg).length : 0);
       usage.irBytes += source.irBytes ?? blobs.get(files.ir).length;
     }
+    usage.sources+=sourcesOf(item).filter(s=>!s.root && /\.png$/i.test(s.name)).length;
     const rows = db.prepare(`SELECT detail,sum(reads) n,sum(text_bytes) t,sum(image_bytes) i,sum(cache_hits) h
       FROM design_reads WHERE owner=? AND brief=? GROUP BY detail`).all(owner, item.briefId);
     for (const row of rows) {
@@ -53,7 +54,7 @@ function resources({config,blobs,service,read,importComponent,irSource,db,owner,
   }
 
   function recordRead(item, source, detail, text, imageBytes = 0, cacheHit = false) {
-    if (config.v3?.usage?.enabled === false || !source.root) return;
+    if (config.v3?.usage?.enabled === false || (!source.root && !/\.png$/i.test(source.name))) return;
     record.run(owner, item.briefId, source.id, source.raw.sha256, detail,
       Buffer.byteLength(text || ''), imageBytes, Number(cacheHit));
   }

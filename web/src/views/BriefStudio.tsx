@@ -56,12 +56,15 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const [loading, setLoading] = useState(Boolean(briefId));
   const [brief, setBrief] = useState<BriefDetail | null>(null);
   const [usage,setUsage]=useState<DesignUsage>();
+  const [extra, setExtra] = useState<File[]>([]);
+  const [image,setImage]=useState<{key:string;url:string}>();
   const [reply, setReply] = useState('');
   const [activeTab, setActiveTab] = useState<'chat' | 'plan'>('chat');
   const [sseLive, setSseLive] = useState(false);
   const [sseTools, setSseTools] = useState<Array<{ name?: string; status?: string }>>([]);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  useEffect(()=>{setExtra([]);setImage(undefined);setReply('');},[project.id,briefId]);
   useEffect(() => {
     if (!briefId) {
       setLoading(false);
@@ -169,12 +172,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             >
               <IconUpload />
               <strong>{bi('拖入或选择文档', 'Drop or choose documents')}</strong>
-              <small>PDF · DOCX · Markdown · JSON · YAML</small>
+              <small>PNG · HTML · CSS · PDF · DOCX · Markdown · JSON · YAML</small>
               <input
                 type="file"
                 multiple
                 hidden
-                accept=".pdf,.docx,.md,.txt,.csv,.yaml,.yml,.json"
+                accept=".pdf,.docx,.md,.txt,.csv,.yaml,.yml,.json,.png,.html,.htm,.css"
                 onChange={(e) => {
                   appendFiles(e.target.files);
                   e.target.value = '';
@@ -270,28 +273,38 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   if (!brief) return <div className="wb-card"><p className="wb-sub">{status || bi('未找到需求记录', 'Brief not found')}</p></div>;
 
   const noteText = typeof brief.note === 'string' ? brief.note : brief.original?.note;
-  const sources = brief.original?.sources || [];
+  const sources = [...(brief.original?.sources || brief.sources || []),...(brief.supplements||[]),...(brief.addedDesigns||[])];
+  const imageKey=JSON.stringify([project.id,brief.briefId,brief.version]);
+  const previewImage=async(sourceId?:string)=>{
+    try {
+      const result=await deps.call('read_reference',{projectId:project.id,briefId:brief.briefId,version:brief.version,sourceId,detail:'image'});
+      if(result?.type==='image/png')setImage({key:imageKey,url:'data:image/png;base64,'+result.base64});
+    } catch(e){setStatus(String(e));}
+  };
   const components = brief.original?.components || [];
 
   const handleSaveReply = async () => {
-    if (!reply.trim()) return;
+    if (!reply.trim()&&!extra.length) return;
     setSubmitting(true);
     setStatus(bi('保存中…', 'Saving…'));
     try {
+      const files=await Promise.all(extra.map(encodeFile));
+      const message=reply.trim()||bi('补充设计资料','Added design references');
       if (inbox) {
         await deps.call('design_turn', {
           projectId: project.id,
           briefId: brief.briefId,
           version: brief.version,
-          message: reply.trim()
+          message, files
         });
       } else {
         await deps.wf.invoke(project.id, 'brief_turn', {
           briefId: brief.briefId,
           version: brief.version,
-          message: reply.trim()
+          message, files
         });
       }
+      setExtra([]);
       setReply('');
       setSubmitting(false);
       setReloadNonce((n) => n + 1);
@@ -346,7 +359,8 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
           {noteText && <pre className="wb-pre" style={{ marginTop: 0 }}>{noteText}</pre>}
           {(sources.length > 0 || components.length > 0) && (
             <div className="wb-actions">
-              {sources.map((s, i) => (
+              {sources.filter(s=>!components.some(c=>c.id===s.id)).map((s, i) => /\.png$/i.test(s.name||'') ?
+                <button key={s.id} type="button" onClick={()=>previewImage(s.id)}>{s.name} ↗</button> : (
                 <span key={`s-${i}`} className="db-badge neutral">{s.name || s.id || 'doc'}</span>
               ))}
               {components.map((c, i) => (
@@ -354,6 +368,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               ))}
             </div>
           )}
+          {image?.key===imageKey&&<div><button onClick={()=>setImage(undefined)}>{bi('收起原图','Hide image')}</button><img src={image.url} style={{width:'100%'}} alt={bi('原始设计','Original design')}/></div>}
           {usage&&<DesignSummary usage={usage}/>}
           {brief.decisions && brief.decisions.length > 0 && (
             <details className="wb-details" open>
@@ -499,6 +514,9 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             onChange={(e) => setReply(e.target.value)}
           />
           <div className="wb-actions">
+            <label className="wb-sub">{extra.length ? extra.map(f=>f.name).join(', '):bi('＋ 补充附件','＋ Attach files')}
+              <input hidden type="file" multiple accept=".png,.html,.htm,.css,.pdf,.docx,.md,.txt,.json" onChange={e=>setExtra(Array.from(e.target.files||[]))}/>
+            </label>
             <button type="button" disabled={submitting} onClick={handleSaveReply}>
               {bi('保存补充', 'Save Reply')}
             </button>

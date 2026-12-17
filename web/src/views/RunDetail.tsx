@@ -15,6 +15,7 @@ import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips } from '../components/CardPrimitives';
 import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { TestEvidence,readAttachment } from '../components/TestEvidence';
+import { verifiedEvidence } from '../components/StageDetails';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
 
 type Decision = 'archive' | 'publish' | 'close' | 'retest';
@@ -324,7 +325,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
           (decision.action==='publish'||decision.action==='archive')&&waiveBlocks&&bi('含环境豁免','Includes waiver')].filter(Boolean).join(' · ')}
         onCancel={()=>setDecision(undefined)} onApprove={approve}/>}
 
-      <PipelineGraph
+      <PipelineGraph run={run}
         title={run.title || run.id}
         statusLabel={runDisplayStatus(run)}
         statusTone={tone}
@@ -442,13 +443,14 @@ export const RunDetail: React.FC<RunDetailProps> = ({
             <div className="wb-col">
               {run.manual?.localOnly && <p role="status">{run.phase==='test'?'正在执行当前提交的自动检查。':'本地核验仅执行自动检查。'} 独立 QA 与评审需另行执行。</p>}
               {(run.requiredChecks || []).map((checkName) => {
-                const latest = [...(run.evidence || [])].reverse().find((e) => e.check === checkName);
+                const latest = verifiedEvidence(run, checkName);
+                const selfReport = !latest && run.evidence?.findLast(e=>e.check===checkName);
                 return (
                   <div key={checkName} className="wb-details">
                     <div className="wb-card-head">
                       <strong>{labelCheck(checkName, info)}</strong>
                       <span className={`db-badge ${latest?.status === 'PASS' ? 'green' : latest?.status === 'FAIL' ? 'red' : 'neutral'}`}>
-                        {labelUnitState(latest?.status || 'NOT_RUN')}
+                        {selfReport ? bi('仅自报 · 未核实','Unverified self-report') : labelUnitState(latest?.status || 'NOT_RUN')}
                       </span>
                     </div>
                     {latest?.summary && <p className="wb-sub" style={{ margin: '6px 0 0' }}>{latest.summary}</p>}

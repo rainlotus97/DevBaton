@@ -1208,3 +1208,10 @@ dialog.db-replay[open] {
   .asset-detail { max-height:none; }
   .asset-message { flex-basis:100%; }
 }
+
+.db-stage-details { border-top:1px solid var(--line); padding:10px 16px; max-height:min(28vh,300px); overflow:auto; overflow-wrap:anywhere; font-size:13px; line-height:1.55 }
+.db-stage-details > header { display:flex; flex-wrap:wrap; align-items:center; gap:10px }
+.db-stage-details header button { margin-inline-start:auto }
+.db-stage-details article { display:block; border-top:1px solid var(--line); margin-top:8px; padding-top:8px }
+.db-stage-details p { margin:3px 0; white-space:pre-wrap }
+.db-stage-details small { color:var(--muted) }

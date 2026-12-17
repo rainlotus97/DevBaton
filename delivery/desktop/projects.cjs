@@ -158,10 +158,16 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     requireThat(!all.has(id)&&![...all.values()].some(row=>row.file===resolved),'项目代号或配置文件已存在');
     const current=fs.existsSync(managedFile)?JSON.parse(fs.readFileSync(managedFile,'utf8')):{projects:[]};
     const next={projects:[...(current.projects||[]).filter(p=>p.id!==id),{id,label:label.trim(),config:path.relative(root,resolved)||resolved}]};
-    writeAtomic(managedFile,JSON.stringify(next,null,2)+'\n');
-    refreshManaged();
     const cfg=parseConfig(resolved);
-    if(cfg.repo)bindings.set({directory:cfg.repo,projectId:id});
+    writeAtomic(managedFile,JSON.stringify(next,null,2)+'\n');
+    try {
+      refreshManaged();
+      if(cfg.repo)bindings.set({directory:cfg.repo,projectId:id});
+    } catch(error) {
+      writeAtomic(managedFile,JSON.stringify(current,null,2)+'\n');
+      refreshManaged();
+      throw error;
+    }
     return {id,label:label.trim(),file:resolved,repo:cfg.repo};
   }
   function registeredConfigs(){

@@ -84,6 +84,7 @@ async function localBrief(db,owner,blobs,name,args) {
   if(name==='read_brief_source'){
     const source=[...item.original.sources,...item.added].find(s=>s.id===args.sourceId);
     requireThat(source,'找不到指定资料');
+    if(args.detail==='image')return require('../planning.cjs').readImage(source,blobs);
     return slice(blobs.get(source.ref).toString(),args.offset);
   }
   if(name==='read_brief_section'){

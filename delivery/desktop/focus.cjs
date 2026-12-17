@@ -74,7 +74,7 @@ function focusedTools(registry,shared,origin,initial,options={}){
     return workspaceTools({
       tasks:registry.tasks, root:registry.root, managedDir:registry.managedDir,
       registerManaged:registry.registerManaged,registeredConfigs:registry.registeredConfigs,
-      bindings:registry.bindings,
+      bindings:registry.bindings,isInbox:registry.isInbox,
       async list(){
         check(registry,scope);
         const result=await registry.list(scope.projectId);

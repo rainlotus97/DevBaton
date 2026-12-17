@@ -74,6 +74,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
       title: baseline.title, tasks: baseline.tasks, promptHistory: history, tokenSummary, costSummary, digest,
+      planBehaviors: (baseline.behaviors || []).map(({id,requirement,flow,cases})=>({id,requirement,flow,cases})),
       caseExpectations: baseline.cases.map(({ id, expected, check, owner, steps }) => ({ id, expected, check, owner, ...(run.manual && steps?.[0]?.action==='go' && {path:steps[0].path}) })),
       events: db.prepare(
       'SELECT seq,at,kind,data FROM events WHERE run=? ORDER BY seq DESC LIMIT 100').all(run.id).reverse()
@@ -494,7 +495,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       releasePreview: run.profile === 'delivery' ? require('./release-policy.cjs').previewRelease(config,run) : undefined,
       acceptanceKey: acceptanceKey(run), round: run.round, target: run.target, repository: run.repository,
       blocks:gates.blocks(run),prMode:config.release?.prMode||config.github?.prMode||'draft_pr',
-      actions: !run.sessionMode && run.profile === 'delivery' && (!gates.blocks(run).length || config.v3?.testing.block.allowReviewRequest!==false) ? ['local', 'draft_pr'] : ['local'],
+      actions: !run.sessionMode && !run.legacyLocalOnly && run.profile === 'delivery' && (!gates.blocks(run).length || config.v3?.testing.block.allowReviewRequest!==false) ? ['local', 'draft_pr'] : ['local'],
       behaviors: run.baseline.behaviors.map(({ id, requirement, flow, cases }) => ({ id, requirement, flow, cases })),
       cases: run.baseline.cases.map(({ id, expected, owner, check }) => ({
         id, expected, owner, check, status: rows.find(item => item.id === id)?.status || 'NOT_RUN'
@@ -508,7 +509,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     requireThat(run.phase === 'awaiting_acceptance' && !Object.keys(run.jobs).length, 'Candidate is not awaiting acceptance');
     requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
     requireThat(run.candidateSha === args.candidateSha && args.acceptanceKey === acceptanceKey(run), 'Stale candidate or evidence');
-    if (!run.sessionMode) requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence');
+    requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence: 请重新执行检查与独立评审');
   }
 
   function canRetest(run) {

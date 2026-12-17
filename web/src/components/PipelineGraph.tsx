@@ -1,3 +1,4 @@
+import { StageDetails, verifiedEvidence } from './StageDetails';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { BadgeTone, DraftDoc, PipelineStage, PipelineStageKey, ProjectInfo, RunDetail, StageState } from '../types';
 import { platformBadge } from '../types';
@@ -13,6 +14,8 @@ interface WireSegment {
 }
 
 export interface PipelineGraphProps {
+  run?: RunDetail | null;
+  draft?: DraftDoc | null;
   title: string;
   statusLabel: string;
   statusTone?: BadgeTone;
@@ -64,13 +67,18 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
       failed: bi('未通过','Failed'), pending: closed ? bi('已终止','Closed') : run?.simulation ? bi('未演练','Not simulated') : bi('等待中','Pending') };
     stages.push({ key, label, state, tone, icon, sublabel: sublabel || text[state], col, row: 1 });
   }
-  add('plan', only ? bi('测试范围','Test scope') : bi('需求计划','Requirements'), 'passed', 'blue', 'draft', '', bi('已确认','Confirmed'));
+  const hasPlan = Boolean(run.draftId);
+  add('plan', only ? bi('测试范围','Test scope') : bi('需求计划','Requirements'),
+    only || hasPlan ? 'passed' : 'pending', 'blue', 'draft', '',
+    only ? bi('仅测试','Test only') : hasPlan ? bi('已关联','Linked') : bi('无关联计划','No linked plan'));
   col++;
   if (!only) {
     const units = Object.values(run.units || {});
     const done = units.length > 0 && units.every(u => u.state === 'PASS');
-    add('develop', bi('开发','Implement'), done ? 'passed' : stateAt('develop'), 'purple', 'code', bi('开发中','Coding'),
-      run.phase === 'preflight' && !closed ? bi('准备检查','Preflight') : undefined);
+    const devState = stateAt('develop');
+    const missing = !done && devState === 'passed';
+    add('develop', bi('开发','Implement'), done ? 'passed' : missing ? 'pending' : devState, 'purple', 'code', bi('开发中','Coding'),
+      missing ? bi('缺少完成记录','No completion record') : run.phase === 'preflight' && !closed && !done ? bi('准备检查','Preflight') : undefined);
     col++;
     if (!run.sessionMode && (run.phase === 'integrate' || (run.tasks?.length || 0) > 1)) {
       add('integrate', bi('集成','Integration'), stateAt('integrate'), 'purple', 'branch', bi('集成中','Integrating'),
@@ -96,7 +104,7 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
   let row = 0;
   // Reaching manual acceptance says nothing about checks that never ran.
   function checkState(names: string[], name: 'test' | 'review'): StageState {
-    const results = names.map(check => run?.evidence?.findLast(e => e.check === check)?.status);
+    const results = names.map(check => verifiedEvidence(run,check)?.status);
     if (results.some(s => s === 'FAIL' || s === 'INVALID')) return 'failed';
     if (results.some(s => s === 'BLOCK' || s === 'UNAVAILABLE')) return 'blocked';
     if (results.every(s => s === 'PASS')) return 'passed';
@@ -114,14 +122,18 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
       : key === 'test' ? bi('功能测试','Functional tests')
       : names.length === 1 && names[0] === 'build' ? bi('构建','Build') : bi('质量检查','Quality checks');
     add(key, label, stage, key === 'quality' ? 'amber' : 'teal', key === 'quality' ? 'shield' : 'screen', bi('验证中','Testing'), missingLabel(stage, names));
+    stages[stages.length - 1].checks = names;
     stages[stages.length - 1].row = ++row;
   }
   const checksCol = col;
   if (row) col++;
   if (required.includes('review')) {
-    const stage = checkState(['review'], 'review');
+    const verdict = run.evidence?.findLast(e => e.check === 'review');
+    const selfReported = verdict?.status === 'PASS' && !verifiedEvidence(run,'review');
+    const stage = selfReported ? 'pending' : checkState(['review'], 'review');
     add('review', bi('独立评审','Independent review'), stage,
-      'sky', 'eye', bi('评审中','Reviewing'), missingLabel(stage, ['review']));
+      'sky', 'eye', bi('评审中','Reviewing'), selfReported ? bi('仅自检','Self-check only') : missingLabel(stage, ['review']));
+    stages[stages.length - 1].checks = ['review'];
     col++;
   }
   if (!only) {
@@ -145,10 +157,13 @@ export const PipelineGraph: React.FC<PipelineGraphProps> = ({
   actionLabel,
   onAction,
   stages,
-  selectedStage,
+  run, draft, selectedStage,
   onSelectStage,
   testId
 }) => {
+  const [opened, setOpened] = useState<string>();
+  const identity = run?.id || draft?.origin?.briefId || draft?.title || '';
+  const detail = stages.find(s=>opened===identity+'#'+s.key && s.key===selectedStage);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const buttonRefs = useRef<Partial<Record<PipelineStageKey, HTMLButtonElement | null>>>({});
   const [wires, setWires] = useState<WireSegment[]>([]);
@@ -280,7 +295,11 @@ export const PipelineGraph: React.FC<PipelineGraphProps> = ({
                 gridColumn: stage.col,
                 gridRow: stage.rowSpan ? `${stage.row} / span ${stage.rowSpan}` : stage.row
               }}
-              onClick={() => onSelectStage?.(stage.key)}
+              aria-expanded={detail?.key===stage.key}
+              onClick={() => {
+                setOpened(identity+'#'+stage.key);
+                onSelectStage?.(stage.key);
+              }}
             >
               <span className="db-station-symbol">
                 <StageIcon kind={stage.icon} />
@@ -293,6 +312,7 @@ export const PipelineGraph: React.FC<PipelineGraphProps> = ({
           );
         })}
       </div>
+      {detail && <StageDetails key={opened} stage={detail} run={run} draft={draft} close={()=>setOpened(undefined)}/>}
     </section>
   );
 };

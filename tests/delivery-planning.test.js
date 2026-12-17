@@ -313,3 +313,39 @@ test('required IR/SR metadata survives library hydration without replacing appro
   assert.deepEqual(draft.cases[0].steps,steps);
   assert.equal(draft.cases[0].expected,expected);
 });
+
+test('PNG is opt-in and metered, unstyled HTML and CSS remain inert sources',async t=>{
+  const {call}=await setup(t);
+  const {encodePng}=require('../packages/verifier/png-diff.js');
+  const png=encodePng(4,3,Buffer.alloc(48,255)).toString('base64');
+  const files=[{name:'screen.PNG',base64:png},{name:'widget.html',text:'<button>打开</button><script>alert(1)</script>'},
+    {name:'widget.css',text:'button{color:red}'}];
+  const item=await call('create_brief',{input:{files}});
+  const context=await call('brief_context',key(item));
+  assert.match(context.sources[0].preview,/4 × 3/);
+  assert.match(context.sources[1].preview,/不设像素基准/);
+  assert.match(context.sources[2].preview,/选择器/);
+  assert.ok(!JSON.stringify(context).includes(png));
+  const result=await call('read_brief_source',{...key(item),sourceId:'doc1',detail:'image'});
+  assert.equal(result.base64,png);
+  const updated=await call('brief_context',key(item));
+  assert.equal(updated.designUsage.imageBytes,Buffer.from(png,'base64').length);
+  await assert.rejects(async()=>call('read_brief_source',{...key(item),sourceId:'doc2',detail:'image'}),/PNG/);
+  await assert.rejects(call('create_brief',{input:{files:[{name:'fake.png',text:'no'}]}}),/PNG/);
+});
+
+test('required documents reject nested placeholders, pasted sections and duplicate automation',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required'}})};
+  const draft=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const b=draft.behaviors[0], design=b.codeDesign;
+  b.codeDesign={...design,missing:'TODO'};
+  assert.throws(()=>docs.compile(config,draft),/codeDesign/);
+  b.codeDesign=[b.architecture+' '];
+  assert.throws(()=>docs.compile(config,draft),/重复/);
+  b.codeDesign=design;
+  const [first,second]=draft.cases;
+  second.steps=first.steps;
+  second.precondition=first.precondition;
+  assert.throws(()=>docs.compile(config,draft),/自动化步骤重复/);
+});

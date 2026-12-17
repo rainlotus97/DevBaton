@@ -23,6 +23,7 @@ export type PipelineStageKey =
 export type StageState = 'passed' | 'current' | 'blocked' | 'failed' | 'pending';
 
 export interface PipelineStage {
+  checks?: string[];
   key: PipelineStageKey;
   label: string;
   sublabel: string;
@@ -128,6 +129,9 @@ export interface BriefSource {
 }
 
 export interface BriefDetail {
+  sources?:BriefSource[];
+  supplements?:BriefSource[];
+  addedDesigns?:BriefSource[];
   briefId: string;
   version: number;
   title?: string;
@@ -255,6 +259,10 @@ export interface VisualDiffPayload {
 }
 
 export interface CheckEvidence {
+  context?:{mode?:string};
+  findings?: Array<{path?:string;line?:number;summary?:string;severity?:string}>;
+  agent?: string;
+  candidateSha?: string;
   check: string;
   status: string;
   summary?: string;
@@ -287,18 +295,20 @@ export interface UnitAttempt {
 }
 
 export interface RunUnit {
+  commit?:string;
   componentCheck?: {candidateSha:string;status:string;checks:CheckEvidence[];gaps:string[]};
   state: string;
   agent?: string;
   attempts?: UnitAttempt[];
 }
 
+export interface UsageRow {hasUsage?:boolean;total?:number;input?:number;output?:number;promptBytes?:number;unknownAttempts?:number}
 export interface TokenSummary {
   total?: { unknownAttempts?:number; hasUsage?: boolean; total?: number; input?: number; output?: number; cacheRead?: number };
-  byStage?: Record<string, { hasUsage?:boolean; total?: number; input?: number; output?: number }>;
+  byStage?: Record<string, UsageRow>;
   byAgent?:Record<string,{total:number;hasUsage:boolean}>;
   byModel?:Record<string,{total:number;hasUsage:boolean}>;
-  byUnit?:Record<string,{total:number;hasUsage:boolean}>;
+  byUnit?:Record<string,UsageRow>;
   hotspots?: Array<string|{message:string}>;
 }
 
@@ -360,6 +370,9 @@ export interface RunSummary {
 }
 
 export interface RunDetail extends RunSummary {
+  caseExpectations?:Array<{id:string;expected?:string;check:string;owner?:string}>;
+  planBehaviors?:BehaviorItem[];
+  preflightEvidence?:CheckEvidence[];
   manual?:{localOnly?:boolean;checkStatus?:string;gaps?:string[];checkMessage?:string;key:string;verification?:string;checked:string[];note:string;steps:{id:string;requirement:string;flow:string;cases:string[]}[]};
   revision?: string;
   order?: string[];
@@ -368,6 +381,7 @@ export interface RunDetail extends RunSummary {
   stageAttempts?: Array<{result?:{checks?:CheckEvidence[]}}>;
   evidence?: CheckEvidence[];
   jobs?: Record<string, {
+    state?: string; error?: string;
     stage?: string;
     unit?: string;
     status?: string;
