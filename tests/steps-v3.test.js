@@ -322,9 +322,15 @@ test('isolated workbench observer captures stage-specific evidence without modif
       {action:'click',testId:'nav.archive'},{action:'click',testId:'archive.fixture.hide'},
       {action:'click',testId:'archive.restore'},{action:'text',testId:'archive.fixture.count',value:'1'}]},
       {id:'reject',check:'functional',steps:[{action:'click',testId:'nav.plan'},
-        {action:'click',testId:'review.fixture.stale'},{action:'text',testId:'review.evidence.status',value:'提交不匹配'}]}],
+        {action:'click',testId:'review.fixture.stale'},{action:'text',testId:'review.evidence.status',value:'提交不匹配'}]},
+      {id:'trash',check:'functional',steps:[
+        {action:'click',testId:'workspace.more'},{action:'click',testId:'trash.open'},
+        {action:'click',testId:'trash.fixture.cleanup'},{action:'enabled',testId:'trash.confirm',value:false}]}],
     {...context,cwd:process.cwd()},store);
-  const [row,restore,reject]=result.cases;
+  const [row,restore,reject,trash]=result.cases;
+  assert.equal(trash.status,'PASS',trash.summary);
+  assert.deepEqual(trash.supplement.nameConfirmation.samples.map(s=>[s.nonempty,s.exactMatch,s.enabled]),
+    [[false,false,false],[true,false,false],[true,true,true],[true,false,false]]);
   assert.equal(restore.status,'PASS',restore.summary);
   assert.equal(reject.status,'PASS',reject.summary);
   const changes=restore.supplement.archiveChanges;

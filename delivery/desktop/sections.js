@@ -86,6 +86,7 @@ export function sections({$,element,request,refresh,choose,forget}){
         const cleanup=action(p.registered?bi('解除登记','Detach'):bi('永久删除','Delete permanently'),()=>{
           const panel=element('div','','bin-confirm');
           const input=element('input');
+          input.dataset.testid='trash.projectName';
           input.placeholder=p.label;
           input.setAttribute('aria-label',bi('输入完整项目名称','Type the project name'));
           const cancel=action(bi('取消','Cancel'),()=>{panel.remove();row.hidden=false;});

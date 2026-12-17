@@ -113,6 +113,30 @@ function watch(page,test,log,artifacts) {
       if(['models.planner.options','release.owner','run.actualModel'].includes(id))await visible(id);
     },
     async end(){
+      // Probe only the disposable pilot after the signed sequence. No click,
+      // actual name, screenshot of entered values or network write is needed.
+      if(ids.has('trash.fixture.cleanup')&&ids.has('trash.confirm')){
+        const input=page.getByTestId('trash.projectName');
+        const confirm=page.getByTestId('trash.confirm');
+        try{
+          const expected=await input.getAttribute('placeholder',{timeout:1500});
+          if(!expected)throw Error('Missing project name');
+          const initial=await input.inputValue();
+          const samples=[];
+          const read=async phase=>{
+            const value=await input.inputValue();
+            samples.push({phase,nonempty:!!value,exactMatch:value===expected,
+              enabled:await confirm.isEnabled(),visible:await confirm.isVisible()});
+          };
+          await read('at final assertion');
+          for(const [phase,value] of [['wrong',expected+'-x'],['exact',expected],['wrong again',expected+'-x']]){
+            await input.fill(value,{timeout:1500});
+            await read(phase);
+          }
+          await input.fill(initial,{timeout:1500});
+          extra.nameConfirmation={control:'trash.confirm',samples};
+        }catch{extra.nameConfirmation={unavailable:true}}
+      }
       const calls=log.slice(offset).filter(item=>item.evidenceAction);
       if(calls.length)extra.isolatedService=calls;
       if(ids.has('models.qa.model'))await visible('models.qa.provider.trigger');

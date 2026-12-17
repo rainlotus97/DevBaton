@@ -1,4 +1,4 @@
-import {checkDepth,stepName,describe} from '../lib/description';
+import {coverage,checkDepth,stepName,describe} from '../lib/description';
 import {verifiedEvidence} from '../components/StageDetails';
 import { TestAssets } from '../components/TestAssets';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -454,7 +454,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
                               : bi('功能', 'Functional')}
                         </span>
                       )}
-                      {c.verifyMode && <span className="db-badge purple">{c.verifyMode}</span>}
+                      {c.verifyMode && <span className="db-badge purple">{c.verifyMode==='manual'?bi('人工核验','Manual'):bi('自动验证','Automated')}</span>}
                       {autoCase?.status && (
                         <span className={`db-badge ${autoCase.status === 'PASS' ? 'green' : autoCase.status === 'FAIL' ? 'red' : 'amber'}`}>
                           {`${bi('机测 ', 'Auto ')}${labelUnitState(autoCase.status)}`}
@@ -471,7 +471,8 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
                       </small>
                     </summary>
 
-                    {shallow.includes(c) && <p className="asset-warn">{bi('当前步骤只能证明控件可见或操作完成。涉及保存、开关等业务时，请增加值、状态或重新打开后的断言。','Add a value, state or persistence assertion for business behavior.')}</p>}
+                    {scripted.includes(c) && <p className="wb-sub">{coverage(c)}</p>}
+                    {shallow.includes(c) && <p className="asset-warn">{bi('部分操作后没有核对页面的最终状态。涉及保存、开关等业务时，请增加值、状态或重新打开后的断言。','Add a value, state or persistence assertion for business behavior.')}</p>}
                     {c.precondition && (
                       <p className="wb-sub" style={{ margin: '6px 0 4px', fontSize: 12 }}>
                         {`${bi('前置条件：', 'Precondition: ')}${c.precondition}`}

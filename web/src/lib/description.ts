@@ -1,5 +1,5 @@
 import {bi} from './i18n';
-import type {CaseStep} from '../types';
+import type {CaseStep,DraftCase} from '../types';
 
 const terms: Record<string,string> = {
   architecture:'架构', modules:'模块', name:'名称', files:'文件', paths:'路径', changes:'变更',
@@ -32,7 +32,38 @@ export function stepName(action:string) {
   const key=action.replace(/^assert([A-Z])/,(_,letter)=>letter.toLowerCase());
   return bi(Object.hasOwn(actions,key)?actions[key]:action,action);
 }
+const stateCheck=(s:CaseStep)=>/^(?:text|checked|selected|enabled|value|assert(?:Text|Checked|Selected|Enabled|Value))$/.test(s.action);
+function clients(steps:CaseStep[]) {
+  const groups=new Map<string,CaseStep[]>();
+  for(const step of steps){
+    const client=step.client||'main';
+    if(!groups.has(client))groups.set(client,[]);
+    groups.get(client)!.push(step);
+  }
+  return [...groups.values()];
+}
 export function checkDepth(steps:CaseStep[]) {
-  const lastAction=steps.findLastIndex(s=>['click','open','go','fill','scroll','select','reload','relaunch','back'].includes(s.action));
-  return steps.slice(lastAction+1).some(s=>/^(?:text|checked|selected|enabled|value|response|assert(?:Text|Checked|Selected|Enabled|Value))$/.test(s.action));
+  return steps.length>0 && clients(steps).every(group=>{
+    const lastAction=group.findLastIndex(s=>['click','open','go','fill','scroll','select','reload','relaunch','back'].includes(s.action));
+    return group.slice(lastAction+1).some(stateCheck);
+  });
+}
+
+// Describe the script, independent of whether its latest run passed.
+export function coverage(c:DraftCase) {
+  const steps=c.steps||[];
+  const counts=[
+    [bi('操作','Actions'),steps.filter(s=>['click','go','open','fill','select','scroll','back','reload','relaunch'].includes(s.action)).length],
+    [bi('可见性','Visibility'),steps.filter(s=>['visible','assertVisible'].includes(s.action)).length],
+    [bi('状态断言','State checks'),steps.filter(stateCheck).length],
+    [bi('接口断言','Response checks'),steps.filter(s=>s.action==='response').length]
+  ] as const;
+  const parts=counts.filter(([,n])=>n).map(([label,n])=>label+' '+n);
+  if(clients(steps).some(group=>{
+    const reset=group.findLastIndex(s=>s.action==='reload'||s.action==='relaunch');
+    return reset>0 && group.slice(0,reset).some(s=>['fill','select','click'].includes(s.action))
+      && group.slice(reset+1).some(stateCheck);
+  }))parts.push(bi('重新进入后核对状态','State after reopening'));
+  if(c.category==='boundary_error')parts.push(bi('边界异常场景','Boundary case'));
+  return parts.join(' · ');
 }

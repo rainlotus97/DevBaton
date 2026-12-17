@@ -186,6 +186,7 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
     'Evaluate each approved goal. Separate data displayed inside the tested app (including failed or unverified historical records) from the verdict for this run. For status viewers compare displayed states with source evidence. Never count mock data as proof of a real delivery. Require visual fidelity evidence only for requested visual claims. A screenshot digest is not a viewed image.',
     'Numbered rows show case ID, goal, actions, then expected and actual values in execution order. For JSON reports join cases by ID to checks[].cases[].observations. Read details by ID if a file is listed.',
     instructions,
+    perCase && 'All listed machine assertions were executed. If the evidence is insufficient to prove the goal, use FAIL and identify the missing observation. Only the runner can establish an environment BLOCK.',
     perCase ? '逐条审阅每条 functional 用例。每条返回 id、最后一个实测断言的控件 ID lastControl、判定 status 和具体依据 reason。逐条指出实测值与预期是否相符，若有缺口请指出具体步骤。不得根据其他用例推断。总评 status、summary，失败时 caseId 为首个失败用例，通过时为 null。' :
     'Return only JSON {"status":"PASS"|"FAIL","summary":"brief reason","caseId":"failed case only"}. Omit caseId on PASS.',
     qaEvidence(data, artifacts, request.candidateSha)
@@ -199,7 +200,7 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
     ...(request.evidence?.some(e=>e.check==='functional') && {
       observations: request.evidence.find(e=>e.check==='functional').cases?.map(row=>({
         id:row.id,trace:row.trace?.sha256,
-        archiveChanges:row.supplement?.archiveChanges,isolatedService:row.supplement?.isolatedService,
+        nameConfirmation:row.supplement?.nameConfirmation,archiveChanges:row.supplement?.archiveChanges,isolatedService:row.supplement?.isolatedService,
         // Include measured status comparisons, not screenshots or full logs.
         ...(row.supplement?.stageInspection && {stageInspection: {
           fixture:row.supplement.stageInspection.fixture, differences:row.supplement.stageInspection.differences,

@@ -1,4 +1,4 @@
-import {stepName} from '../lib/description';
+import {stepName,coverage} from '../lib/description';
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DraftCase, ProjectInfo, RunSummary, WorkbenchViewDeps } from '../types';
@@ -169,7 +169,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
             <div>{current.expected}</div>
             {current.precondition && <div className="wb-sub">{bi('前置条件 · ','Requires · ')}{current.precondition}</div>}
             {audit.warnings.map((w,i)=><div key={i} className="asset-warn">{w.step && '#'+w.step+' · '}{w.message}</div>)}
-            <small className="wb-sub">{audit.assertions} {bi('项页面断言','page assertions')} · {current.steps?.length} {bi('步','steps')}</small>
+            <small className="wb-sub">{coverage(current)} · {current.steps?.length} {bi('步','steps')}</small>
             <ol>{current.steps?.map((s,i)=><li key={i}>
               {s.client==='secondary'?'② ':''}{stepName(s.action)} <code>{s.testId || s.target || s.path?.split('?')[0]}</code>
               {s.action==='response' && <span> {s.method || 'GET'} · {s.status} {s.field}</span>}
