@@ -65,7 +65,7 @@ async function quality(spec, name, context, output, artifacts, execute) {
   let command;
   let failure;
   try {
-    command = await execute(spec.command, { ...context, timeout: spec.timeoutMs }, { output: directory });
+    command = await execute(spec.command, { ...context, timeout: spec.timeoutMs }, { output: directory, baseSha: context.baseSha });
   } catch (error) {
     if (context.signal.aborted) throw error;
     command = error;

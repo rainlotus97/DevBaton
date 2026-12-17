@@ -30,3 +30,31 @@ test('local repair pins the parent and scope, and requires enough attempts for a
   run.profile='delivery';
   await assert.rejects(validate(),/paused local/);
 });
+
+test('local-only handoff verifies every commit including reverted edits and rejects publication',async t=>{
+  const repo=fs.mkdtempSync(path.join(os.tmpdir(),'handoff-repair-'));
+  t.after(()=>fs.rmSync(repo,{force:true,recursive:true}));
+  const g=(...args)=>git(repo,args);
+  await g('init','-b','main');
+  await g('commit','--allow-empty','-m','base');
+  const previous=await g('rev-parse','HEAD');
+  const config={project:'project',profile:'delivery',repo,agents:{}};
+  const run={id:'handoff',profile:'delivery',legacyLocalOnly:true,sessionMode:false,phase:'review',paused:true,
+    jobs:{},candidateSha:previous,settings:settingsFor(config),hold:{stage:'review',result:{status:'FAIL'}},
+    baseline:{tasks:[{paths:['file']}]},attempts:4,policy:{maxAttempts:7},planHash:'original',round:2};
+  const commit=async(file,content)=>{
+    fs.writeFileSync(path.join(repo,file),content);
+    await g('add',file);
+    await g('commit','-m','edit');
+    return g('rev-parse','HEAD');
+  };
+  await commit('file','a');
+  const fix=await commit('file','b');
+  assert.deepEqual((await localRepair(config,run,previous,fix)).files,['file']);
+  for (const extra of [{autoDraftPR:true},{prAuthorization:{}},{legacyLocalOnly:false},{sessionMode:true},{workflowSnapshot:{}}]) {
+    await assert.rejects(localRepair(config,{...run,...extra},previous,fix),/paused local/);
+  }
+  await commit('outside','invalid');
+  await g('rm','outside');await g('commit','-m','undo');
+  await assert.rejects(localRepair(config,run,previous,await g('rev-parse','HEAD')),/scope/);
+});

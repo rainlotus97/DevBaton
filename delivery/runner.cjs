@@ -1333,7 +1333,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       requireThat(!['complete', 'manual', 'awaiting_acceptance'].includes(run.phase), 'No active dispatch');
       run.paused = true; syncBudget(run); save(run, 'PAUSED'); return display(run);
     }),
-    verify_local_repair: tool('Preview a direct local follow-up commit. Supply the verified plan hash to repeat all gates.',
+    verify_local_repair: tool('Preview a local correction (linear commits allowed for local-only desktop handoffs). Supply the verified plan hash to repeat all gates.',
       object({runId:string,previous:string,candidate:string,approval:string},['runId','previous','candidate']),
       async ({runId,previous,candidate,approval})=>{
         const run=load(runId);

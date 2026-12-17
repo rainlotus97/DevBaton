@@ -224,3 +224,25 @@ test('two concurrent model snapshots share the service resource queue', {timeout
     db.close();
   }
 });
+
+test('fallback checks the entire frozen range even when HEAD alone is clean', async t => {
+  const { config, start, store } = await project(t, { standards });
+  const { repo } = config;
+  config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(repo)).config.checks.standards;
+  const change = async (file, content) => {
+    fs.writeFileSync(path.join(repo, file), content);
+    await git(repo, ['add', file]);
+    await git(repo, ['commit', '-m', file]);
+    return git(repo, ['rev-parse', 'HEAD']);
+  };
+  await change('first.txt', 'error  \n');
+  const candidateSha = await change('last.txt', 'clean\n');
+  await git(repo, ['show', '--check', '--format=short', 'HEAD']);
+  const result = await start('missed', { candidateSha });
+  assert.equal(result.checks[0].status, 'FAIL');
+  assert.match(store.get(result.checks[0].log).toString(), /first\.txt/);
+  const clean = await change('first.txt', 'fixed\n');
+  assert.equal((await start('fixed', { candidateSha: clean })).status, 'PASS');
+  assert.notEqual((await start('missing', { candidateSha: clean, baseSha: undefined })).status, 'PASS');
+  assert.notEqual((await start('reversed', { candidateSha, baseSha: clean })).status, 'PASS');
+});

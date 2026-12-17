@@ -160,7 +160,11 @@ test('QA and review receive compact observations and metrics without unneeded tr
     ] }], baselineEvidence: [{ check: 'perf', metrics: { peakRssMiB: 24 }, limits: { maxRssMiB: 30 } }]
   };
   const qa = qaPrompt(request, request.evidence);
+  request.evidence.push({ check: 'qa', cases: [], assessments: [
+    { id: 'case', status: 'PASS', lastControl: 'result', trace: 'unneeded-trace' }
+  ] });
   const review = reviewInput(request, 'diff', []);
+  assert.deepEqual(JSON.parse(review).evidence.at(-1).assessments, [{ id: 'case', status: 'PASS', lastControl: 'result' }]);
   for (const text of [qa, review]) {
     assert.doesNotMatch(text, /unneeded/);
     assert.match(text, /lastAssertion/);

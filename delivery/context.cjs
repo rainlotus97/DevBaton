@@ -108,8 +108,10 @@ function taskCard(request, inputSha, artifacts, mode) {
   ].join('\n');
 }
 
-function checkInfo({ check, status, summary, candidateSha, cases, kind, source, metrics, limits, workload }) {
-  return { check, status, summary: clip(summary), candidateSha, cases: cases?.map(observation), kind, source, metrics, limits, workload };
+function checkInfo({ check, status, summary, candidateSha, cases, assessments, kind, source, metrics, limits, workload }) {
+  return { check, status, summary: clip(summary), candidateSha, cases: cases?.map(observation),
+    assessments: assessments?.map(({ id, status, lastControl, reason }) => ({ id, status, lastControl, reason: clip(reason) })),
+    kind, source, metrics, limits, workload };
 }
 
 // Keep measured assertions inline when possible. Reading a large JSON file

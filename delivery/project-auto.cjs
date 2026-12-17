@@ -96,7 +96,7 @@ function detectStack(dir) {
   } else if (exists('Cargo.toml')) {
     standards = { mode: 'quality', kind: 'standards', command: ['cargo', 'check'] };
   } else {
-    standards = { mode: 'quality', kind: 'standards', command: ['git', 'show', '--check', '--format=short', 'HEAD'] };
+    standards = { mode: 'quality', kind: 'standards', command: ['git', 'diff', '--check', '{baseSha}', 'HEAD', '--'] };
   }
 
   let build;

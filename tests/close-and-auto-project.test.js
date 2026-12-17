@@ -117,7 +117,7 @@ test('detectProject and onboardProject auto-detect stacks without manual YAML an
 
   const detectedPy = await detectProject(pyRepo, [detectedNode.config]);
   assert.equal(detectedPy.id, 'p-123-data-tool');
-  assert.deepEqual(detectedPy.config.checks.standards.command, ['git', 'show', '--check', '--format=short', 'HEAD']);
+  assert.deepEqual(detectedPy.config.checks.standards.command, ['git', 'diff', '--check', '{baseSha}', 'HEAD', '--']);
   assert.deepEqual(detectedPy.config.checks.build.command, ['pytest']);
   assert.notEqual(detectedPy.config.port, detectedNode.config.port);
 

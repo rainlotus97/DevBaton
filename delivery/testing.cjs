@@ -5,7 +5,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { id, requireThat, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
 const jobs = require('./jobs.cjs');
-const { git, worktree, removeWorktree } = require('./git.cjs');
+const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { invokeAgent } = require('./worker.cjs');
 const { quality } = require('./quality.cjs');
 const { journal, blockCase } = require('./verify/steps.cjs');
@@ -483,7 +483,11 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           }
           else if (spec.mode === 'quality') {
             requireThat(!approved.length && check !== 'functional', 'Quality metrics cannot attest to an approved case');
-            result = await quality(spec, check, context, output, artifacts, execute);
+            if (spec.command?.some(part => part.includes('{baseSha}'))) {
+              await commitExists(directory, request.baseSha, signal);
+              await git(directory, ['merge-base', '--is-ancestor', request.baseSha, request.candidateSha], signal);
+            }
+            result = await quality(spec, check, { ...context, baseSha: request.baseSha }, output, artifacts, execute);
           }
           else if (spec.mode === 'web') {
             requireThat(request.platform === 'web' && approved.length, 'No approved Web cases');
