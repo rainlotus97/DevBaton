@@ -66,6 +66,18 @@ function watch(page,test,log,artifacts) {
   const ids=new Set(test.steps.map(s=>s.testId));
   const extra={};
   const snapshots=[];
+  const offset=log.length;
+  // Capture observable state transitions without adding clicks or altering the approved assertions.
+  async function archiveState(after){
+    const count=page.getByTestId('archive.fixture.count');
+    const undo=page.getByTestId('archive.restore');
+    if(after==='nav.archive')await page.getByTestId('archive.fixture.hide').waitFor({timeout:4500});
+    else await undo.waitFor({state:after==='archive.restore'?'hidden':'visible',timeout:4500});
+    const state=await count.evaluate(el=>({visibleCount:el.textContent,
+      visibleIDs:[...document.querySelectorAll('.db-nav-card[data-key]')].filter(e=>e.getClientRects().length)
+        .slice(0,12).map(e=>e.dataset.key)}));
+    (extra.archiveChanges??=[]).push({after,...state,canUndo:await undo.isVisible()});
+  }
   if(ids.has('run.attemptCount')||ids.has('run.actualModel')){
     page.on('response',response=>{
       try{
@@ -84,6 +96,8 @@ function watch(page,test,log,artifacts) {
   }
   return {
     async step(id){
+      if(ids.has('archive.fixture.hide') && ['nav.archive','archive.fixture.hide','archive.restore'].includes(id))
+        await archiveState(id).catch(()=>{extra.archiveObservationIncomplete=true});
       if(id==='workspace.plan' && ids.has('workspace.tests') && !extra.stageInspection)
         extra.stageInspection=await inspectStages(page,artifacts).catch(error=>({unavailable:error.message.slice(0,200)}));
       if(id==='workspace.tests' && extra.stageInspection){
@@ -99,6 +113,8 @@ function watch(page,test,log,artifacts) {
       if(['models.planner.options','release.owner','run.actualModel'].includes(id))await visible(id);
     },
     async end(){
+      const calls=log.slice(offset).filter(item=>item.evidenceAction);
+      if(calls.length)extra.isolatedService=calls;
       if(ids.has('models.qa.model'))await visible('models.qa.provider.trigger');
       if(ids.has('release.mode')){await visible('release.state');extra.localGitHub=log.filter(x=>x.draft!==undefined);}
       if(ids.has('release.owner'))extra.localGit=log.filter(x=>x.originalAuthor||x.commitAuthor);

@@ -23,6 +23,11 @@ test('local repair pins the parent and scope, and requires enough attempts for a
   assert.deepEqual(result.files,['file']);
   assert.equal((await validate()).planHash,result.planHash);
   await assert.rejects(localRepair(config,run,previous,previous),/direct/);
+  const qa={...run,phase:'test',hold:{code:'QA_DISAGREEMENT',stage:'test',result:{status:'FAIL'}},
+    evidence:[{check:'functional',status:'PASS',candidateSha:previous},{check:'qa',status:'FAIL',candidateSha:previous}]};
+  assert.deepEqual((await localRepair(config,qa,previous,candidate)).files,['file']);
+  for(const patch of [{evidence:[]},{testOnly:true},{paused:false},{hold:{...qa.hold,code:'OTHER'}}])
+    await assert.rejects(localRepair(config,{...qa,...patch},previous,candidate),/paused local/);
   run.policy.maxAttempts=6;
   await assert.rejects(validate(),/budget/);
   run.policy.maxAttempts=7;run.baseline.tasks[0].paths=['other'];

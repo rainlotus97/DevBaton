@@ -218,6 +218,8 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   }, [draftDoc]);
 
   const currentRun = runDetail && (!snapshot?.info?.baseSha || runDetail.candidateSha===snapshot.info.baseSha) ? runDetail : null;
+  const qa=currentRun?.evidence?.find(e=>e.check==='qa' && e.candidateSha===currentRun.candidateSha);
+  const disputed=qa?.assessments?.filter(a=>a.status!=='PASS')||[];
   const gateStats = useMemo(() => {
     let pass = 0;
     let fail = 0;
@@ -413,6 +415,12 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
           </div>}
           {currentRun && <div>{bi('结果版本','Results for')} {currentRun.candidateSha?.slice(0,10)} · {runDisplayStatus(currentRun)}</div>}
           {currentRun?.hold?.message && <div role="alert">{currentRun.hold.message}</div>}
+          {qa && qa.status!=='PASS' && <div className="asset-warn">
+            <strong>{bi('独立 QA 未通过，机测结果单独统计','Independent QA did not pass. Counts below cover automated checks only.')}</strong>
+            {disputed.length ? disputed.map(row=><div key={row.id}>
+              {cases.find(c=>c.id===row.id)?.expected||row.id} · {row.reason||bi('需核对证据','Check evidence')}
+            </div>) : <div>{qa.summary}</div>}
+          </div>}
         </div>
         <div className="db-gate-bar">
           <div className="db-gate-pills">

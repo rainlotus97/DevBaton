@@ -18,8 +18,7 @@ function roundHistory(){
     acceptance:{round,requirementVersion:draftVersion,actions:[],previousFailures,checks,cases:[],behaviors:[]}};
 }
 async function start(port,selection='ab,cf,e'){
-  const loaded={}, runs={round2:roundHistory(),
-    archived:{id:'archived',title:'历史归档 · 已完成',phase:'complete',project,profile:'local',platform:'web',jobs:{},units:{},evidence:[]}};
+  const loaded={}, runs={round2:roundHistory()};
   const config={project,platform:'web',profile:'local',agents:{dev:{},D:{},qa:{},review:{}},requiredChecks:['build','functional','qa','review']};
   const info={...config,workspaceKey,hasPlanning:true,baseSha:'2'.repeat(40),hasTestIds:false,agents:Object.keys(config.agents),
     testChecks:['build','functional'],caseChecks:['functional'],checkModes:{build:'command',functional:'web'},
@@ -36,7 +35,12 @@ async function start(port,selection='ab,cf,e'){
     const fixture=loaded[key]=await require('./accept-'+key+'.cjs').scenarios();
     Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
   }
-  // A scenario is an observation, even when its captured phase is active.
+  // The CLI observation already supplies a completed delivery. Seed a fallback
+  // only for scenario sets without one. Never hide or rewrite captured runs.
+  if(!Object.values(runs).some(r=>r.phase==='complete'&&!r.testOnly&&r.profile!=='candidate')){
+    runs.archived={id:'archived',title:'历史归档 · 已完成',phase:'complete',project,profile:'local',
+      platform:'web',jobs:{},units:{},evidence:[]};
+  }
   // Isolated demonstration data, never submitted to the workflow runner.
   const scenario={project,platform:'web',jobs:{},units:{},evidence:[],candidateSha:info.baseSha};
   runs.proof={...scenario,id:'proof',profile:'local',phase:'review',paused:true,reason:'REVIEW',
@@ -50,10 +54,15 @@ async function start(port,selection='ab,cf,e'){
     requireThat(runId==='proof' && action==='attach' && caseId==='demo' && candidateSha===info.baseSha &&
       ['current','older'].includes(sourceId),'模拟预览只支持关联演练记录');
     const run=runs.proof;
-    validateSource(run,runs[sourceId]);
-    const rows=[{expected:'模拟检查结果',steps:2}];
-    const added=attach(run,{caseId,sourceId,rows,digest:revisionFor([caseId,candidateSha,rows])});
-    return {added,count:run.reviewSupplements.length};
+    const trace=phase=>require('node:diagnostics_channel').channel('devbaton.pilot.evidence').publish({
+      action,phase,links:run.reviewSupplements?.length||0,queued:Object.keys(run.jobs).length});
+    trace('before');
+    try {
+      validateSource(run,runs[sourceId]);
+      const rows=[{expected:'模拟检查结果',steps:2}];
+      const added=attach(run,{caseId,sourceId,rows,digest:revisionFor([caseId,candidateSha,rows])});
+      return {added,count:run.reviewSupplements.length};
+    } finally {trace('after')}
   };
   const snapshot = run => ({...run,simulation:true});
   const drafts=handlers.list_drafts;

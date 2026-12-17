@@ -199,6 +199,7 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
     ...(request.evidence?.some(e=>e.check==='functional') && {
       observations: request.evidence.find(e=>e.check==='functional').cases?.map(row=>({
         id:row.id,trace:row.trace?.sha256,
+        archiveChanges:row.supplement?.archiveChanges,isolatedService:row.supplement?.isolatedService,
         // Include measured status comparisons, not screenshots or full logs.
         ...(row.supplement?.stageInspection && {stageInspection: {
           fixture:row.supplement.stageInspection.fixture, differences:row.supplement.stageInspection.differences,

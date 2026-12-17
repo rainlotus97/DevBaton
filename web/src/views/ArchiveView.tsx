@@ -269,7 +269,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
           </div>
 
           {archive && <div className="wb-actions">
-            <small>{bi('可见记录','Visible')} · <b data-testid="archive.fixture.count">{entries.length}</b></small>
+            <small>{bi('可见记录','Visible')} · <b aria-busy={removing} data-testid="archive.fixture.count">{entries.length}</b></small>
             {hidden.length>0 && <details><summary>{bi('已移除','Removed')} · {hidden.length}</summary>
               {hidden.map((key,index)=><div key={key}>{nameOf(key)} <button disabled={removing} type="button"
                 onClick={()=>visibility('restore',key)}>{bi('恢复','Restore')}</button></div>)}</details>}

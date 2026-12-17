@@ -135,7 +135,8 @@ test('Chromium performs real actions, fresh page persistence, second client and 
   const html = `<!doctype html><input type=checkbox data-testid=switch>
     <button disabled data-testid=disabled>Disabled</button>
     <div role=tab aria-selected=true data-testid=tab>Active</div>
-    <p data-testid=state></p><script>
+    <p data-testid=state></p><span data-testid=settled aria-busy=true>old</span><script>
+    setTimeout(()=>{const el=document.querySelector('span');el.textContent='ready';el.ariaBusy='false'},400);
     const box = document.querySelector('input');
     box.checked = localStorage.off !== 'true';
     (box.onchange = () => {
@@ -152,8 +153,10 @@ test('Chromium performs real actions, fresh page persistence, second client and 
     { action: 'assertText', target: 'state', expected: 'off' },
     { action: 'assertText', target: 'state', expected: 'on', client: 'secondary' }
   ] };
-  const result = await webCases({ origin: 'http://127.0.0.1:' + port, start: ['node', 'serve.cjs', '{port}'] },
-    [flow], context, store);
+  const result = await webCases({ origin: 'http://127.0.0.1:' + port, stepTimeoutMs:2500, start: ['node', 'serve.cjs', '{port}'] },
+    [flow,{id:'busy',check:'functional',steps:[{action:'text',testId:'settled',value:'old'}]}], context, store);
+  assert.equal(result.cases[1].status,'FAIL');
+  assert.equal(result.cases[1].observed,'ready');
   const row = result.cases[0];
   assert.equal(row.status, 'PASS', JSON.stringify(row));
   assert.ok(row.frames.length >= 2 && row.frames.length < flow.steps.length);
@@ -315,8 +318,21 @@ test('isolated workbench observer captures stage-specific evidence without modif
     {action:'click',testId:'nav.plan'},{action:'visible',testId:'workspace.plan'},
     {action:'click',testId:'nav.tests'},{action:'visible',testId:'workspace.tests'}]};
   const result=await webCases({origin:'http://127.0.0.1:'+port,start:['node','delivery/examples/independent-pilot.cjs','{port}'],stepTimeoutMs:12000},
-    [flow],{...context,cwd:process.cwd()},store);
-  const row=result.cases[0];
+    [flow,{id:'restore',check:'functional',steps:[
+      {action:'click',testId:'nav.archive'},{action:'click',testId:'archive.fixture.hide'},
+      {action:'click',testId:'archive.restore'},{action:'text',testId:'archive.fixture.count',value:'1'}]},
+      {id:'reject',check:'functional',steps:[{action:'click',testId:'nav.plan'},
+        {action:'click',testId:'review.fixture.stale'},{action:'text',testId:'review.evidence.status',value:'提交不匹配'}]}],
+    {...context,cwd:process.cwd()},store);
+  const [row,restore,reject]=result.cases;
+  assert.equal(restore.status,'PASS',restore.summary);
+  assert.equal(reject.status,'PASS',reject.summary);
+  const changes=restore.supplement.archiveChanges;
+  assert.deepEqual(changes.map(c=>c.visibleCount),['1','0','1']);
+  assert.deepEqual(changes[0].visibleIDs,changes[2].visibleIDs);
+  assert.deepEqual(changes[1].visibleIDs,[]);
+  assert.deepEqual(reject.supplement.isolatedService.map(c=>[c.phase,c.links,c.queued,c.agentInvocations]),
+    [['before',0,0,0],['after',0,0,0]]);
   assert.equal(row.status,'PASS',row.summary);
   assert.equal(checkedTrace(flow,row,'web',store,sha).length,4);
   const inspection=row.supplement.stageInspection;

@@ -24,6 +24,10 @@ function execute(command, context, variables = {}) {
 function inspectControl(nodes, action) {
   if (nodes.length !== 1) return { reason: nodes.length ? '匹配到 ' + nodes.length + ' 个同 ID 控件' : '未找到控件' };
   const node = nodes[0];
+  // During a pending update the previous value may accidentally satisfy a
+  // check. Keep visibility and action probes available for loading states.
+  if (['text','value','selected','checked'].includes(action) && node.closest('[aria-busy="true"]'))
+    return {reason:'控件正在更新，等待最终值'};
   const box = node.getBoundingClientRect();
   if (!node.isConnected || box.width <= 0 || box.height <= 0 ||
       !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true })) {

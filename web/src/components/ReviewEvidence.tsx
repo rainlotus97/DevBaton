@@ -75,7 +75,7 @@ function Attachments({project,runs,deps,reload,target}:Props & {target:RunSummar
     {stale.length>0 && <small>{bi('其他提交不可用','Other commits excluded')} · {stale.length}</small>}
     {project.preview&&original&&stale.length>0&&<button type="button" data-testid="review.fixture.stale" disabled={busy}
       onClick={()=>act(stale[0])}>{bi('演练跨提交拦截','Try a stale run')}</button>}
-    <span>{bi('已关联','Linked')} <b data-testid="review.evidence.count">{links.length}</b></span>
+    <span>{bi('已关联','Linked')} <b aria-busy={busy} data-testid="review.evidence.count">{links.length}</b></span>
     <span role="status" data-testid="review.evidence.status">{notice}</span>
     {links.map(l=><small key={l.caseId+l.sourceId}>{l.caseId} · {l.rows.map(r=>r.expected+' ('+r.steps+bi(' 步',' steps')+')').join(' · ')}</small>)}
     {!project.preview && detail?.supplementRevision && <button type="button" className="primary"

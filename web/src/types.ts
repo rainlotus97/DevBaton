@@ -261,6 +261,7 @@ export interface VisualDiffPayload {
 }
 
 export interface CheckEvidence {
+  assessments?: Array<{id:string;status:string;reason?:string}>;
   context?:{mode?:string};
   findings?: Array<{path?:string;line?:number;summary?:string;severity?:string}>;
   agent?: string;

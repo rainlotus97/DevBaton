@@ -11,10 +11,13 @@ async function localRepair(config,run,previous,candidate) {
   // restricted to local acceptance even after all independent gates pass.
   const localHandoff=run.profile==='delivery' && run.legacyLocalOnly===true &&
     run.sessionMode===false && !run.workflowSnapshot && !run.prAuthorization;
+  const disputedQA=run.phase==='test' && run.hold?.stage==='test' && run.hold.code==='QA_DISAGREEMENT' &&
+    run.evidence?.some(e=>e.check==='functional' && e.status==='PASS' && e.candidateSha===previous) &&
+    run.evidence.some(e=>e.check==='qa' && e.status==='FAIL' && e.candidateSha===previous);
   requireThat((run.profile==='local' || localHandoff) && !run.testOnly && !run.autoDraftPR && !run.decision && !run.pr &&
-    run.paused && !Object.keys(run.jobs).length && run.phase==='review' && run.hold?.stage==='review' &&
+    run.paused && !Object.keys(run.jobs).length && ((run.phase==='review' && run.hold?.stage==='review') || disputedQA) &&
     run.hold.result?.status==='FAIL' && run.candidateSha===previous && run.settings===settingsFor(config),
-    'Only a paused local review can accept a follow-up commit');
+    'Only a paused local review or QA dispute can accept a follow-up commit');
   const needsPreflight=!!(run.qualityChecks?.length && run.qualityChecks.some(name=>
     !(run.preflightEvidence||[]).some(e=>e.check===name && e.status==='PASS' && e.candidateSha===run.baseline?.baseSha)));
   requireThat(run.attempts+2+(needsPreflight?1:0)<=run.policy.maxAttempts,'Insufficient verification budget');

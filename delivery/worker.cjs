@@ -79,6 +79,8 @@ function parseAgent(output, provider) {
 // Delivery jobs persist each attempt in the runner. Planning is a standalone
 // read-only call, so its explicitly approved alternatives are applied here.
 async function invokeAgent(config, profile, prompt, options) {
+  // Optional local test instrumentation. Never publish prompts, identities or secrets.
+  require('node:diagnostics_channel').channel('devbaton.agent.start').publish(null);
   const planner = options.role==='planner' && config.modelRoles?.planner;
   const first = await invokeOnce(config, profile, prompt, options);
   if (!planner?.fallbacks?.length || !first.failure) return first;
