@@ -74,8 +74,8 @@ async function destination(argv,base=origin){
   if(views.includes(page))url.searchParams.set('view',page==='test'?'tests':page);
   if(['full','assets','plan','test','testui'].includes(page)){
     const {projectId}=await online('open_workspace',{directory,lookupOnly:true},endpoint);
+    if(page==='full')url.searchParams.set('view','home');
     if(projectId){
-      if(page==='full')url.searchParams.set('view','home');
       url.searchParams.set('projectId',projectId);
     }
   }

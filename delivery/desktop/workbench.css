@@ -619,3 +619,16 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #standardsPanel #strategyNote{margin:8px 0;padding:10px 12px;border-radius:10px;font-size:13px;background:var(--paper)}
 #standardsPanel [hidden]{display:none!important}
 @media(max-width:480px){#standardsPanel .standard-row{align-items:stretch;flex-direction:column}#standardsPanel select{width:100%}}
+
+#boundChoices:not([hidden]) { display:grid; gap:8px; margin:15px auto; width:min(100%,420px); text-align:left; }
+#boundChoices .bound-option { display:grid; justify-content:stretch; gap:4px; padding:12px 14px; min-width:0; text-align:left; white-space:normal; overflow-wrap:anywhere; }
+#boundChoices .bound-option small { color:var(--muted); font-size:12px; }
+#switchBound { font-size:12px; flex-shrink:0; }
+
+#refreshProjects{margin-left:auto;font-size:12px;color:var(--muted)}
+.focused #source:has(#switchBound:not([hidden])){
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;
+}
+.focused #source:has(#switchBound:not([hidden])) #currentProject{grid-column:1}
+.focused #source:has(#switchBound:not([hidden])) #startMode{grid-column:2/4;justify-self:end}
+#source:has(#currentProject[hidden]) #refresh{margin-left:auto}

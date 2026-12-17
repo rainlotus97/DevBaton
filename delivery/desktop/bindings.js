@@ -91,7 +91,7 @@ export function enableBindings($,element,initial,mac){
     let saved='';
     try{
       const result=await request(change);
-      if(change)saved=change.projectId?bi('绑定已保存，请从当前对话重新打开工作台。','Binding saved. Reopen the workbench from your chat.'):bi('已解除绑定。','Unbound.');
+      if(change)saved=change.projectId?bi('绑定已保存。请在侧栏点刷新，或从当前目录打开。','Binding saved. Refresh the side pane or open from this folder.'):bi('已解除绑定。','Unbound.');
       const {bindings,projects}=result.bindings&&result.projects?result:await request();
       projectRows=projects;
       const hidden=new Set(projects.filter(p=>p.example&&!bindings.some(b=>!b.automatic&&b.projectId===p.id)).map(p=>p.id));
@@ -107,6 +107,11 @@ export function enableBindings($,element,initial,mac){
       if(change)showForm('');
       render();
       message(saved||(!choices.length?bi('请先创建或接入项目。','Create or connect a project first.'):''));
+      if(change?.projectId){
+        const link=element('a',bi('打开项目 ↗','Open project ↗'));
+        link.href='/?view=home&projectId='+encodeURIComponent(change.projectId);
+        status.append(' ',link);
+      }
     }catch(e){
       if(!change||saved){
         $('saveBinding').disabled=true;

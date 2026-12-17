@@ -130,7 +130,8 @@ test('full workspace can recycle a running project, without stopping its process
   assert.deepEqual(await (await change('restore')).json(),{ok:true});
   assert.equal(fresh.bindings.automatic()[0].projectId,'pilot');
   assert.equal(fresh.bindings.list()[0].projectId,'pilot');
-  await assert.rejects(focus.open_workspace.call({directory}),/绑定已变化/);
+  await assert.rejects(focus.design_catalog.call({projectId:'pilot'}),/绑定已变化/);
+  assert.equal((await focus.open_workspace.call({directory})).projectId,'pilot');
   const reopened=await fresh.resolve('pilot');
   assert.equal(fresh.tasks.call(reopened,{action:'list'}).items[0].taskId,task.taskId);
   assert.equal(fs.readFileSync(fileName,'utf8'),raw);

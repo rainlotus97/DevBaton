@@ -68,7 +68,7 @@ test('normalizeRemoteUrl unifies ssh, https, credentials, and .git suffix across
   assert.equal(isLanOrLoopbackIp('8.8.8.8'), false);
 });
 
-test('bindings.match resolves a cloned checkout in a different directory by origin identity', t => {
+test('handoff between clones requires explicit project mapping even when origin matches', t => {
   const { temp, machineA, machineB } = setupTwoMachines(t);
   const root = path.join(temp, 'registry');
   const all = new Map();
@@ -78,6 +78,8 @@ test('bindings.match resolves a cloned checkout in a different directory by orig
 
   const b = bindings({ root, all, designs: collections(root, all) });
   const matchedA = b.match(machineA);
+  assert.equal(b.match(machineB),null);
+  b.set({directory:machineB,projectId:'app'});
   const matchedB = b.match(machineB);
   assert.equal(matchedA.projectId, 'app');
   assert.equal(matchedB.projectId, 'app');

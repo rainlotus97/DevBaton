@@ -42,7 +42,7 @@ export function createHomeView(deps: WorkbenchViewDeps) {
     if (!currentProject) return;
     mountView(
       deps.$('homeContent'),
-      <HomeView project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
+      <HomeView key={currentProject.id} project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
     );
   };
   subscribeLang(() => {
@@ -66,7 +66,7 @@ export function createPlanView(deps: WorkbenchViewDeps) {
     if (!currentProject) return;
     mountView(
       deps.$('planContent'),
-      <PlanView
+      <PlanView key={currentProject.id}
         project={currentProject}
         deps={deps}
         renderNonce={renderNonce}
@@ -101,7 +101,7 @@ export function createTestsView(deps: WorkbenchViewDeps) {
     if (!currentProject) return;
     mountView(
       deps.$('deliveryContent'),
-      <TestsView project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
+      <TestsView key={currentProject.id} project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
     );
   };
   subscribeLang(() => {
@@ -130,7 +130,7 @@ export function createArchiveView(deps: WorkbenchViewDeps) {
     if (!currentProject) return;
     mountView(
       deps.$('archiveContent'),
-      <ArchiveView project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
+      <ArchiveView key={currentProject.id} project={currentProject} deps={deps} renderNonce={renderNonce} langVersion={langVersion} />
     );
   };
   subscribeLang(() => {

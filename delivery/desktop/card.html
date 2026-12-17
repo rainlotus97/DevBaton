@@ -293,7 +293,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </div>
 <div id="sectionTitle" hidden><h1 id="routeTitle"></h1><div class="sectionActions"><a id="openStudio" hidden target="_blank" rel="noopener">SVG 加工台 ↗</a><button id="importSVG" class="primary">＋ 导入 SVG</button></div></div>
 <div id="source">
-  <span id="currentProject" hidden></span><select id="project" aria-label="项目" hidden></select>
+  <span id="currentProject" hidden></span><button id="switchBound" class="subtle" data-testid="workspace.switch" type="button" hidden>切换项目</button><select id="project" aria-label="项目" hidden></select>
   <button id="refresh" aria-label="刷新项目" title="刷新项目">↻</button>
   <small id="projectType" hidden></small>
   <div id="workflowEntry" hidden><button id="workflowLink">任务看板</button></div>
@@ -304,13 +304,13 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </div>
 </div>
 </header>
-<section class="empty" id="welcome"><span id="welcomeText">连接中…</span><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
+<section class="empty" id="welcome"><span id="welcomeText">连接中…</span><div id="boundChoices" hidden></div><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
 <div id="firstPick" hidden>
   <div class="project-glyph" aria-hidden="true"><svg viewBox="0 0 44 40" width="44" height="40" fill="none"><path fill="#edaf20" d="M3 9a4 4 0 0 1 4-4h10l5 5h15a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><rect x="7" y="11" width="30" height="18" rx="2" fill="#fff"/><path fill="#ffc54b" d="M2 18a3 3 0 0 1 3-3h34a3 3 0 0 1 3 3l-2 14a4 4 0 0 1-4 3H8a4 4 0 0 1-4-3Z"/></svg></div>
   <h1 data-i18n="project.pickTitle">选择工作项目</h1>
-  <p data-i18n="project.pickHint">下次打开时自动回到这个项目。</p>
+  <p data-i18n="project.pickHint">项目选择仅在当前页面生效，可随时切换。</p>
   <div id="pickerPanel">
-    <input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目">
+    <div class="row"><input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目"><button id="refreshProjects" class="subtle" type="button">刷新项目</button></div>
     <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" data-i18n="project.emptySearch" hidden>没有匹配的项目</p>
     <button id="createLocal" aria-haspopup="dialog" class="primary" data-i18n="project.new">＋ 新建项目</button>
   </div>

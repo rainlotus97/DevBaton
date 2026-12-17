@@ -125,6 +125,7 @@ test('detectProject and onboardProject auto-detect stacks without manual YAML an
   const regFile = path.join(root, 'desktop.projects.json');
   fs.writeFileSync(regFile, JSON.stringify({ projects: [] }));
   const registry = projects(regFile);
+  const alreadyOpen = projects(regFile);
 
   const preview = await onboardProject(registry, { directory: nodeRepo, apply: false });
   assert.equal(preview.applied, false);
@@ -139,11 +140,21 @@ test('detectProject and onboardProject auto-detect stacks without manual YAML an
   // Directory is bound immediately in bindings.sqlite
   assert.equal(registry.bindings.match(nodeRepo).projectId, 'my-web-app');
 
+  assert.equal(alreadyOpen.bindings.match(nodeRepo).projectId, 'my-web-app');
+  assert.ok((await alreadyOpen.list()).some(p => p.id === 'my-web-app'));
   // Survives registry reload
   const reloaded = projects(regFile);
   assert.equal(reloaded.bindings.match(nodeRepo).projectId, 'my-web-app');
   const list = await reloaded.list();
   assert.ok(list.some(p => p.id === 'my-web-app'));
+
+  const cfgFile = path.join(registry.managedDir, 'my-web-app', 'project.json');
+  const original = fs.readFileSync(cfgFile, 'utf8');
+  await git(pyRepo, ['remote', 'add', 'origin', 'https://github.com/acme/web-portal.git']);
+  const second = await onboardProject(alreadyOpen, {directory:pyRepo,apply:false});
+  assert.equal(second.alreadyRegistered,false);
+  await assert.rejects(onboardProject(alreadyOpen,{directory:pyRepo,apply:true,id:'my-web-app'}), /代号/);
+  assert.equal(fs.readFileSync(cfgFile,'utf8'),original);
 
   // Re-onboarding same repo returns alreadyRegistered without duplicating
   const dup = await onboardProject(reloaded, { directory: nodeRepo, apply: true });

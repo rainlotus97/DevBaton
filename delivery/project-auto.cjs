@@ -153,20 +153,14 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const originIdentity = readOriginIdentitySync(dir)
     || (gitInfo.repository ? normalizeRemoteUrl(gitInfo.repository) : null);
 
-  let matchedByOrigin = false;
-  let existing = existingProjects.find(p => {
+  // Identical remotes can have independent working trees and delivery state.
+  const matches = existingProjects.filter(p => {
     if (!p?.repo) return false;
     try { return fs.realpathSync.native(p.repo) === dir; } catch { return false; }
   });
-  if (!existing && originIdentity) {
-    existing = existingProjects.find(p => {
-      const candidateOrigin = (p?.repo && readOriginIdentitySync(p.repo, p.github?.remote || 'origin'))
-        || (p?.github?.repository && normalizeRemoteUrl(p.github.repository))
-        || null;
-      return candidateOrigin === originIdentity;
-    });
-    if (existing) matchedByOrigin = true;
-  }
+  requireThat(matches.length <= 1, '同一仓库对应多个工作流，请先在目录绑定中明确选择');
+  const existing = matches[0];
+  requireThat(existing || !takenIds.has(id), '项目代号已用于其他目录，请更换代号');
 
   let parsedRepo = gitInfo.repository;
   if (options.prUrl) parsedRepo = parseGitRemote(options.prUrl).repository;
@@ -207,7 +201,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
     label,
     originIdentity,
     alreadyRegistered: existing ? existing.id : undefined,
-    matchedByOrigin,
+    matchedByOrigin: false,
     git: gitInfo,
     stack: { platform: stack.platform, stacks: stack.stacks },
     config
@@ -223,6 +217,8 @@ async function onboardProject(registry, args = {}) {
       '未检测到 github.com 的 origin。取消勾选即可使用本地交付。');
   }
   if (detected.alreadyRegistered) {
+    const prior = registry.bindings?.match(detected.directory);
+    requireThat(!prior || prior.projectId === detected.alreadyRegistered, '该目录已手动绑定到其他项目，请先在目录绑定中核对');
     return {
       applied: false,
       alreadyRegistered: true,
@@ -244,21 +240,23 @@ async function onboardProject(registry, args = {}) {
   const configFile = path.join(dir, 'project.json');
   const stateDir = path.join(dir, 'state');
   const config = { ...detected.config, state: stateDir };
-  let previousInboxProjectId;
-  if (registry.bindings && typeof registry.isInbox === 'function') {
-    try {
-      const prior = registry.bindings.match(detected.directory);
-      if (prior?.projectId && registry.isInbox(prior.projectId)) previousInboxProjectId = prior.projectId;
-    } catch {}
+  const prior = registry.bindings?.match(detected.directory);
+  const previousInboxProjectId = prior && registry.isInbox?.(prior.projectId) ? prior.projectId : undefined;
+  requireThat(!prior || previousInboxProjectId, '目录已关联执行项目，请在目录绑定中核对');
+  // Reserve the directory before writing. A concurrent onboarding or an
+  // inactive project's original config must never be overwritten.
+  fs.mkdirSync(registry.managedDir, { recursive: true, mode: 0o700 });
+  try { fs.mkdirSync(dir, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw Error('项目代号已被占用，请刷新或更换代号');
+    throw error;
   }
   writeAtomic(configFile, JSON.stringify(config, null, 2) + '\n');
   const registered = registry.registerManaged({ id: detected.id, label: detected.label, file: configFile });
-  if (registry.bindings) {
-    try { registry.bindings.set({ directory: detected.directory, projectId: registered.id }); } catch {}
-  }
 
   let retiredEmptyInbox = false;
-  if (args.retireEmptyInbox === true && previousInboxProjectId && typeof registry.resolve === 'function' && typeof registry.recycle === 'function') {
+  if (args.retireEmptyInbox === true && previousInboxProjectId &&
+      !registry.bindings.list().some(row => row.projectId === previousInboxProjectId) && typeof registry.resolve === 'function' && typeof registry.recycle === 'function') {
     try {
       const oldProj = await registry.resolve(previousInboxProjectId);
       const [designs, briefs] = await Promise.all([

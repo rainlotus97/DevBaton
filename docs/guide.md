@@ -19,9 +19,9 @@ Bookmark [DevBaton](http://127.0.0.1:47653/). The desktop service listens on loo
 | Desktop MCP | `/mcp` | Configure the agent once. An ordinary browser GET returns HTTP 405. |
 | Collection API | `/inbox/…` | Used by the extension. The extension cannot invoke delivery operations. |
 
-Choose a project on first use or click **＋ 新建项目**. The browser remembers your choice per registry and reopens that task board. Use **全部记录** to search history. Click the project name to switch, add or remove projects. **更多** contains commands, folder bindings and the recycle bin. Selecting a project in the browser leaves the agent’s folder binding unchanged.
+Select a project or click **＋ 新建项目**. The URL holds the project for this tab. Refreshing preserves it and other tabs may open different projects. Click the project name to switch projects or refresh the list. **更多** contains commands, folder bindings and the recycle bin. Selecting a project leaves the agent’s folder binding unchanged.
 
-**Agent launches use the current folder.** The full workspace, planning, assets and test commands resolve the local directory before opening the page. A unique match takes precedence over your last browser selection. A new chat in the same folder opens the same project. The lookup never creates a project or changes a binding. With no match the browser opens its usual project picker or saved selection. A private handoff stays in the originating chat.
+**Agent launches use the current folder.** Full workspace, planning, assets and test commands probe the local directory without changing bindings. A new chat in the same folder opens the same project. An unmatched folder opens the picker. When Antigravity opens a pane without a directory, select a project there. Switching affects only this panel. Private handoffs stay in their original panels.
 
 Under **更多 → 主题**, choose **自动** (follow the system, default), **深色** (dark) or **浅色** (light). Your browser remembers this setting and syncs it across workbench tabs. Embedded MCP cards follow the host app.
 
@@ -228,7 +228,7 @@ npm run desktop -- --registry .delivery-state/projects.json
 npm run open -- workflow shop
 ```
 
-5. Open the **application** folder in your agent. A unique registered repository matches automatically. An explicit binding takes precedence at the same folder. Descendants inherit the nearest match until a nested Git checkout. A folder without a match gets a standalone inbox on first use, or the linked inbox if you explicitly launch it with a collector link. Ambiguous or stale mappings require [directory settings](http://127.0.0.1:47653/?settings=bindings). Only change associations there. Reopen the panel and reconnect after a change.
+5. Open the **application** folder in your agent. A unique local repository matches automatically. An explicit binding takes precedence at the same folder. Descendants inherit the nearest match until a nested Git checkout. Clones sharing an origin stay independent. Explicitly opening a task panel in an unmatched folder creates a standalone inbox or uses the inbox from a supplied collector link. Change persistent associations in [directory settings](http://127.0.0.1:47653/?settings=bindings). After a change, refresh the pane and select again or reopen from the folder. No reconnect is needed for folder changes.
 
 **Moving folders.** Stop idle services first. Preserve hidden state, artifacts and the registry filename. Task records are stored in `tasks.sqlite` in the registry’s inbox directory, scoped by project identity. The default inbox lives in `.delivery-state/desktop/designs`. A custom registry keeps its inbox under `.uiforge-inbox/<registry filename>` beside the registry. Update repository paths and check bindings after moving. The HTTP client address stays fixed. Reload an unpacked extension from its new path if it moved.
 

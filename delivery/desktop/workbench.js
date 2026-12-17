@@ -39,7 +39,7 @@ async function request(path, data) {
   return body;
 }
 
-export function workbench({ $, element, mac, standalone, initial, call, tasks, refresh, go, choose, projects, forget, activeProject, reloadDesigns }) {
+export function workbench({ $, element, mac, standalone, initial, call, tasks, refresh, refreshProjects, go, choose, projects, forget, activeProject, reloadDesigns }) {
   const list = $('projectList');
   const pages = sections({ $, element, request, refresh, choose, forget });
   if (standalone) enableImport({ $, request, active: activeProject, reload: reloadDesigns });
@@ -111,11 +111,26 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   }
 
   $('searchProjects').oninput = picker;
+  const reloadProjects=$('refreshProjects');
+  reloadProjects.textContent=bi('刷新项目','Refresh projects');
+  reloadProjects.onclick=async()=>{
+    if(reloadProjects.disabled)return;
+    reloadProjects.disabled=true;
+    reloadProjects.textContent=bi('刷新中…','Refreshing…');
+    try {
+      await refreshProjects();
+      if($('pickProject').open||!$('firstPick').hidden)picker();
+      reloadProjects.textContent=bi('刷新项目','Refresh projects');
+    } catch {
+      reloadProjects.textContent=bi('刷新失败，重试','Refresh failed. Retry');
+    } finally {reloadProjects.disabled=false;}
+  };
   $('switchProject').onclick = () => {
     $('searchProjects').value = '';
     picker();
     $('switchList').append($('pickerPanel'));
     $('pickProject').showModal();
+    void reloadProjects.onclick();
     if (!$('searchProjects').hidden) $('searchProjects').focus();
   };
   $('pickProject').onclose = () => {
@@ -210,6 +225,11 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   $('projectBoard').onclose = () => { if (!$('projectBoard').open) active = null; };
 
   function directory(view, project) {
+    if(selected?.id!==project?.id){
+      wf.clearCache();
+      store.nextEpoch();
+      $('projectBoard').close();
+    }
     selected = project;
     store.setProject(project);
     store.state.view = view || 'home';
@@ -336,6 +356,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
 
   return {
     directory,
+    invalidate:id=>wf.clearCache(id),
     board,
     deepLink() {
       if(initial.get('setup')==='1'&&!$('setupOpen').hidden)$('setupOpen').click();
