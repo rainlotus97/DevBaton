@@ -37,6 +37,24 @@ async function start(port,selection='ab,cf,e'){
     Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
   }
   // A scenario is an observation, even when its captured phase is active.
+  // Isolated demonstration data, never submitted to the workflow runner.
+  const scenario={project,platform:'web',jobs:{},units:{},evidence:[],candidateSha:info.baseSha};
+  runs.proof={...scenario,id:'proof',profile:'local',phase:'review',paused:true,reason:'REVIEW',
+    title:'补证演练 · 版本与去重',canSupplement:true,caseExpectations:[{id:'demo',expected:'查看功能检查结果'}]};
+  for(const [id,sha] of [['current',info.baseSha],['older','1'.repeat(40)]]){
+    runs[id]={...scenario,id,testOnly:true,phase:'complete',profile:'candidate',title:'演练 · 功能复测',candidateSha:sha};
+  }
+  handlers.review_evidence=({action,runId,candidateSha,caseId,sourceId})=>{
+    const {validateSource,attach}=require('../review-evidence.cjs');
+    const {revisionFor,requireThat}=require('../protocol.cjs');
+    requireThat(runId==='proof' && action==='attach' && caseId==='demo' && candidateSha===info.baseSha &&
+      ['current','older'].includes(sourceId),'模拟预览只支持关联演练记录');
+    const run=runs.proof;
+    validateSource(run,runs[sourceId]);
+    const rows=[{expected:'模拟检查结果',steps:2}];
+    const added=attach(run,{caseId,sourceId,rows,digest:revisionFor([caseId,candidateSha,rows])});
+    return {added,count:run.reviewSupplements.length};
+  };
   const snapshot = run => ({...run,simulation:true});
   const drafts=handlers.list_drafts;
   handlers.list_drafts=async args=>{

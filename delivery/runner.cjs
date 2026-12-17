@@ -73,6 +73,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
       ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
+      ...(run.reviewSupplements?.length && {supplementRevision:require('./protocol.cjs').revisionFor(run.reviewSupplements)}),
       title: baseline.title, tasks: baseline.tasks, promptHistory: history, tokenSummary, costSummary, digest,
       planBehaviors: (baseline.behaviors || []).map(({id,requirement,flow,cases})=>({id,requirement,flow,cases})),
       caseExpectations: baseline.cases.map(({ id, expected, check, owner, steps }) => ({ id, expected, check, owner, ...(run.manual && steps?.[0]?.action==='go' && {path:steps[0].path}) })),
@@ -410,6 +411,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.units[key].rebase = true;
       }
     }
+    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.candidateSha = undefined;
     run.candidateRef = undefined;
     run.evidence = [];
@@ -553,6 +555,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       run.autoDraftPR=false;
     }
     run.retesting = true;
+    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.phase = 'test';
     run.testInfrastructureRetries = 0;
     run.evidence = [];
@@ -995,6 +998,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
           previousCandidateSha: lastFailedReview?.candidateSha,
+          ...(run.reviewSupplements?.length && {supplements:run.reviewSupplements.filter(r=>r.sha===run.candidateSha),
+            previousNotes:run.previousReviewNotes}),
           previousBlockers:feedback(lastFailedReview?.result)?.findings?.slice(0,20),
           observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
             .reverse().map(({seq,at,data})=>({seq,at,...JSON.parse(data)})),
@@ -1274,6 +1279,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,
+          ...(require('./review-evidence.cjs').eligible(run) && run.settings===settingsFor(config) && {canSupplement:true}),
           profile: run.profile, testOnly: run.testOnly, draftVersion: run.draftVersion, canRetest: canRetest(run), waiting: run.waiting,
           active: Object.values(run.jobs).map(job => job.unit || job.stage), reason: run.hold?.code, message: run.hold?.message, attempts: run.attempts };
       }) };
@@ -1309,6 +1315,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         !rows.some(r => r.draftId === d.id && !r.testOnly && (r.phase !== 'complete' || r.draftVersion === d.version)));
       return { project: config.project, now: new Date(nowMs).toISOString(), due, scheduled, active, awaitingCandidate, awaitingAcceptance, paused, pendingDrafts };
     }),
+    review_evidence: tool('Attach a verified same-commit test run to a case, or explicitly request one review of new evidence.',
+      object({action:{type:'string',enum:['attach','review']},runId:string,caseId:string,sourceId:string,
+        candidateSha:string,revision:string,confirmed:{type:'boolean'}},['action','runId','candidateSha']),
+      args=>require('./review-evidence.cjs').manage({config,load,save,gaps:evidenceGaps,store:artifacts,syncBudget,settingsFor},args)),
     observe_run: tool('Record an explicit local observer checkpoint for independent delivery verification.', toolRunId, ({runId})=>{
       const run=load(runId);
       const point={id:randomUUID(),round:run.round,phase:run.phase,attempts:run.attempts,candidate:run.candidateSha};
@@ -1363,6 +1373,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.modelRoles=fix.modelRoles;
         run.roleCursors={};
         run.candidateSha=candidate;
+        delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
         run.candidateRef=ref;
         const needsPreflight = run.qualityChecks.length && baselineGaps(run).length !== 0;
         run.retesting=true;

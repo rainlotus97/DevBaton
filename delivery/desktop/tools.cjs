@@ -210,7 +210,7 @@ function workspaceTools(registry){
   };
   return tools;
 }
-const actions=['test_assets','run_digest','run_delta','workflow_settings','pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','stage_session_local','check_session_local','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
+const actions=['review_evidence','test_assets','run_digest','run_delta','workflow_settings','pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','stage_session_local','check_session_local','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
 function guardRefs(refs) {
   for(const ref of refs) if(['design','ir'].includes(ref.kind) || ref.bundleId!=null) {
     requireThat(ref.sourceId || ref.bundleId===INBOX,'只能引用所选项目的设计');

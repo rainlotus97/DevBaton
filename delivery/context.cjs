@@ -196,8 +196,17 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
   const summary = { base: request.baseSha, candidate: request.candidateSha, evidenceGaps };
   return compact({ ...summary, deliveryHistory:request.deliveryHistory, diff: clip(diff, 1600),
     ...(incrementalDiff ? { incrementalDiff: clip(incrementalDiff, 1600) } : {}),
+    ...(request.evidence?.some(e=>e.check==='functional') && {
+      observations: request.evidence.find(e=>e.check==='functional').cases?.map(row=>({
+        id:row.id,trace:row.trace?.sha256,
+        // Include measured status comparisons, not screenshots or full logs.
+        ...(row.supplement?.stageInspection && {stageInspection: {
+          fixture:row.supplement.stageInspection.fixture, differences:row.supplement.stageInspection.differences,
+          panels:row.supplement.stageInspection.observations?.map(({clicked,rows})=>({clicked,rows}))}})
+      }))}),
     required: request.behaviors?.map(behaviorInfo),
-    cases: request.cases?.map(({ id, expected, check }) => ({ id, expected, check })),
+    cases: request.cases?.map(({ id, expected, check, steps }) => ({ id, expected, check,
+      actions: steps?.slice(0,30).map(s=>[s.action,s.testId||s.target].filter(Boolean).join(' ')) })),
     baselineEvidence: (request.baselineEvidence || []).map(checkInfo), evidence: (request.evidence || []).map(checkInfo)
   }, artifacts, 'review/input', summary);
 }
@@ -211,7 +220,7 @@ function promptHistory(run) {
     if (stage === 'review') history.push(result?.context || result?.check?.context);
     if (stage === 'test') for (const check of result?.checks || []) if (check.check === 'qa') history.push(check.context);
   }
-  return history.filter(Boolean).map(row=>({...row,source:row.tokens?'reported':'unknown'}));
+  return history.filter(Boolean).map(row=>({...row,source:row.tokens?(row.provider==='desktop'?'desktop':'reported'):'unknown'}));
 }
 
 function summarizeTokens(history = [], usage) {

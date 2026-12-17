@@ -334,3 +334,51 @@ test('isolated workbench observer captures stage-specific evidence without modif
   assert.match(inspection.observations[1].rows[inspection.observations[1].keys.indexOf('functional')],/功能验证|Functional/);
   for(const o of inspection.observations)assert.ok(store.get(o.screenshot).length>100);
 });
+
+test('supplement requires intact independent traces, matching candidate and fresh explicit approval', async t=>{
+  const {manage}=require('../delivery/review-evidence.cjs');
+  const {result,store,row}=await native(t,'images');
+  const shared={jobs:{},project:'app',platform:'arkui',candidateSha:sha,settings:'frozen',round:1,
+    baseline:{cases:[{...approved,expected:'修改设置并重启后保持关闭'}]}};
+  const source={...shared,id:'test',phase:'complete',testOnly:true,profile:'candidate',revision:'v1',
+    requiredChecks:['functional'],evidence:[{...result,candidateSha:sha,revision:'v1',check:'functional'}]};
+  const run={...shared,id:'review',phase:'review',requiredChecks:['functional','review'],paused:true,
+    hold:{stage:'review',result:{status:'REVIEW',findings:[{summary:'请验证持久化'}]}},
+    evidence:[...source.evidence,{check:'review'}],attempts:3,policy:{maxAttempts:4},deadline:Date.now()+60000};
+  const events=[];
+  const op=(input={})=>manage({store,load:id=>structuredClone(id==='review'?run:source),
+    save:(r,event)=>{Object.assign(run,r);events.push(event)},settingsFor:()=>shared.settings,
+    gaps:()=>[],syncBudget:()=>{}},{action:'attach',runId:run.id,candidateSha:sha,caseId:approved.id,sourceId:source.id,...input});
+  for(const bad of [{project:'other'},{candidateSha:'0'.repeat(40)},{settings:'stale'},{phase:'test'},
+    {testOnly:false},{simulation:true},{decision:{action:'closed'}},{paused:true}]){
+    const old={...source};
+    Object.assign(source,bad);
+    assert.throws(()=>op());
+    Object.assign(source,old,{paused:false,decision:undefined,simulation:false});
+  }
+  assert.throws(()=>op({caseId:'missing'}),/原始验收/);
+  const log=row.log;
+  row.log={...log,sha256:'b'.repeat(64)};
+  assert.throws(()=>op());
+  row.log=log;
+  assert.deepEqual(events,[]);
+  const {revision}=op();
+  assert.equal(op().added,false);
+  assert.equal(run.paused,true);
+  assert.equal(run.reviewSupplements[0].rows[0].steps,5);
+  assert.deepEqual(events,['REVIEW_EVIDENCE_ATTACHED']);
+  const retry={action:'review',revision,confirmed:true};
+  assert.throws(()=>op({...retry,confirmed:false}),/明确确认/);
+  assert.throws(()=>op({...retry,revision:'stale'}),/明确确认/);
+  row.log=null;
+  assert.throws(()=>op(retry));
+  row.log=log;
+  assert.equal(op(retry).queued,true);
+  assert.equal(run.phase,'review');
+  assert.equal(run.paused,false);
+  assert.equal(run.evidence.length,1);
+  assert.equal(run.evidence[0].check,'functional');
+  assert.deepEqual(run.previousReviewNotes,['请验证持久化']);
+  assert.throws(()=>op(retry));
+  assert.equal(events.length,2);
+});

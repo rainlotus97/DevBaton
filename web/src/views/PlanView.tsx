@@ -21,6 +21,7 @@ import { draftState } from '../lib/workQueue';
 import { ProjectSettings } from '../components/ProjectSettings';
 import { BriefStudio } from './BriefStudio';
 import { DraftDetail } from './DraftDetail';
+import { ReviewEvidence } from '../components/ReviewEvidence';
 import { RunDetail } from './RunDetail';
 import { TicketsWorkspace } from './TicketsWorkspace';
 
@@ -250,6 +251,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   const sel = deps.store.state.planSelection;
 
   const hasSidebar =
+    (sel?.kind === 'run' && runs.some(r=>r.id===sel.id)) ||
     openBriefs.length > 0 ||
     activeEntries.length > 0 ||
     sel?.id === '__new__' ||
@@ -285,6 +287,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
     <div className="db-page-fill db-fade-in">
       <LoadingBar active={loading} />
       {settings&&<ProjectSettings project={project} deps={deps} onClose={()=>setSettings(false)}/>}
+      <ReviewEvidence key={project.id} {...{project,runs,deps,reload}}/>
       <div className="wb-split">
         <aside className="wb-card db-pane-card" style={{ padding: '16px' }}>
           <div className="db-pane-scroll">

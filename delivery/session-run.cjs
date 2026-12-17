@@ -97,12 +97,13 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           taskId: string,
           status: string,
           summary: string,
+          usage: object({input:integer,output:integer,cacheRead:integer,model:string},['input','output']),
           files: { type: 'array', items: string },
           commit: string
         },
         ['runId', 'taskId', 'status']
       ),
-      ({ runId, taskId, status, summary = '', files = [], commit }) => {
+      ({ runId, taskId, status, summary = '', files = [], commit, usage }) => {
         const run = load(runId);
         requireThat(run.sessionMode === true, 'Only session runs support record_session_task');
         requireThat(run.phase === 'develop', 'Session run is not in develop phase');
@@ -121,6 +122,10 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
             !file.split('/').some(s=>!s||s==='.'||s==='..') &&
             task.paths.some(scope=>file===scope||file.startsWith(scope+'/'))),'记录的文件越过任务范围');
         }
+        if (usage) requireThat(status!=='RUNNING' && unit.state==='RUNNING' &&
+          [usage.input,usage.output,usage.cacheRead??0].every(n=>Number.isSafeInteger(n)&&n>=0) &&
+          Number.isSafeInteger(usage.input+usage.output) && (usage.cacheRead??0)<=usage.input &&
+          (!usage.model||usage.model.length<=128),'仅完成一次任务时可记录本次桌面实报用量，缓存必须计入输入');
         unit.state = status;
         if (commit) unit.commit = commit;
         if (status === 'PASS' || status === 'FAIL') {
@@ -133,6 +138,8 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
             result: {
               status,
               summary: String(summary || ''),
+              ...(usage && {context:{provider:'desktop',model:usage.model,source:'desktop',
+                tokens:{input:usage.input,output:usage.output,cacheRead:usage.cacheRead??0}}}),
               files: Array.isArray(files) ? files : [],
               ...(commit ? { commit } : {})
             }

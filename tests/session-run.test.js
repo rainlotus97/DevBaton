@@ -309,3 +309,20 @@ test('digest reports missing checks and does not count historical self-approval'
   assert.equal(digest.checksPassed,0);
   assert.equal(digest.checksTotal,3);
 });
+
+test('desktop token reports are single-use and never double count cache reads', async t=>{
+  const {runner}=makeRunnerFixture(t);
+  const run=await runner.tools.start_session_run.call({draftId:'d1',version:1});
+  const record=(status,usage)=>runner.tools.record_session_task.call({runId:run.id,taskId:'t1',status,usage});
+  const usage={input:1000,cacheRead:700,output:250,model:'test-client'};
+  assert.throws(()=>record('PASS',usage),/桌面实报/);
+  record('RUNNING');
+  assert.throws(()=>record('PASS',{...usage,cacheRead:1001}),/桌面实报/);
+  const report=record('PASS',usage);
+  assert.equal(report.tokenSummary.total.total,1250);
+  assert.equal(report.tokenSummary.byUnit.t1.total,1250);
+  assert.equal(report.promptHistory[0].source,'desktop');
+  assert.equal(report.tokenSummary.byModel['test-client'].cacheRead,700);
+  assert.throws(()=>record('PASS',usage),/桌面实报/);
+  assert.equal(runner.tools.list_runs.call({}).runs[0].tokens.total,1250);
+});

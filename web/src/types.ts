@@ -334,6 +334,7 @@ export interface RunDigest {
 }
 
 export interface RunSummary {
+  canSupplement?: boolean;
   localCheckStatus?: string;
   modelRoles?: RoleModels;
   simulation?: boolean;
