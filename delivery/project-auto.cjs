@@ -96,7 +96,11 @@ function detectStack(dir) {
   } else if (exists('Cargo.toml')) {
     standards = { mode: 'quality', kind: 'standards', command: ['cargo', 'check'] };
   } else {
-    standards = { mode: 'quality', kind: 'standards', command: ['git', 'diff', '--check', '{baseSha}', 'HEAD', '--'] };
+    // Preflight has no range. Check the baseline commit against its first
+    // parent (or the empty tree for a root), then measure the full candidate diff.
+    standards = { mode: 'quality', kind: 'standards',
+      baselineCommand: ['git', 'show', '--check', '--format=short', '--first-parent', '-m', 'HEAD', '--'],
+      command: ['git', 'diff', '--check', '{baseSha}', 'HEAD', '--'] };
   }
 
   let build;

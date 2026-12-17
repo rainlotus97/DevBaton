@@ -20,14 +20,14 @@ function reported(spec, content) {
     "require('node:fs').writeFileSync(process.argv[1], process.argv[2])", '{output}/metrics.json', content] };
 }
 
-async function project(t, checks) {
+async function project(t, checks, initial = "console.log('base');\n") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-quality-'));
   t.after(() => fs.rmSync(root, { force: true, recursive: true }));
   const repo = path.join(root, 'repo');
   fs.mkdirSync(repo);
   await git(repo, ['init', '-b', 'main']);
   const source = path.join(repo, 'source.cjs');
-  fs.writeFileSync(source, "console.log('base');\n");
+  fs.writeFileSync(source, initial);
   await git(repo, ['add', 'source.cjs']);
   await git(repo, ['commit', '-m', 'Base']);
   const baseSha = await git(repo, ['rev-parse', 'HEAD']);
@@ -49,7 +49,7 @@ async function project(t, checks) {
 test('quality configuration requires explicit measurements and valid budgets', () => {
   for (const spec of [standards, timing, memory, reported(timing, '{}')]) validateQuality(spec, 'check');
   for (const spec of [
-    null, { ...standards, kind: 'unknown' }, { ...standards, command: 'lint' }, { ...standards, command: [''] },
+    null, { ...standards, baselineCommand: [] }, { ...standards, kind: 'unknown' }, { ...standards, command: 'lint' }, { ...standards, command: [''] },
     { ...standards, maxDurationMs: 100 }, { ...timing, maxDurationMs: 0 }, { ...timing, maxDurationMs: NaN },
     { ...timing, maxDurationMs: '50' }, { ...timing, timeoutMs: 0 }, { ...memory, maxRssMiB: Infinity },
     { ...memory, command: ['node', 'other.cjs'] }, { ...memory, report: undefined },
@@ -235,7 +235,10 @@ test('fallback checks the entire frozen range even when HEAD alone is clean', as
     await git(repo, ['commit', '-m', file]);
     return git(repo, ['rev-parse', 'HEAD']);
   };
-  await change('first.txt', 'error  \n');
+  const badBase = await change('first.txt', 'error  \n');
+  const preflight = await start('preflight', { baseSha: badBase, candidateSha: badBase });
+  assert.equal(preflight.checks[0].status, 'FAIL');
+  assert.match(store.get(preflight.checks[0].log).toString(), /first\.txt/);
   const candidateSha = await change('last.txt', 'clean\n');
   await git(repo, ['show', '--check', '--format=short', 'HEAD']);
   const result = await start('missed', { candidateSha });
@@ -245,4 +248,30 @@ test('fallback checks the entire frozen range even when HEAD alone is clean', as
   assert.equal((await start('fixed', { candidateSha: clean })).status, 'PASS');
   assert.notEqual((await start('missing', { candidateSha: clean, baseSha: undefined })).status, 'PASS');
   assert.notEqual((await start('reversed', { candidateSha, baseSha: clean })).status, 'PASS');
+});
+
+test('fallback preflight inspects a root commit against the empty tree', async t => {
+  for (const invalid of [true, false]) {
+    const { config, start, store, request } = await project(t, { standards }, invalid ? 'bad  \n' : 'clean\n');
+    config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(config.repo)).config.checks.standards;
+    const result = await start('root', { candidateSha: request.baseSha });
+    assert.equal(result.checks[0].status, invalid ? 'FAIL' : 'PASS');
+    if (invalid) assert.match(store.get(result.checks[0].log).toString(), /source\.cjs/);
+  }
+});
+
+test('fallback preflight checks changes brought in by a merge', async t => {
+  const { config, start, store } = await project(t, { standards });
+  const { repo } = config;
+  config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(repo)).config.checks.standards;
+  await git(repo, ['checkout', '-b', 'side']);
+  fs.writeFileSync(path.join(repo, 'side.txt'), 'bad  \n');
+  await git(repo, ['add', 'side.txt']);
+  await git(repo, ['commit', '-m', 'Side']);
+  await git(repo, ['checkout', 'main']);
+  await git(repo, ['merge', '--no-ff', '-m', 'Merge', 'side']);
+  const sha = await git(repo, ['rev-parse', 'HEAD']);
+  const result = await start('merge', { baseSha: sha, candidateSha: sha });
+  assert.equal(result.checks[0].status, 'FAIL');
+  assert.match(store.get(result.checks[0].log).toString(), /side\.txt/);
 });

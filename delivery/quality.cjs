@@ -14,9 +14,13 @@ function validateQuality(spec, name) {
   expect(isRecord(spec) && spec.mode === 'quality' && typeof spec.kind === 'string' &&
     Object.hasOwn(measures, spec.kind), 'expected quality kind standards, performance or memory');
   const { limit } = measures[spec.kind];
-  expect(Array.isArray(spec.command) && spec.command.length &&
-    spec.command.every(arg => typeof arg === 'string' && !arg.includes('\0')) && spec.command[0].trim(),
-    'expected a nonempty command array');
+  const validCommand = args => Array.isArray(args) && args.length &&
+    args.every(arg => typeof arg === 'string' && !arg.includes('\0')) && args[0].trim();
+  expect(validCommand(spec.command), 'expected a nonempty command array');
+  if (spec.baselineCommand !== undefined) {
+    expect(spec.kind === 'standards' && validCommand(spec.baselineCommand) &&
+      spec.command.some(arg => arg.includes('{baseSha}')), 'expected a baseline command for range-based standards');
+  }
   if (spec.timeoutMs !== undefined) expect(Number.isSafeInteger(spec.timeoutMs) && spec.timeoutMs > 0 &&
     spec.timeoutMs <= 2147483647, 'invalid timeoutMs');
   if (limit) expect(positive(spec[limit]), 'expected a positive ' + limit);
@@ -26,7 +30,7 @@ function validateQuality(spec, name) {
     expect(spec.command.some(arg => arg.includes('{output}')), 'report command must include {output}');
   }
   for (const key of Object.keys(spec)) {
-    expect(['mode', 'kind', 'command', 'timeoutMs', 'report', limit].includes(key), 'unexpected quality option ' + key);
+    expect(['mode', 'kind', 'command', 'baselineCommand', 'timeoutMs', 'report', limit].includes(key), 'unexpected quality option ' + key);
   }
 }
 
@@ -65,7 +69,8 @@ async function quality(spec, name, context, output, artifacts, execute) {
   let command;
   let failure;
   try {
-    command = await execute(spec.command, { ...context, timeout: spec.timeoutMs }, { output: directory, baseSha: context.baseSha });
+    const baseline = spec.baselineCommand && context.baseSha && context.baseSha === context.candidateSha;
+    command = await execute(baseline ? spec.baselineCommand : spec.command, { ...context, timeout: spec.timeoutMs }, { output: directory, baseSha: context.baseSha });
   } catch (error) {
     if (context.signal.aborted) throw error;
     command = error;
