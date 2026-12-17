@@ -224,7 +224,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   async function runArtifact(runId, ref, offset) {
     artifactRef(ref);
     const run = load(runId);
-    const permitted = json([run.evidence, run.preflightEvidence, run.units, run.hold, run.componentChecks, run.stageAttempts]).includes(`"sha256":"${ref.sha256}"`);
+    const permitted = json([run.evidence, run.preflightEvidence, run.units, run.hold, run.componentChecks, run.stageAttempts, run.reviewSupplements]).includes(`"sha256":"${ref.sha256}"`);
     requireThat(permitted, 'Artifact is not referenced by this run');
     const data = await evidenceBytes(ref, new Set(Object.values(run.endpoints)));
     requireThat(data && offset >= 0 && offset <= data.length, 'Evidence artifact or offset is unavailable');

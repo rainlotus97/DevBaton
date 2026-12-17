@@ -24,8 +24,14 @@ function receipt(run,source,caseId,store){
     const test=source.baseline.cases.find(c=>c.id===row.id&&c.check==='functional');
     requireThat(test && row.status==='PASS' && row.capture?.candidateSha===run.candidateSha,'缺少与提交绑定的真实操作记录');
     const trace=checkedTrace(test,row,source.platform,store,run.candidateSha);
+    // Include actual intermediate checks, including a second client or
+    // relaunch. Do not include user input, paths, request bodies or screenshots.
+    const observations=trace.map(({step,action,client,testId,expected,observed,status})=>({
+      step,action,client:client||'main',testId,status,
+      ...(!['fill','select'].includes(action) && {expected,observed})
+    }));
     return {id:row.id,expected:test.expected.slice(0,220),steps:trace.length,assertions:row.assertions,
-      lastAssertion:row.lastAssertion,trace:row.trace.sha256,
+      lastAssertion:row.lastAssertion,trace:row.trace.sha256,traceRef:row.trace,observations,
       artifacts:revisionFor([row.log,row.frames,row.capture])};
   });
   return {caseId,sourceId:source.id,sourceRound:source.round,sha:source.candidateSha,rows,
@@ -37,7 +43,9 @@ function attach(run,item){
   const others=items.filter(e=>e.caseId!==item.caseId||e.sourceId!==item.sourceId);
   requireThat(others.length<12,'本次补充证据已达上限');
   // A newer execution of the same source supersedes its old reference.
-  run.reviewSupplements=others.concat(item);
+  const next=others.concat(item);
+  requireThat(Buffer.byteLength(JSON.stringify(next))<=192*1024,'补证内容过大，请按争议用例选择少量相关步骤');
+  run.reviewSupplements=next;
   return true;
 }
 function eligible(run){

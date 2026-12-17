@@ -143,7 +143,8 @@ test('purge checks the exact trash generation and erases only the selected stand
   const a=await make(),b=await make();
   registry.bindings.set({directory,projectId:a.id});
   for(const p of [a,b]){
-    registry.tasks.call(p,{action:'create',note:'saved'});
+    const ticket=registry.tasks.call(p,{action:'create',note:'saved'});
+    if(p===a)registry.tasks.call(p,{action:'update',taskId:ticket.taskId,version:1,status:'done',message:'verified'});
     await p.call('create_brief',{input:{note:'saved',files:[{name:'body.md',text:'keep'}]}});
   }
   const remove={action:'remove',projectId:a.id,confirm:'Order'};
@@ -188,4 +189,26 @@ test('archive removal is scoped to one project and reversible without deleting r
   assert.deepEqual((await call('p','hide','done',owner)).hidden,['run:done']);
   assert.deepEqual((await call('q')).hidden,[]);
   assert.deepEqual((await call('p','restore','done',owner)).hidden,[]);
+});
+
+test('purge rejects unfinished work including dependencies, rolling back bindings and retaining both histories',async t=>{
+  const {registry,directory}=fixture(t);
+  let project=await registry.resolve(registry.manage({action:'create',label:'Demo'}).project.id);
+  registry.bindings.set({directory,projectId:project.id});
+  const task=args=>registry.tasks.call(project,args);
+  const parent=task({action:'create',note:'parent'});
+  const child=task({action:'create',note:'dependent',dependsOn:[parent.taskId]});
+  const base={projectId:project.id,confirm:'Demo'};
+  for(const [index,status] of ['open','doing','verify'].entries()){
+    if(index)task({action:'update',taskId:child.taskId,version:index,status,message:'test'});
+    registry.recycle({...base,action:'remove'});
+    const {generation}=registry.recycle({action:'list'}).projects[0];
+    assert.throws(()=>registry.recycle({...base,action:'purge',generation,registered:false}),/未完成/);
+    registry.recycle({...base,action:'restore'});
+    project=await registry.resolve(project.id);
+    assert.equal(registry.bindings.match(directory).projectId,project.id);
+    assert.deepEqual(task({action:'get',taskId:child.taskId}).dependsOn,[parent.taskId]);
+    assert.equal(task({action:'get',taskId:child.taskId}).version,index+1);
+    if(!index)task({action:'update',taskId:parent.taskId,version:1,status:'done',message:'verified'});
+  }
 });

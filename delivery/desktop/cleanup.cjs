@@ -65,7 +65,17 @@ function purge(db,root,projectId,registered,binding){
   }
   const names=fs.existsSync(files)?fs.readdirSync(files):[];
   requireThat(names.every(n=>/^[0-9a-f]{64}$/.test(n)&&fs.lstatSync(path.join(files,n)).isFile()),'存在未知资料，请核对后再清理');
-  if(has('tasks','tasks'))requireThat(!db.prepare("SELECT 1 FROM tasks.tasks WHERE owner=? AND status='doing'").get(owner),'存在进行中的任务，请恢复项目并处理');
+  if(has('tasks','tasks')){
+    // Same write transaction as the purge. Never infer completion from a
+    // parent's state or a paginated task list. Completed internal edges are inert.
+    const pending=db.prepare("SELECT count(*) AS n FROM tasks.tasks WHERE owner=? AND status IS NOT 'done'").get(owner).n;
+    requireThat(!pending,`仍有 ${pending} 个未完成任务，请先恢复项目，处理待办、依赖和验收。`);
+    const orphan=db.prepare(`SELECT 1 FROM tasks.task_history h, json_each(h.event,'$.origin.dependsOn') d
+      WHERE h.owner=? AND h.version=1 AND NOT EXISTS (
+        SELECT 1 FROM tasks.tasks p WHERE p.owner=h.owner AND p.taskId=d.value AND p.status='done'
+      ) LIMIT 1`).get(owner);
+    requireThat(!orphan,'任务依赖未解决，请先恢复项目并核对前置任务。');
+  }
   for(const table of ['task_history','tasks'])if(has('tasks',table))db.prepare('DELETE FROM tasks.'+table+' WHERE owner=?').run(owner);
   for(const table of ['local_briefs','svg_inbox','svg_catalog','svg_compiled','hidden_archive']){
     if(has('main',table))db.prepare('DELETE FROM '+table+' WHERE owner=?').run(table==='hidden_archive'?owner:binding);

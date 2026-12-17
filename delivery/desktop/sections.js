@@ -106,7 +106,7 @@ export function sections({$,element,request,refresh,choose,forget}){
           input.oninput=()=>{confirm.disabled=input.value!==p.label;};
           panel.append(element('strong',p.label+' · '+p.id),element('p',p.registered
             ?bi('仅解除工作台登记，保留仓库、交付记录与后台服务。无法从回收站恢复。输入完整名称确认。','Detach locally. Keep repository, runs and services. Type the name to confirm.')
-            :bi('永久清除本项目任务、需求、附件和设计稿。不会删除本机源码，无法撤销。输入完整名称确认。','Delete tasks, briefs and assets permanently. Source code stays. Type the name to confirm.')),
+            :bi('请先完成所有任务。删除后将清除本项目任务、需求、附件和设计稿。不会删除本机源码，无法撤销。输入完整名称确认。','Delete tasks, briefs and assets permanently. Source code stays. Type the name to confirm.')),
             input,cancel,confirm);
           row.hidden=true;
           row.after(panel);

@@ -387,7 +387,17 @@ test('supplement requires intact independent traces, matching candidate and fres
   const {revision}=op();
   assert.equal(op().added,false);
   assert.equal(run.paused,true);
-  assert.equal(run.reviewSupplements[0].rows[0].steps,5);
+  const receipt=run.reviewSupplements[0].rows[0];
+  assert.equal(receipt.steps,5);
+  assert.deepEqual(receipt.observations.map(r=>r.action),['click','checked','relaunch','checked','enabled']);
+  assert.deepEqual(receipt.observations.filter(r=>r.action==='checked').map(r=>[r.testId,r.expected,r.observed]),
+    [['switch','false','false'],['switch','false','false']]);
+  assert.deepEqual(receipt.traceRef,row.trace);
+  assert.equal(JSON.parse(store.get(receipt.traceRef)).length,5);
+  const input=JSON.parse(require('../delivery/context.cjs').reviewInput(
+    {candidateSha:sha,deliveryHistory:{supplements:run.reviewSupplements}},'',[]));
+  assert.deepEqual(input.deliveryHistory.supplements[0].rows[0].observations,
+    JSON.parse(JSON.stringify(receipt.observations)));
   assert.deepEqual(events,['REVIEW_EVIDENCE_ATTACHED']);
   const retry={action:'review',revision,confirmed:true};
   assert.throws(()=>op({...retry,confirmed:false}),/明确确认/);
