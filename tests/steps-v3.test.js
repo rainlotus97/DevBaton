@@ -321,6 +321,11 @@ test('isolated workbench observer captures stage-specific evidence without modif
   assert.equal(checkedTrace(flow,row,'web',store,sha).length,4);
   const inspection=row.supplement.stageInspection;
   assert.ok(!inspection.unavailable,inspection.unavailable);
+  assert.deepEqual(inspection.differences,[]);
+  assert.equal(inspection.sourceChecks.find(c=>c.check==='review').hasFreshReceipt,false);
+  assert.ok(row.supplement.testCenter.visibleCases.length);
+  assert.ok(row.supplement.testCenter.visibleGate);
+  assert.ok(row.supplement.testCenter.draft);
   assert.deepEqual(inspection.observations.map(o=>o.clicked),['quality','test','review']);
   assert.ok(inspection.visibleChecks.length);
   assert.ok(inspection.observations[0].rows.some(r=>r.includes('build')));

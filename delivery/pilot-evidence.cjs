@@ -26,7 +26,12 @@ async function inspectStages(page,artifacts) {
     await observer.goto(location.href,{waitUntil:'domcontentloaded'});
     const entry=observer.getByText('历史回放 · 验收前',{exact:true}).first();
     await entry.click();
-    const result={fixture:await entry.innerText(),page:'workspace.plan',observations:[]};
+    // The fixture contains status labels without independent receipts.
+    // Compare the actual UI to that input, never to the live project's gate.
+    const input=require('./examples/round-history.json').checks;
+    const result={fixture:await entry.innerText(),page:'workspace.plan',observations:[],
+      sourceChecks:input.map(row=>({check:row.check,status:row.status,
+        ...(['qa','review'].includes(row.check)&&{hasFreshReceipt:!!row.agent&&row.context?.mode==='fresh'})}))};
     for(const key of ['quality','test','review']){
       const button=observer.locator('[data-stage="'+key+'"]:visible');
       await button.click();
@@ -45,6 +50,13 @@ async function inspectStages(page,artifacts) {
         rows:values.slice(0,8).map(s=>s.slice(0,100)),screenshot});
       result.visibleChecks=evidence.slice(0,10).map(s=>s.slice(0,100));
     }
+    const titles=result.observations.flatMap(o=>o.rows);
+    result.differences=result.sourceChecks.filter(row=>{
+      const matches=titles.filter(value=>value.startsWith(row.check+' · '));
+      if(matches.length!==1)return true;
+      if(row.hasFreshReceipt===false)return !/仅自报|Unverified self-report/.test(matches[0]);
+      return row.status!=='PASS'||!/(通过|Passed|PASS)$/.test(matches[0]);
+    }).map(row=>row.check);
     return result;
   } finally {await observer.close();}
 }
@@ -73,8 +85,16 @@ function watch(page,test,log,artifacts) {
     async step(id){
       if(id==='workspace.plan' && ids.has('workspace.tests') && !extra.stageInspection)
         extra.stageInspection=await inspectStages(page,artifacts).catch(error=>({unavailable:error.message.slice(0,200)}));
-      if(id==='workspace.tests' && extra.stageInspection)
-        extra.visibleTestCenter=(await page.getByTestId(id).innerText()).trim().slice(0,220);
+      if(id==='workspace.tests' && extra.stageInspection){
+        const view=page.getByTestId(id);
+        const gates=view.locator('.db-gate-bar');
+        const cases=view.locator('.wb-case-item > summary');
+        await cases.first().waitFor({timeout:5000,state:'visible'}).catch(()=>{});
+        extra.testCenter={source:'isolated pilot draft (separate from historical run)',
+          draft:await view.locator('.wb-card-head select').first().inputValue({timeout:1500}).catch(()=>null),
+          visibleGate:await gates.innerText({timeout:1500}).catch(()=>null),
+          visibleCases:await cases.allInnerTexts()};
+      }
       if(['models.planner.options','release.owner','run.actualModel'].includes(id))await visible(id);
     },
     async end(){
