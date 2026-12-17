@@ -195,7 +195,7 @@ async function webCases(spec, cases, context, artifacts) {
         requireThat(response?.ok(), 'Web 起始页面不可用，HTTP ' + response?.status());
       }
       page = await openClient('main');
-      const witness=require('./pilot-evidence.cjs').watch(page,test,probe.log);
+      const witness=require('./pilot-evidence.cjs').watch(page,test,probe.log,artifacts);
       const reads=[];
       let writes=0,stepNumber=0;
       // A second client can answer a brief while the observed page stays open.

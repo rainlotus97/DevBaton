@@ -304,3 +304,26 @@ test('board skill example is executable and rejects ambiguous targets, visibilit
   assert.equal(pickTarget('one\ntwo','two'),'two');
   assert.equal(pickTarget('one\n'),'one');
 });
+
+test('isolated workbench observer captures stage-specific evidence without modifying the approved navigation',async t=>{
+  const {store,context}=fixture(t);
+  const socket=net.createServer().listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const port=socket.address().port;
+  await new Promise(done=>socket.close(done));
+  const flow={id:'walkthrough',check:'functional',expected:'阶段与证据可见',steps:[
+    {action:'click',testId:'nav.plan'},{action:'visible',testId:'workspace.plan'},
+    {action:'click',testId:'nav.tests'},{action:'visible',testId:'workspace.tests'}]};
+  const result=await webCases({origin:'http://127.0.0.1:'+port,start:['node','delivery/examples/independent-pilot.cjs','{port}'],stepTimeoutMs:12000},
+    [flow],{...context,cwd:process.cwd()},store);
+  const row=result.cases[0];
+  assert.equal(row.status,'PASS',row.summary);
+  assert.equal(checkedTrace(flow,row,'web',store,sha).length,4);
+  const inspection=row.supplement.stageInspection;
+  assert.ok(!inspection.unavailable,inspection.unavailable);
+  assert.deepEqual(inspection.observations.map(o=>o.clicked),['quality','test','review']);
+  assert.ok(inspection.visibleChecks.length);
+  assert.ok(inspection.observations[0].rows.some(r=>r.includes('build')));
+  assert.ok(inspection.observations[1].rows.some(r=>r.includes('functional')));
+  for(const o of inspection.observations)assert.ok(store.get(o.screenshot).length>100);
+});
