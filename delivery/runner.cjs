@@ -501,7 +501,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(gitHandoff && { gitHandoff }),
       changedFiles: [...new Set(Object.values(run.units).flatMap(unit => unit.attempts.at(-1)?.result.files || []))],
       requirementVersion: run.draftVersion, notApplicable:run.notApplicable,
-      releasePreview: run.profile === 'delivery' ? require('./release-policy.cjs').previewRelease(config,run) : undefined,
+      releasePreview: run.profile === 'delivery' && !run.legacyLocalOnly ? require('./release-policy.cjs').previewRelease(config,run) : undefined,
       acceptanceKey: acceptanceKey(run), round: run.round, target: run.target, repository: run.repository,
       blocks:gates.blocks(run),prMode:config.release?.prMode||config.github?.prMode||'draft_pr',
       actions: !run.sessionMode && !run.legacyLocalOnly && run.profile === 'delivery' && (!gates.blocks(run).length || config.v3?.testing.block.allowReviewRequest!==false) ? ['local', 'draft_pr'] : ['local'],
@@ -890,7 +890,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         }
         let pickPreview;
         if (job.stage === 'review' && outcome.state === 'FINISHED' && outcome.result?.status === 'PASS' &&
-            run.profile === 'delivery' && (config.github?.cherryPick?.targets?.length || config.release?.cherryPick?.targets?.length || config.release?.autoMerge === true || config.github?.autoMerge === true)) {
+            run.profile === 'delivery' && !run.legacyLocalOnly && (config.github?.cherryPick?.targets?.length || config.release?.cherryPick?.targets?.length || config.release?.autoMerge === true || config.github?.autoMerge === true)) {
           pickPreview = await require('./release-policy.cjs').inspectRelease(config, run)
             .catch(() => ({error:'目标分支预检失败，请核对本地引用'}));
         }
@@ -1414,6 +1414,28 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     resume_run: tool('Resume the run with its current stage and approved revision.', toolRunId, ({ runId }) => {
       const run = load(runId);
       requireThat(run.phase!=='manual' && run.paused && !['BUDGET','REPAIR_BUDGET'].includes(run.hold?.code), 'Not paused or additional budget needed');
+      // Older desktop handoffs ran remote branch checks even though their
+      // frozen packet only permits local acceptance. Revalidate every original
+      // gate and the exact review receipt without issuing another model job.
+      if(run.legacyLocalOnly===true && run.hold?.code==='PICK_TAKEOVER'){
+        const last=run.stageAttempts.at(-1);
+        const review=run.evidence.find(e=>e.check==='review');
+        requireThat(run.phase==='review' && run.hold.stage==='review' && run.profile==='delivery' &&
+          !run.workflowSnapshot && !run.sessionMode && !run.testOnly && !run.autoDraftPR &&
+          !run.prAuthorization && !run.decision && !run.pr && !Object.keys(run.jobs).length &&
+          run.requiredChecks.includes('review') && run.settings===settingsFor(config) &&
+          last?.stage==='review' && last.round===run.round && last.candidateSha===run.candidateSha &&
+          last.status==='PASS' && last.result?.status==='PASS' && review?.status==='PASS' &&
+          json(last.result.check)===json(review) && !evidenceGaps(run,run.requiredChecks).length,
+          '本地交付的提交或独立评审回执不完整，请核对证据');
+        run.paused=false;
+        run.hold=null;
+        syncBudget(run);
+        run.remainingMs=Math.max(0,run.deadline-Date.now());
+        run.phase='awaiting_acceptance';
+        save(run,'LOCAL_ACCEPTANCE_READY',{candidate:run.candidateSha,review:last.jobId});
+        return display(run);
+      }
       requireThat(!['REPEATED_DEFECT','QA_DISAGREEMENT','REPAIR_UNASSIGNED','REPAIR_LIMIT','TEST_TIMEOUT','PICK_TAKEOVER'].includes(run.hold?.code),
         '请核对阻塞原因，明确选择复测或修复，不能直接重复派发');
       // A manual pause suppresses the scheduler's UNIT_HELD summary. Resume the

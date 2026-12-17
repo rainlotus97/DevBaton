@@ -55,7 +55,7 @@ async function scenario(t, options = {}, respond = () => null, base = 'a'.repeat
     }
     assert.fail('did not settle');
   }
-  return { runId, calls, call, settle, status, config, restart() { runner = init(); } };
+  return { db, runId, calls, call, settle, status, config, restart() { runner = init(); } };
 }
 
 function decision(state) {
@@ -689,4 +689,32 @@ test('a reused intermediate contribution still waits for its upstream repair',()
   assert.equal(eligible(run,tasks[2]),false);
   run.units.up.state='PASS';
   assert.equal(eligible(run,tasks[2]),true);
+});
+
+test('local-only handoff skips remote preflight and only recovers a matching independent receipt',async t=>{
+  const s=await scenario(t,{profile:'delivery',target:'main',
+    github:{repository:'example/app',target:'main',autoMerge:true},
+    stages:{requirements:'req',implement:'impl',review:'review',test:'test',publish:'pub'}});
+  const read=()=>JSON.parse(s.db.prepare('SELECT data FROM runs WHERE id=?').get(s.runId).data);
+  const save=state=>s.db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(state),s.runId);
+  save({...read(),legacyLocalOnly:true,sessionMode:false});
+  const before=await s.settle();
+  assert.equal(before.phase,'awaiting_acceptance');
+  assert.deepEqual(before.acceptance.actions,['local']);
+  assert.equal(before.acceptance.releasePreview,undefined);
+  const stuck={...read(),paused:true,phase:'review',hold:{stage:'review',code:'PICK_TAKEOVER'}};
+  const count=s.calls.length;
+  for(const patch of [{legacyLocalOnly:false},{autoDraftPR:true},{prAuthorization:{}},{round:stuck.round+1},
+      {evidence:stuck.evidence.filter(e=>e.check!=='functional')},{evidence:stuck.evidence.filter(e=>e.check!=='review')}]){
+    save({...stuck,...patch});
+    assert.throws(()=>s.call('resume_run'));
+  }
+  save(stuck);
+  const restored=s.call('resume_run');
+  assert.equal(restored.phase,'awaiting_acceptance');
+  assert.equal(restored.paused,false);
+  assert.deepEqual(restored.acceptance.actions,['local']);
+  assert.equal(restored.candidateSha,before.candidateSha);
+  assert.equal(s.calls.length,count);
+  assert.throws(()=>s.call('accept_candidate',{...decision(restored),action:'draft_pr'}));
 });
