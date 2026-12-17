@@ -40,6 +40,7 @@ async function inspectStages(page,artifacts) {
       const rows=detail.locator('article:visible > strong');
       await rows.first().waitFor({state:'visible'});
       const values=await rows.allInnerTexts();
+      const keys=await rows.evaluateAll(items=>items.map(el=>el.dataset.check));
       const checks=observer.locator('.wb-details:visible > .wb-card-head:visible');
       await checks.first().waitFor({state:'visible'});
       const evidence=await checks.allInnerTexts();
@@ -47,12 +48,12 @@ async function inspectStages(page,artifacts) {
         throw Error('未读到展开阶段的检查明细 '+key);
       const screenshot=artifacts.put('image/png',await observer.screenshot({scale:'css'}));
       result.observations.push({clicked:key,visiblePanel:'stage.detail.'+key,
-        rows:values.slice(0,8).map(s=>s.slice(0,100)),screenshot});
+        keys:keys.slice(0,8),rows:values.slice(0,8).map(s=>s.slice(0,100)),screenshot});
       result.visibleChecks=evidence.slice(0,10).map(s=>s.slice(0,100));
     }
-    const titles=result.observations.flatMap(o=>o.rows);
+    const titles=result.observations.flatMap(o=>o.rows.map((title,i)=>({title,key:o.keys[i]})));
     result.differences=result.sourceChecks.filter(row=>{
-      const matches=titles.filter(value=>value.startsWith(row.check+' · '));
+      const matches=titles.filter(item=>item.key===row.check).map(item=>item.title);
       if(matches.length!==1)return true;
       if(row.hasFreshReceipt===false)return !/仅自报|Unverified self-report/.test(matches[0]);
       return row.status!=='PASS'||!/(通过|Passed|PASS)$/.test(matches[0]);

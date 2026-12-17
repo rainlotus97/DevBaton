@@ -1,3 +1,5 @@
+import {checkDepth,stepName,describe} from '../lib/description';
+import {verifiedEvidence} from '../components/StageDetails';
 import { TestAssets } from '../components/TestAssets';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
@@ -33,10 +35,11 @@ interface TestsState {
 
 // Rechecks update an existing delivery. Creation order alone can select
 // diagnostics from an older commit or a different draft.
-function latestForDraft(runs: RunSummary[], draftId: string, version?: number) {
+function latestForDraft(runs: RunSummary[], draftId: string, version?: number, head?:string) {
   // Archiving a superseded diagnostic also changes updatedAt. Keep it in history only.
-  return runs.filter(r => !r.closed && r.draftId === draftId && r.draftVersion === version)
-    .sort((a,b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))[0];
+  return runs.filter(r => !r.closed && !r.simulation && r.draftId === draftId && r.draftVersion === version)
+    .sort((a,b) => Number(!!head && b.candidateSha===head) - Number(!!head && a.candidateSha===head) ||
+      (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))[0];
 }
 
 export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce, langVersion: _lang }) => {
@@ -109,7 +112,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
       try {
         const snap = inbox
           ? { info: null, drafts: [], runs: [] }
-          : await wf.snapshot(project.id, { includeBriefs: false }).catch(() => ({ info: null, drafts: [], runs: [] }));
+          : await wf.snapshot(project.id, { includeBriefs: false });
         if (cancelled) return;
         const drafts: DraftSummary[] = snap.drafts || [];
         setSnapshot({ projectId: project.id, info: snap.info, drafts, runs: snap.runs || [] });
@@ -172,7 +175,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
       if (cancelled) return;
 
       const latestRun =
-        latestForDraft(snapshot.runs,selectedDraftId,full.draftVersion) ||
+        latestForDraft(snapshot.runs,selectedDraftId,full.draftVersion,snapshot.info?.baseSha) ||
         null;
 
       let detail: RunDetail | null = null;
@@ -214,13 +217,14 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
     });
   }, [draftDoc]);
 
+  const currentRun = runDetail && (!snapshot?.info?.baseSha || runDetail.candidateSha===snapshot.info.baseSha) ? runDetail : null;
   const gateStats = useMemo(() => {
     let pass = 0;
     let fail = 0;
     let block = 0;
     let pending = 0;
     for (const c of cases) {
-      const s = runDetail?.evidence?.findLast(e => e.check === c.check)?.cases?.find(row=>row.id===c.id)?.status;
+      const s = verifiedEvidence(currentRun,c.check)?.cases?.find(row=>row.id===c.id)?.status;
       if (s === 'PASS') pass++;
       else if (s === 'FAIL') fail++;
       else if (s === 'BLOCK') block++;
@@ -231,14 +235,14 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
       : block ? bi('阻塞待核证，终验需豁免', 'Blocked · waiver required')
       : bi('机测用例通过', 'Automated cases passed');
     return { pass, fail, block, pending, gate };
-  }, [cases, runDetail]);
+  }, [cases, currentRun]);
 
   if (!project) return null;
   if (!project.online) return <div className="wb-empty db-fade-in">{t('home.offline')}</div>;
 
   const hasCurrentSnap = Boolean(snapshot && snapshot.projectId === project.id);
   if (!hasCurrentSnap && loading) return <PageLoading />;
-  if (error && !hasCurrentSnap) return <div className="wb-empty">{error}</div>;
+  if (error) return <div className="wb-empty">{error}</div>;
   if (!snapshot || snapshot.projectId !== project.id) return null;
 
   const inbox = project.profile === 'inbox';
@@ -270,7 +274,6 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   }
 
   if(loadedDraft!==selection)return <PageLoading />;
-  const latestRun = latestForDraft(runs,selectedDraftId,draftVersion);
   const relatedRuns = runs.filter((r) => r.draftId === selectedDraftId);
   const plat = platformBadge(draftDoc?.platform || info?.platform);
 
@@ -280,7 +283,8 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
       const res = await requestJson<{ filename: string; mime: string; base64: string; count: number }>('/export-xlsx', {
         projectId: project.id,
         draftId: selectedDraftId,
-        runId: latestRun?.id,
+        runId: currentRun?.id ?? null,
+        draftVersion,
         mode
       });
       downloadBase64File(res);
@@ -296,6 +300,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
     const exportSummary = deps.$('exportSummary');
     if (caseInput) {
       caseInput.value = rows.length ? JSON.stringify({ cases: rows }, null, 2) : '';
+      caseInput.dispatchEvent(new Event('input'));
     }
     if (exportSummary) {
       exportSummary.textContent = rows.length
@@ -305,8 +310,11 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
     deps.$('testKit')?.click();
   };
 
+  const scripted = cases.filter(c=>c.check==='functional' && c.steps?.length && c.verifyMode!=='manual');
+  const shallow = scripted.filter(c=>!checkDepth(c.steps!));
   const handleRunHead = async () => {
     if (!info?.baseSha) return;
+    const origin=selection;
     setRunningHead(true);
     setStatusMsg(bi('正在启动当前提交测试…', 'Starting test run…'));
     try {
@@ -315,10 +323,13 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
         version: draftVersion,
         baseSha: info.baseSha
       });
+      if(selectionRef.current!==origin)return;
       deps.store.state.planSelection = { kind: 'run', id: run.id };
       deps.go('plan', project.id);
     } catch (e) {
+      if(selectionRef.current!==origin)return;
       setStatusMsg(e instanceof Error ? e.message : 'Test run failed');
+    } finally {
       setRunningHead(false);
     }
   };
@@ -367,7 +378,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
             {info?.baseSha && (
               <small className="wb-sub">
                 {[
-                  `${bi('基线 ', 'HEAD ')}${info.baseSha.slice(0, 10)}`,
+                  `${bi('执行仓库 ', 'HEAD ')}${info.baseSha.slice(0, 10)}`,
                   ...(info.testChecks || []).map((c) => labelCheck(c, info))
                 ].filter(Boolean).join(' · ')}
               </small>
@@ -386,12 +397,23 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
           <button type="button" data-testid="cases.export-ui" disabled={!cases.some(c=>c.steps?.length)} onClick={handleExportUi}>
             {bi('用当前用例生成代码','Generate from these cases')}
           </button>
-          <button type="button" className="primary" disabled={!info?.baseSha || runningHead} onClick={handleRunHead}>
+          <button type="button" className="primary" disabled={!info?.baseSha || runningHead || !cases.length} onClick={handleRunHead}>
             {t('tests.runHead')}
           </button>
           {statusMsg && <small className="wb-sub">{statusMsg}</small>}
         </div>
 
+        <div className="wb-sub" data-testid="tests.scope" style={{lineHeight:1.65,overflowWrap:'anywhere'}}>
+          {bi('运行当前提交会执行项目检查和草案用例，不调用 AI。单项复跑请从「项目用例」选取并保存。','Run HEAD checks and draft cases without AI. Save selected cases in Project cases for individual runs.')}
+          <div>{bi('功能脚本','Functional scripts')} {scripted.length} · {bi('共','Total')} {scripted.reduce((n,c)=>n+c.steps!.length,0)} {bi('步','steps')}
+            {shallow.length>0 && <span className="asset-warn"> · {shallow.length} {bi('条未核对最终业务值','without a final state check')}</span>}
+          </div>
+          {runDetail && !currentRun && <div className="asset-warn" data-testid="tests.stale">
+            {bi('下方历史证据来自其他提交','Historical evidence from another commit')} {runDetail.candidateSha?.slice(0,10)||'—'} · {bi('不计入当前结果，请运行当前提交测试。','Excluded from current results. Run HEAD tests.')}
+          </div>}
+          {currentRun && <div>{bi('结果版本','Results for')} {currentRun.candidateSha?.slice(0,10)} · {runDisplayStatus(currentRun)}</div>}
+          {currentRun?.hold?.message && <div role="alert">{currentRun.hold.message}</div>}
+        </div>
         <div className="db-gate-bar">
           <div className="db-gate-pills">
             <span className="db-badge green">{`${gateStats.pass} ${bi('通过', 'PASS')}`}</span>
@@ -411,7 +433,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
             ) : (
               cases.map((c) => {
                 const saved = verdicts[c.id];
-                const autoCase = runDetail?.evidence?.findLast((e) => e.check === c.check)?.cases?.find((item) => item.id === c.id);
+                const autoCase = verifiedEvidence(currentRun,c.check)?.cases?.find((item) => item.id === c.id);
                 return (
                   <details key={c.id} className="wb-case-item">
                     <summary>
@@ -441,6 +463,7 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
                       </small>
                     </summary>
 
+                    {shallow.includes(c) && <p className="asset-warn">{bi('当前步骤只能证明控件可见或操作完成。涉及保存、开关等业务时，请增加值、状态或重新打开后的断言。','Add a value, state or persistence assertion for business behavior.')}</p>}
                     {c.precondition && (
                       <p className="wb-sub" style={{ margin: '6px 0 4px', fontSize: 12 }}>
                         {`${bi('前置条件：', 'Precondition: ')}${c.precondition}`}
@@ -456,12 +479,12 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
                               <span className={`db-step-kind ${isAssert ? 'assert' : ''}`}>
                                 {isAssert ? bi('断言', 'Assert') : bi('操作', 'Action')}
                               </span>
-                              <code>{s.action}</code>
+                              <span>{stepName(s.action)}</span>
                               {s.client && <small>{s.client}</small>}
                               {(s.testId || s.target || s.path) && <code>{[s.method,s.testId||s.target||s.path,s.direction].filter(Boolean).join(' ')}</code>}
                               {s.status!=null && <strong>HTTP {s.status}</strong>}
                               {s.field && <code>{s.field}</code>}
-                              {(s.value??s.expected)!=null && <strong>{String(s.value??s.expected)}</strong>}
+                              {(s.value??s.expected)!=null && <strong>{s.action==='fill'?'•••':describe(s.value??s.expected)}</strong>}
                             </li>
                           );
                         })}

@@ -513,8 +513,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <header><h3 id="kitTitle" data-i18n="dlg.uiKit">导出 UI 测试</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <p data-i18n="dlg.uiKitDesc">输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。</p>
 <div id="formats"><button data-format="ios">iOS · Swift</button><button data-format="android">Android · Kotlin</button><button data-format="web">Web · JSON</button><button data-format="arkui">ArkUI · JSON</button></div>
-<div class="row"><label for="caseInput" data-i18n="dlg.caseJson">用例 JSON</label><button id="restoreExample" class="subtle" data-i18n="dlg.loadTemplate">载入格式模板</button><label class="import"><span data-i18n="dlg.openFile">打开文件</span><input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
-<textarea rows="11" id="caseInput" spellcheck="false"></textarea>
+<div class="row"><strong id="exportCount"></strong><button id="restoreExample" class="subtle" data-i18n="dlg.loadTemplate">载入格式模板</button><label class="import"><span data-i18n="dlg.openFile">打开文件</span><input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
+<div id="exportCases"></div>
+<details id="caseEditor"><summary data-i18n="dlg.caseJson">高级 · 编辑用例 JSON</summary>
+<textarea aria-label="JSON" rows="11" id="caseInput" spellcheck="false"></textarea></details>
 <div id="exportSummary" role="status"></div>
 <textarea rows="7" id="exportCode" hidden readonly aria-label="生成结果"></textarea>
 <footer><button id="copyTests" hidden data-i18n="dlg.copyTests">复制内容</button><button id="downloadTests" hidden data-i18n="dlg.downloadTests">下载文件</button><button id="generate" class="primary" data-i18n="dlg.generatePreview">生成预览</button></footer>

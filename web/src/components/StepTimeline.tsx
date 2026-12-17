@@ -1,3 +1,4 @@
+import {describe} from '../lib/description';
 import React, { useEffect, useRef, useState } from 'react';
 import type { ArtifactRef, CheckCaseEvidence } from '../types';
 import { bi } from '../lib/i18n';
@@ -215,7 +216,7 @@ function Playback({ row, load }: { row: Case; load: Loader }) {
     {frames}
     {(step.control || step.bounds) && <details>
       <summary>{bi('控件快照','Control snapshot')}</summary>
-      <pre style={{ overflow: 'auto' }}>{JSON.stringify({ at: step.at, bounds: step.bounds, ...step.control }, null, 2)}</pre>
+      <div className="wb-sub" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{describe({ at: step.at, bounds: step.bounds, ...step.control })}</div>
     </details>}
     {row.log && <details onToggle={event => setLog(event.currentTarget.open)}>
       <summary>{bi('操作日志','Operation log')}</summary>

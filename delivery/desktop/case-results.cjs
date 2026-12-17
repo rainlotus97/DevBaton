@@ -99,7 +99,10 @@ async function resolveDraftExportData(registry, payload, root = defaultDir) {
   const mergedResults = {};
   if (mode === 'with_results') {
     const {runs=[]}=await project.call('list_runs');
-    const matched=runs.find(r=>r.draftId===targetDraftId && r.draftVersion===draftVersion && (!runId||runId===r.id));
+    requireThat(payload.draftVersion===undefined || payload.draftVersion===draftVersion,'草案已更新，请刷新后重新导出');
+    // null explicitly requests manual records only. Do not silently choose
+    // a different candidate when the displayed commit has no machine result.
+    const matched=runId===null?undefined:runs.find(r=>!r.closed && !r.simulation && r.draftId===targetDraftId && r.draftVersion===draftVersion && (!runId||runId===r.id));
     requireThat(!runId||matched,'运行记录与当前草案版本不匹配');
     if (matched) {
       const run = await project.call('run_status', {runId:matched.id});

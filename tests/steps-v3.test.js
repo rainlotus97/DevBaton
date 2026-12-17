@@ -328,7 +328,9 @@ test('isolated workbench observer captures stage-specific evidence without modif
   assert.ok(row.supplement.testCenter.draft);
   assert.deepEqual(inspection.observations.map(o=>o.clicked),['quality','test','review']);
   assert.ok(inspection.visibleChecks.length);
-  assert.ok(inspection.observations[0].rows.some(r=>r.includes('build')));
-  assert.ok(inspection.observations[1].rows.some(r=>r.includes('functional')));
+  assert.ok(inspection.observations[0].keys.includes('build'));
+  assert.match(inspection.observations[0].rows[inspection.observations[0].keys.indexOf('build')],/构建|Build/);
+  assert.ok(inspection.observations[1].keys.includes('functional'));
+  assert.match(inspection.observations[1].rows[inspection.observations[1].keys.indexOf('functional')],/功能验证|Functional/);
   for(const o of inspection.observations)assert.ok(store.get(o.screenshot).length>100);
 });

@@ -240,6 +240,8 @@ export interface ArtifactRef {
 }
 
 export interface CheckCaseEvidence {
+  steps?:number;
+  assertions?:number;
   trace?: ArtifactRef;
   id: string;
   status: string;

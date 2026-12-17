@@ -1,3 +1,4 @@
+import {stepName} from '../lib/description';
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DraftCase, ProjectInfo, RunSummary, WorkbenchViewDeps } from '../types';
@@ -34,7 +35,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
   const current = rows.find(c=>c.id===active);
   const audit = report?.audit.find(c=>c.id===active);
   const overlap = selected.some(c=>library?.suite.cases.some(item=>item.id===c.id));
-  const history = runs.filter(r=>r.testOnly && !r.draftId && !r.simulation).slice(0,5);
+  const history = runs.filter(r=>r.testOnly && !r.draftId && !r.simulation).sort((a,b)=>(b.updatedAt||'').localeCompare(a.updatedAt||'')).slice(0,5);
   const invoke = (action:string, args = {}) => deps.wf.invoke(projectId,'test_assets',{action,...args});
   const request = async (work:()=>Promise<void>) => {
     setBusy(true);
@@ -48,7 +49,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
     setPreview(data);
     const first = (data || library)?.suite.cases[0]?.id;
     setActive(first || '');
-    setSelection(first ? [first] : []);
+    setSelection([]);
     setConfirm(undefined);
     setError('');
   }
@@ -57,7 +58,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
     setPreview(undefined);
     const first = data.suite.cases[0]?.id;
     setActive(first || '');
-    setSelection(first ? [first] : []);
+    setSelection([]);
   }
   function inspect(read:()=>Promise<unknown>) {
     void request(async()=>{
@@ -100,22 +101,22 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
   return <>
     <button type="button" data-testid="tests.assets" onClick={()=>{
       setOpen(true);
-      setLibrary(undefined);
+      setLibrary(undefined);setSelection([]);setActive('');
       setPreview(undefined);
       void request(async()=>saved(await invoke('list')));
-    }}>{bi('项目用例','Project cases')}</button>
+    }}>{bi('项目用例 · 复用与移除','Project cases · Reuse and remove')}</button>
     {open && createPortal(<DetailModal open onClose={close} title={bi('项目用例','Project cases')}
       subtitle={projectId+'  /  '+(info?.platform==='arkui'?'OpenHarmony':'Web')+'  ·  '+bi('独立回归，不改变交付验收','Separate from acceptance')}
       footer={confirm ? <>
         <span className="asset-message">{confirm==='run'
-          ? bi('在 '+info?.baseSha?.slice(0,10)+' 执行所选步骤，可能修改测试数据。','Run on HEAD. Steps may change test data.')
+          ? bi('在 '+info?.baseSha?.slice(0,10)+' 仅运行所选功能步骤，不调用 AI。可能修改测试数据。','Run on HEAD. Steps may change test data.')
           : confirm==='remove' ? bi('仅从项目用例移除，保留草案和历史证据。','Remove from library only. Keep drafts and history.')
             : bi('替换同名用例，历史结果保持不变。','Replace matching cases and keep past results.')}</span>
         <button onClick={()=>setConfirm(undefined)}>{bi('取消','Cancel')}</button>
         <button className="primary" onClick={()=>apply(confirm==='replace'?'save':confirm)}>{bi('确认','Confirm')} · {selection.length}</button>
       </> : <>
         <span className="asset-message">{bi('已选 ','Selected ')}{selection.length} / {rows.length}</span>
-        <button disabled={busy || !selection.length} onClick={download}>{bi('导出 JSON','Export JSON')}</button>
+        <button disabled={busy || !selection.length} onClick={download}>{bi('导出所选','Export selected')}</button>
         {preview ? <button className="primary" disabled={busy || !selection.length}
           onClick={()=>overlap ? setConfirm('replace') : apply('save')}>{bi('保存所选','Save selected')}</button> : <>
           <button disabled={busy || !selection.length} onClick={()=>setConfirm('remove')}>{bi('移除','Remove')}</button>
@@ -125,7 +126,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
       </>}>
       <div className="asset-tools">
         {preview && <button disabled={locked} onClick={()=>display()}>← {bi('返回项目库','Library')}</button>}
-        <button data-testid="tests.assets.import" disabled={locked || !library} onClick={()=>file.current?.click()}>{bi('导入 JSON','Import JSON')}</button>
+        <button data-testid="tests.assets.import" disabled={locked || !library} onClick={()=>file.current?.click()}>{bi('导入用例文件','Import cases')}</button>
         <input type="file" hidden accept=".json,application/json" ref={file} onChange={e=>{
           const f = e.target.files?.[0];
           e.target.value='';
@@ -135,7 +136,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
           });
         }}/>
         {draft.length>0 && <button disabled={locked || !library} onClick={()=>inspect(async()=>describe(draft))}>
-          {bi('检查当前草案','Inspect draft')} · {draft.length}</button>}
+          {bi('从当前草案选取','Choose from draft')} · {draft.length}</button>}
         {info?.hasCaseLibrary && <button disabled={locked || !library} onClick={()=>inspect(async()=>{
           const git = await deps.wf.invoke(projectId,'get_page_cases',{baseSha:info.baseSha});
           return describe(git.cases);
@@ -148,7 +149,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
         <h4 data-testid="tests.audit.title">{bi('脚本自检','Script checks')}</h4>
         <div className="wb-sub">{bi('检查平台动作与断言覆盖。实际效果需运行验证，不调用模型。','Checks platform steps and assertions. Run to verify outcomes. No model calls.')}</div>
         {!!library && !library.runnable && <div className="wb-sub">{bi('当前项目未启用可用的功能执行器，仅可管理用例。','No functional runner available. Library only.')}</div>}
-        {!busy && !!library && !rows.length && <div className="asset-empty">{bi('项目库还没有用例。导入 v1 JSON 或从草案选取可执行步骤。','Import v1 JSON or inspect executable draft steps.')}</div>}
+        {!busy && !!library && !rows.length && <div className="asset-empty">{bi('从草案选取可执行用例，保存后可单独运行、组合复跑或移除。也可以导入用例文件。','Import v1 JSON or inspect executable draft steps.')}</div>}
         {rows.length>0 && <div className="asset-grid">
           <div className="asset-list">
             <label><input type="checkbox" disabled={locked} checked={selection.length===rows.length}
@@ -158,9 +159,8 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
                 onChange={e=>setSelection(e.target.checked ? [...selection,row.id] : selection.filter(k=>k!==row.id))}/>
               <button className="subtle" disabled={locked} aria-pressed={active===row.id} onClick={()=>{
                 setActive(row.id);
-                if (selection.length<=1) setSelection([row.id]);
               }}>
-                {row.id}{!!report?.audit[i].warnings.length && <span className="db-badge amber">{bi('待核对','Check')}</span>}
+                {row.title||row.id}{!!report?.audit[i].warnings.length && <span className="db-badge amber">{bi('待核对','Check')}</span>}
               </button>
             </div>)}
           </div>
@@ -171,7 +171,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
             {audit.warnings.map((w,i)=><div key={i} className="asset-warn">{w.step && '#'+w.step+' · '}{w.message}</div>)}
             <small className="wb-sub">{audit.assertions} {bi('项页面断言','page assertions')} · {current.steps?.length} {bi('步','steps')}</small>
             <ol>{current.steps?.map((s,i)=><li key={i}>
-              {s.client==='secondary'?'② ':''}{s.action} <code>{s.testId || s.target || s.path?.split('?')[0]}</code>
+              {s.client==='secondary'?'② ':''}{stepName(s.action)} <code>{s.testId || s.target || s.path?.split('?')[0]}</code>
               {s.action==='response' && <span> {s.method || 'GET'} · {s.status} {s.field}</span>}
               {s.direction && ' '+s.direction}
               {s.action==='fill' ? ' •••' : (s.value ?? s.expected) !== undefined && ' → '+String(s.value ?? s.expected)}

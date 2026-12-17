@@ -74,7 +74,7 @@ export function sections({$,element,request,refresh,choose,forget}){
       for(const p of rows){
         const row=element('div','','deletedRow');
         const label=element('div',p.label);
-        label.append(element('small',formatDate(p.removed)+(p.profile==='inbox'?bi(' · 独立项目',' · Standalone'):bi(' · 执行项目',' · Workflow'))));
+        label.append(element('small',formatDate(p.removed)+(!p.registered?bi(' · 独立项目',' · Standalone'):bi(' · 执行项目',' · Workflow'))));
         const button=action(bi('恢复','Restore'),async()=>{
           button.disabled=true;
           try{

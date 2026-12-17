@@ -394,9 +394,38 @@ function initExport($) {
     output = null;
     $('generate').disabled = false;
     $('exportSummary').textContent = '';
+    previewCases();
     for (const key of ['copyTests', 'downloadTests', 'exportCode']) $(key).hidden = true;
   }
-  $('testKit').onclick = () => $('uiKit').showModal();
+  function previewCases(){
+    const content=$('caseInput').value.trim();
+    const list=$('exportCases');
+    list.replaceChildren();
+    let rows;
+    try{
+      const data=content?JSON.parse(content):[];
+      rows=Array.isArray(data)?data:data?.cases;
+      if(!Array.isArray(rows))throw Error();
+    }catch{
+      $('exportCount').textContent=bi('格式有误，请展开高级编辑','Invalid format. Check the advanced editor.');
+      return;
+    }
+    $('exportCount').textContent=bi(rows.length+' 条用例',rows.length+' cases');
+    if(!rows.length)list.textContent=bi('可从测试中心带入草案用例，或载入模板查看示例。','Choose draft cases in Test center or load a sample.');
+    for(const item of rows.slice(0,30)){
+      const row=document.createElement('div');
+      const title=document.createElement('strong');
+      title.textContent=String(item?.title||item?.id||'—')+' · '+(item?.steps?.length||0)+bi(' 步',' steps');
+      row.append(title,document.createTextNode(String(item?.expected||'')));
+      list.append(row);
+    }
+    if(rows.length>30)list.append(bi('仅预览前 30 条，导出包含全部用例。','Showing 30. All cases will be exported.'));
+  }
+  $('testKit').onclick = () => {
+    $('caseEditor').open=false;
+    previewCases();
+    $('uiKit').showModal();
+  };
   $('caseInput').placeholder = bi('粘贴用例 JSON 或打开文件', 'Paste case JSON or open a file');
   $('caseInput').oninput = reset;
   $('restoreExample').onclick = () => { $('caseInput').value = example(); reset(); };
@@ -409,7 +438,7 @@ function initExport($) {
     const v = version;
     try {
       const text = await file.text();
-      if (version === v) $('caseInput').value = text;
+      if (version === v) { $('caseInput').value = text; previewCases(); }
     } catch { if (version === v) $('exportSummary').textContent = bi('无法读取文件', 'Failed to read file'); }
   };
   const formats = document.querySelectorAll('[data-format]');
@@ -424,7 +453,10 @@ function initExport($) {
     const v = version;
     $('generate').disabled = true;
     try {
-      const input = JSON.parse($('caseInput').value);
+      if (!$('caseInput').value.trim()) throw Error(bi('请先带入用例或载入模板。','Open cases or load the example first.'));
+      let input;
+      try { input=JSON.parse($('caseInput').value); }
+      catch { throw Error(bi('用例格式有误，请检查文件或展开高级编辑。','Invalid case file. Check the advanced editor.')); }
       if (input?.version !== undefined && !['devbaton/ui-cases/v1', 'uiforge/page-cases/v1'].includes(input.version))
         throw Error(bi('无法识别用例版本', 'Unrecognized case version'));
       const result = await request('/export-ui', { target, cases: Array.isArray(input) ? input : input.cases });

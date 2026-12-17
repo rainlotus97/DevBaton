@@ -168,7 +168,10 @@ export const RunDetail: React.FC<RunDetailProps> = ({
           setReturnCaseId((prev) => prev || res.acceptance!.cases![0].id);
         }
         const stage: PipelineStageKey =
-          res.phase === 'integrate' ? 'integrate' : res.phase === 'test' ? 'test'
+          (res.testOnly || res.profile==='candidate') && (res.phase==='complete'||res.phase==='test')
+            ? buildPipelineStages(res,null,info).find(s=>s.state==='failed'||s.state==='blocked')?.key ??
+              buildPipelineStages(res,null,info).find(s=>s.key==='test'||s.key==='visual')?.key ?? 'plan'
+          : res.phase === 'integrate' ? 'integrate' : res.phase === 'test' ? 'test'
             : res.phase === 'review' ? 'review'
             : res.phase === 'manual' || res.phase === 'awaiting_acceptance' || res.phase === 'publish' || res.phase === 'complete' ? 'release'
             : 'develop';
@@ -208,9 +211,10 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   const stages = buildPipelineStages(run, null, info);
   const checks = run.requiredChecks || [];
   const hasAgentChecks = checks.some(name => name === 'qa' || name === 'review');
-  const machineOnly = run.testOnly || (run.profile === 'candidate' && !!checks.length && !hasAgentChecks);
+  const machineOnly = (run.testOnly || run.profile === 'candidate') && !hasAgentChecks;
+  const oldTest = machineOnly && !!info?.baseSha && !!run.candidateSha && info.baseSha!==run.candidateSha;
   const retestDetail = machineOnly
-    ? bi('重新执行此提交的项目检查和用例，保留上轮证据。工作流不会派发 AI 测试或评审。',
+    ? (oldTest ? bi('将复现旧版本，不会运行新代码。','Replaying an older version. ') : '') + bi('重新执行此提交的项目检查和用例，保留上轮证据。工作流不会派发 AI 测试或评审。',
         'Rerun configured checks and cases on this commit, preserving prior evidence. No QA or review agents will be dispatched.')
     : [
         bi('本轮终验记录将归入历史。', 'Current acceptance moves to history.'),
@@ -359,7 +363,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
                 {`${bi('时间线', 'Timeline')} · ${run.events.length}`}
               </button>
             )}
-            {!run.simulation&&run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>补测当前提交</button>}
+            {!run.simulation&&run.canRetest&&run.candidateSha&&<button type="button" disabled={busy} onClick={()=>ask('retest')}>{oldTest?bi('复跑旧版本','Replay old commit'):bi('补测当前提交','Retest commit')}</button>}
             {!run.simulation && run.phase !== 'complete' && !run.sessionMode && run.phase!=='manual' && (
               <button type="button" disabled={busy} onClick={handleTogglePause}>
                 {run.paused ? bi('恢复派发', 'Resume') : bi('暂停派发', 'Pause')}
@@ -384,6 +388,10 @@ export const RunDetail: React.FC<RunDetailProps> = ({
             )}
           </div>
         </div>
+        {oldTest && <div className="asset-warn" data-testid="run.old-test">
+          {bi('这条记录固定在旧提交','This run is pinned to')} {run.candidateSha?.slice(0,10)} · {bi('执行仓库当前为','Current HEAD')} {info?.baseSha?.slice(0,10)}
+          <button type="button" className="subtle" onClick={()=>deps.go('tests',project.id)}>{bi('去测试中心选择当前版本','Open test center')} →</button>
+        </div>}
         {ctrlMsg && <small className="wb-sub" style={{ flex: 'none' }}>{ctrlMsg}</small>}
 
         <div className="wb-tabs" style={{ flex: 'none' }}>

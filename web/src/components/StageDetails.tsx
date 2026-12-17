@@ -1,5 +1,5 @@
 import type {DraftDoc,PipelineStage,RunDetail,UsageRow} from '../types';
-import {bi,labelUnitState} from '../lib/i18n';
+import {bi,labelUnitState,labelCheck} from '../lib/i18n';
 
 export function verifiedEvidence(run:RunDetail|null|undefined, name:string) {
   if(!run) return;
@@ -32,7 +32,9 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
     {run?.hold?.message && <p>{run.hold.message}</p>}
     {key==='plan' && <>
       {run?.draftId && <small>{bi('关联草案','Draft')} v{run.draftVersion} · {run.draftId}</small>}
-      {scope && <p>{bi('仅验证所选用例，不执行开发与交付。','Test only. No development or delivery.')}</p>}
+      {scope && <p>{run?.candidateSha?.slice(0,10)} · {bi('仅测试，不执行开发与交付。','Test only. No development or delivery.')}
+        {!run?.requiredChecks?.some(c=>c==='qa'||c==='review') && bi('本轮不调用 AI。','No AI calls.')}
+        {run?.requiredChecks?.map(name=>labelCheck(name)).join(' · ')}</p>}
       {!scope && !plan?.length && <p>{bi('未取得本次需求明细，不能确认需求覆盖。','No requirement details available for this run.')}</p>}
       {plan?.map(b=><article key={b.id}><strong>{b.id} · {b.requirement}</strong><p>{b.flow}</p>
         <small>{bi('关联用例','Cases')} · {b.cases?.join(', ') || bi('未关联','None')}</small></article>)}
@@ -56,7 +58,7 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
       const base=run?.preflightEvidence?.findLast(e=>e.check===name);
       const self=run?.evidence?.some(e=>e.check===name) && !row;
       return <article key={name}>
-        <strong>{name} · {self ? bi('仅自报，缺少独立执行证据','Unverified self-report') : labelUnitState(row?.status||'NOT_RUN')}</strong>
+        <strong data-check={name}>{labelCheck(name)} · {self ? bi('仅自报，缺少独立执行证据','Unverified self-report') : row ? labelUnitState(row.status) : active.length ? bi('等待结果','Awaiting result') : labelUnitState('NOT_RUN')}</strong>
         {!row && !self && name==='review' && <p>{run?.manual?.localOnly ? bi('本地人工核验未执行独立评审。','Local verification did not run independent review.') :
           run?.phase==='review' ? bi('等待独立评审返回结论和日志。','Awaiting review verdict and log.') :
           bi('本次没有评审结果。评审在前置检查通过后执行。','No verdict. Review follows prerequisite checks.')}</p>}
@@ -65,7 +67,9 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
         {row?.findings?.map((f,i)=><p key={i}>{f.severity} {f.path} {f.line} · {f.summary}</p>)}
         {run?.caseExpectations?.filter(c=>c.check===name).map(c=>{
           const result=row?.cases?.find(item=>item.id===c.id);
-          return <p key={c.id}>{c.id} · {c.expected} → {result?.status||bi('未执行','Not run')} {result?.summary}</p>;
+          return <p key={c.id}>{c.id} · {c.expected} → {result ? labelUnitState(result.status) :
+            row ? bi('缺少用例结果','Missing case result') : active.length?bi('等待结果','Awaiting result'):bi('未执行','Not run')}
+            {result && <small> · {result.steps??'—'} {bi('步','steps')} · {result.assertions??'—'} {bi('项断言','assertions')}</small>} {result?.summary}</p>;
         })}
       </article>;
     })}

@@ -1,3 +1,4 @@
+import {describe} from '../lib/description';
 import {useRoleModels} from '../lib/roleModels';
 import React,{useEffect,useState} from 'react';
 import {DetailModal,PageLoading} from './DetailModal';
@@ -99,8 +100,8 @@ export function ProjectSettings({project,deps,onClose}:Props){
         </div>
       </details>
       <details><summary>查看生效配置与变更</summary>
-        <pre className="wb-pre">{JSON.stringify(data?.changes,null,2)}</pre>
-        <pre className="wb-pre">{JSON.stringify(v,null,2)}</pre></details>
+        <pre className="wb-pre">{describe(data?.changes)}</pre>
+        <pre className="wb-pre">{describe(v)}</pre></details>
     </fieldset>}
   </DetailModal>;
 }

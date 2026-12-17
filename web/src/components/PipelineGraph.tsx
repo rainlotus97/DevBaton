@@ -70,7 +70,8 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
   const hasPlan = Boolean(run.draftId);
   add('plan', only ? bi('测试范围','Test scope') : bi('需求计划','Requirements'),
     only || hasPlan ? 'passed' : 'pending', 'blue', 'draft', '',
-    only ? bi('仅测试','Test only') : hasPlan ? bi('已关联','Linked') : bi('无关联计划','No linked plan'));
+    only ? [run.caseExpectations?.length ? bi(run.caseExpectations.length+' 条用例',run.caseExpectations.length+' cases') : bi('仅测试','Test only'),
+      run.requiredChecks?.some(c=>c==='review'||c==='qa') ? bi('含 AI','With AI') : bi('无 AI','No AI')].join(' · ') : hasPlan ? bi('已关联','Linked') : bi('无关联计划','No linked plan'));
   col++;
   if (!only) {
     const units = Object.values(run.units || {});
@@ -132,7 +133,7 @@ export function buildPipelineStages(run?: RunDetail | null, draft?: DraftDoc | n
     const selfReported = verdict?.status === 'PASS' && !verifiedEvidence(run,'review');
     const stage = selfReported ? 'pending' : checkState(['review'], 'review');
     add('review', bi('独立评审','Independent review'), stage,
-      'sky', 'eye', bi('评审中','Reviewing'), selfReported ? bi('仅自检','Self-check only') : missingLabel(stage, ['review']));
+      'sky', 'eye', bi('评审中','Reviewing'), verdict?.status==='REVIEW' ? bi('待核对证据','Evidence needed') : selfReported ? bi('仅自检','Self-check only') : missingLabel(stage, ['review']));
     stages[stages.length - 1].checks = ['review'];
     col++;
   }

@@ -481,7 +481,7 @@ test('stage selection shows frozen inputs, scoped findings and reported usage wi
     }
     createRoot(document.body).render(<Graph/>);`},bundle:true,write:false,jsx:'automatic',platform:'browser',define:{'process.env.NODE_ENV':'"production"'}});
   await page.addScriptTag({content:code.outputFiles[0].text});
-  for(const [name,pattern] of Object.entries({plan:/检查订单号/,develop:/1,?250 Token/,quality:/build/,test:/订单已保存/,review:/仅自检|仅自报/})){
+  for(const [name,pattern] of Object.entries({plan:/检查订单号/,develop:/1,?250 Token/,quality:/构建与测试|Build & Test/,test:/订单已保存/,review:/仅自检|仅自报/})){
     await page.locator('[data-stage="'+name+'"]').click();
     const detail=page.getByTestId('stage.detail.'+name);
     assert.match(await detail.innerText(),pattern);

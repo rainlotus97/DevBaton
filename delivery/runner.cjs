@@ -328,11 +328,18 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     const settings = testOnly ? settingsFor(config) : compiled.settings;
     const identity = [draftId, version, planHash];
     if (testOnly) identity.push('test_draft', settings);
-    const runId = 'run-' + hash(json(identity)).slice(0, 24);
-    const old = db.prepare('SELECT data FROM runs WHERE id=?').get(runId);
-    if (old) {
+    let runId = 'run-' + hash(json(identity)).slice(0, 24);
+    const existing = db.prepare('SELECT data FROM runs WHERE id=?');
+    for (let old = existing.get(runId); old; old = existing.get(runId)) {
       const saved = JSON.parse(old.data);
+      // A closed diagnostic is immutable. A new explicit test request starts
+      // a successor. Concurrent requests still converge on the same live run.
+      if (testOnly && saved.testOnly && saved.phase === 'complete' && saved.decision?.action === 'closed') {
+        runId = 'run-' + hash(json([identity,'after',runId])).slice(0, 24);
+        continue;
+      }
       if (testOnly && canRetest(saved)) return retest({ runId, candidateSha });
+      if (testOnly && saved.paused) throw Error(saved.hold?.message || '上次测试仍处于暂停状态，请先处理该记录');
       return display(saved);
     }
     const run = {
@@ -530,7 +537,13 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     else requireThat(args.acceptanceKey === undefined, 'Stale acceptance key');
     // Persist the transition before starting any asynchronous work so concurrent
     // clicks cannot issue a second retest or accept the superseded evidence.
-    if (run.remainingMs !== undefined) run.deadline = Date.now() + run.remainingMs;
+    // A user-triggered machine-only run is a new bounded execution. Keep
+    // cumulative attempts for the audit trail and account per execution.
+    if (run.testOnly && run.profile === 'candidate' && !run.requiredChecks.some(c => ['qa','review'].includes(c))) {
+      run.deadline = Date.now() + run.policy.maxMinutes * 60000;
+      run.testAttemptStart = run.attempts;
+      delete run.budgetPausedAt;
+    } else if (run.remainingMs !== undefined) run.deadline = Date.now() + run.remainingMs;
     delete run.remainingMs;
     run.round++;
     if(run.decision?.waiveBlocks){
@@ -545,6 +558,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     run.evidence = [];
     run.hold = null;
     run.paused = false;
+    syncBudget(run);
     save(run, 'RETEST_REQUESTED', { round: run.round, candidateSha: run.candidateSha });
     void preview.stop(run.id);
     return display(run);
@@ -837,7 +851,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       if (['QUEUED', 'STARTING'].includes(job.state)) bindJob(run, job.stage, job.unit, job.request);
       try {
         if (job.state === 'QUEUED') {
-          if (run.attempts >= run.policy.maxAttempts || Date.now() >= run.deadline) {
+          if (run.attempts - (run.testOnly ? run.testAttemptStart || 0 : 0) >= run.policy.maxAttempts || Date.now() >= run.deadline) {
             run.paused = true;
             run.hold = { code: 'BUDGET', message: '运行预算已用完，请明确追加预算或重新规划' };
             save(run, 'BUDGET_EXHAUSTED');

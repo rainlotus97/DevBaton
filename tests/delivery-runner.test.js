@@ -457,6 +457,29 @@ test('saved drafts can be tested on HEAD under a delivery project without develo
   assert.equal(call('run_status',{runId:check.id}).phase,'complete');
   const again = await call('test_assets',isolated);
   assert.equal(again.round,2);
+  // A paused diagnostic can be rerun days later. Its prior time and attempt
+  // budget must not turn a new machine-only execution into an instant hold.
+  const key = {runId:check.id};
+  const row = JSON.parse(db.prepare('SELECT data FROM runs WHERE id=?').get(key.runId).data);
+  Object.assign(row,{paused:true,hold:{stage:'test',code:'FAIL'},deadline:Date.now()-86400000,
+    budgetPausedAt:Date.now()-86400000,attempts:row.policy.maxAttempts});
+  db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(row),key.runId);
+  await call('test_assets',isolated);
+  await runner.tick(); await runner.tick();
+  assert.equal(call('run_status',key).phase,'complete');
+  assert.equal(calls.length,4);
+  assert.equal(calls[3].includeQA,false);
+
+  await call('test_assets',isolated);
+  call('pause_run',key);
+  call('close_run',{...key,confirmed:true,reason:'cancelled',note:'测试已过期'});
+  const [newRun,concurrent] = await Promise.all([call('test_assets',isolated),call('test_assets',isolated)]);
+  assert.notEqual(newRun.id,check.id);
+  assert.equal(concurrent.id,newRun.id);
+  assert.equal(call('run_status',key).decision.action,'closed');
+  await runner.tick(); await runner.tick();
+  assert.equal(calls.length,5);
+  assert.equal(call('run_status',{runId:newRun.id}).phase,'complete');
 });
 
 test('a paused run can resume a stopped task once, while preserving an explicit handoff', async t => {

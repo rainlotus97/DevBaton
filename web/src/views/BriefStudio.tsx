@@ -1,3 +1,4 @@
+import {describe} from '../lib/description';
 import {PlanDocuments} from '../components/PlanDocuments';
 import { DesignSummary, type DesignUsage } from '../components/DesignSummary';
 import React, { useEffect, useState } from 'react';
@@ -445,15 +446,15 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
                         {b.flow ? ` — ${b.flow}` : ''}
                         {b.edgeCases ? ` (${bi('边界', 'Edge')}: ${b.edgeCases})` : ''}
                         {Boolean(b.architecture || b.codeDesign || b.flows) && (
-                          <div className="wb-sub" style={{ marginTop: 4, fontSize: 11.5 }}>
+                          <div className="wb-sub" style={{ marginTop: 4, fontSize: 12, whiteSpace:'pre-wrap' }}>
                             {b.architecture ? (
-                              <div>{`${bi('架构设计', 'Architecture')}: ${typeof b.architecture === 'string' ? b.architecture : JSON.stringify(b.architecture)}`}</div>
+                              <div>{`${bi('架构设计', 'Architecture')}: ${describe(b.architecture)}`}</div>
                             ) : null}
                             {b.codeDesign ? (
-                              <div>{`${bi('代码设计', 'Code Design')}: ${typeof b.codeDesign === 'string' ? b.codeDesign : JSON.stringify(b.codeDesign)}`}</div>
+                              <div>{`${bi('代码设计', 'Code Design')}: ${describe(b.codeDesign)}`}</div>
                             ) : null}
                             {b.flows ? (
-                              <div>{`${bi('流程设计', 'Flows')}: ${typeof b.flows === 'string' ? b.flows : JSON.stringify(b.flows)}`}</div>
+                              <div>{`${bi('流程设计', 'Flows')}: ${describe(b.flows)}`}</div>
                             ) : null}
                           </div>
                         )}
@@ -481,7 +482,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
                         <summary style={{cursor:'pointer'}}>{`${c.id} · ${c.expected || ''}`}</summary>
                         <small>{[c.priority,c.category,c.check,c.precondition||bi('待核对前置条件','Check preconditions')].filter(Boolean).join(' · ')}</small>
                         <ol>{c.steps?.map((step,i)=><li key={i}>{[step.client,step.action,step.testId||step.target||step.path,
-                          step.value??step.expected,step.status].filter(v=>v!=null).map(v=>typeof v==='object'?JSON.stringify(v):String(v)).join(' · ')}</li>)}</ol>
+                          step.value??step.expected,step.status].filter(v=>v!=null).map(v=>typeof v==='object'?describe(v):String(v)).join(' · ')}</li>)}</ol>
                       </details></li>
                     ))}
                   </ul>
