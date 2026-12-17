@@ -637,3 +637,9 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #exportCases strong{display:block;margin-bottom:4px;color:var(--ink)}
 #caseEditor{margin:12px 0;font-size:13px}
 #caseEditor summary{cursor:pointer}
+
+.deletedRow[hidden]{display:none}
+.bin-confirm{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}
+.bin-confirm p{font-size:13px;line-height:1.6}
+.bin-confirm input{display:block;width:100%;margin-bottom:10px}
+.bin-confirm button{margin-right:8px}

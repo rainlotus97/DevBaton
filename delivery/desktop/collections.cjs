@@ -66,7 +66,7 @@ function collections(root, reserved) {
       .run(projectId,Number(registered),removed,randomUUID());
   }
   function recycle(args) {
-    requireThat(isRecord(args)&&['list','remove','restore'].includes(args.action),'请选择项目回收站操作');
+    requireThat(isRecord(args)&&['list','remove','restore','purge'].includes(args.action),'请选择项目回收站操作');
     const {action,projectId,confirm}=args;
     if(action==='list'&&!fs.existsSync(filename))return {projects:[]};
     const db=open();
@@ -77,14 +77,23 @@ function collections(root, reserved) {
           if(!reserved.has(row.id))projects.push({...row,registered:false});
         }
         for(const {id,removed} of db.prepare('SELECT id,removed FROM project_lifecycle WHERE registered=1 AND removed IS NOT NULL').all()){
-          if(reserved.has(id))projects.push({id,label:reserved.get(id).label,removed,registered:true});
+          if(reserved.has(id)&&removed!=='detached')projects.push({id,label:reserved.get(id).label,removed,registered:true});
         }
+        for(const p of projects)p.generation=states(db,p.id).get(p.id)?.generation||p.removed;
         return {projects:projects.sort((a,b)=>b.removed.localeCompare(a.removed))};
       }
       requireThat(typeof projectId==='string'&&typeof confirm==='string','请明确确认操作和项目名称');
-      db.exec('BEGIN IMMEDIATE');
       const registered=reserved.has(projectId);
-      const row=registered?reserved.get(projectId):read(db,projectId,action==='restore');
+      if(action==='purge')require('./cleanup.cjs').attachStores(db,root,registered);
+      db.exec('BEGIN IMMEDIATE');
+      const row=registered?reserved.get(projectId):read(db,projectId,action!=='remove');
+      const state=states(db,projectId).get(projectId);
+      requireThat(state?.removed!=='detached','项目已解除登记');
+      if(action==='purge'){
+        requireThat(state?.removed && args.generation===(state.generation||state.removed) &&
+          args.registered===registered && row.label===confirm,'项目或删除批次已变化，请重新核对');
+        return {ok:true,...require('./cleanup.cjs').purge(db,root,projectId,registered,row.binding)};
+      }
       requireThat(row.label===confirm,'项目名称已改变，请刷新后确认');
       requireThat(Boolean(states(db,projectId).get(projectId)?.removed)===(action==='restore'),'项目状态已改变，请刷新后确认');
       change(db,projectId,registered,action);

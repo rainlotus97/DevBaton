@@ -1,3 +1,4 @@
+import {requestJson} from '../lib/api';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { BadgeTone, Project, RunDetail, RunSummary, TaskRecord, WorkbenchViewDeps } from '../types';
 import { bi, fmtTokens, formatDate, formatStamp, labelProgress, runDisplayStatus, t } from '../lib/i18n';
@@ -25,6 +26,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
   const [loading, setLoading] = useState(true);
   const [loadedProjectId, setLoadedProjectId] = useState('');
   const [error, setError] = useState('');
+  const [archive,setArchive]=useState<{owner:string;hidden:string[]}>();
+  const [removing,setRemoving]=useState(false);
   const [tickets, setTickets] = useState<TaskRecord[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
 
@@ -58,11 +61,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
     setError('');
 
     const inbox = project.profile === 'inbox';
+    if(loadedProjectId!==project.id){setArchive(undefined);setTicketDetail(null);setRunDetail(null);}
     Promise.all([
       deps.call('task', { projectId: project.id, action: 'list', limit: 100 }).catch(() => ({ items: [] })),
       inbox ? Promise.resolve({ runs: [] }) : deps.wf.invoke(project.id, 'list_runs').catch(() => ({ runs: [] }))
-    ]).then(([ticketRes, runRes]) => {
+      ,requestJson<{owner:string;hidden:string[]}>('/archive-visibility',{projectId:project.id,action:'list'}).catch(()=>undefined)
+    ]).then(([ticketRes, runRes, visibility]) => {
       if (cancelled) return;
+      setArchive(visibility);
       setTickets(ticketRes.items || []);
       setRuns((runRes.runs || []).filter((r: RunSummary) => !r.testOnly && r.profile !== 'candidate' && r.phase === 'complete'));
       setLoadedProjectId(project.id);
@@ -112,8 +118,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
         });
       }
     }
-    return list;
-  }, [tickets, runs, kindFilter, statusFilter, query]);
+    const hidden=new Set(archive?.hidden);
+    return list.filter(r=>!hidden.has(r.type+':'+r.id));
+  }, [tickets, runs, kindFilter, statusFilter, query,archive]);
 
   const activeEntry = useMemo(() => {
     if (!entries.length) return null;
@@ -128,6 +135,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
     }
     filter.selected = { type: activeEntry.type, id: activeEntry.id };
     let cancelled = false;
+    setTicketDetail(null);
+    setRunDetail(null);
     setDetailLoading(true);
     setDetailError('');
     setSaveMsg('');
@@ -167,6 +176,17 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
   if (loadedProjectId !== project.id && loading) return <PageLoading />;
   if (error && loadedProjectId !== project.id) return <div className="wb-empty">{error}</div>;
 
+  async function visibility(action:'hide'|'restore',item:string){
+    if(!project || !archive || removing)return;
+    const [type,key]=item.split(':');
+    setRemoving(true);setError('');
+    try{
+      const next=await requestJson<typeof archive>('/archive-visibility',{projectId:project.id,owner:archive.owner,action,type,key});
+      setArchive(prev=>prev?.owner===next.owner ? next : prev);
+    }catch(e){setError(String(e));}finally{setRemoving(false);}
+  }
+  const hidden=archive?.hidden||[];
+  const nameOf=(key:string)=>runs.find(r=>'run:'+r.id===key)?.title||tickets.find(t=>'ticket:'+t.taskId===key)?.title||key;
   const inbox = project.profile === 'inbox';
   const kindTabs = inbox
     ? [['tickets', t('archive.tickets')]]
@@ -248,6 +268,15 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
             ))}
           </div>
 
+          {archive && <div className="wb-actions">
+            <small>{bi('可见记录','Visible')} · <b data-testid="archive.fixture.count">{entries.length}</b></small>
+            {hidden.length>0 && <details><summary>{bi('已移除','Removed')} · {hidden.length}</summary>
+              {hidden.map((key,index)=><div key={key}>{nameOf(key)} <button disabled={removing} type="button"
+                onClick={()=>visibility('restore',key)}>{bi('恢复','Restore')}</button></div>)}</details>}
+            {!!hidden.length && <button className="subtle" data-testid="archive.restore" type="button" disabled={removing}
+              onClick={()=>visibility('restore',hidden[0])}>{bi('撤销最近移除','Undo removal')}</button>}
+          </div>}
+          {error && <small role="alert">{error}</small>}
           {!inbox && runs.length>0 && <details className="db-usage-history">
             <summary>{bi('项目 Token','Project tokens')} · {reported.length?sumUsage(reported):bi('未报告','Unknown')}</summary>
             <p>{bi('已报告的运行','Runs with data')} {reported.length} / {runs.length}</p>
@@ -309,6 +338,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
 
         <section className="wb-card db-pane-card">
           <div className="db-pane-scroll">
+            {activeEntry && archive && !detailLoading && (runDetail?.phase==='complete'||ticketDetail?.status==='done') &&
+              <div className="wb-actions"><button type="button" data-testid="archive.fixture.hide" disabled={removing}
+                onClick={()=>visibility('hide',activeEntry.type+':'+activeEntry.id)}>{bi('从归档列表移除','Remove from archive')}</button>
+                <small>{bi('保留历史证据，可恢复。','Keeps evidence. Reversible.')}</small></div>}
             {!activeEntry ? (
               <p className="wb-sub">{t('archive.selectPrompt')}</p>
             ) : detailLoading && !ticketDetail && !runDetail ? (

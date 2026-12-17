@@ -83,7 +83,36 @@ export function sections({$,element,request,refresh,choose,forget}){
             await recycle();
           }catch(e){$('binStatus').textContent=e.message;button.disabled=false;}
         });
-        row.append(label,button);
+        const cleanup=action(p.registered?bi('解除登记','Detach'):bi('永久删除','Delete permanently'),()=>{
+          const panel=element('div','','bin-confirm');
+          const input=element('input');
+          input.placeholder=p.label;
+          input.setAttribute('aria-label',bi('输入完整项目名称','Type the project name'));
+          const cancel=action(bi('取消','Cancel'),()=>{panel.remove();row.hidden=false;});
+          const confirm=action(p.registered?bi('确认解除','Detach'):bi('确认永久删除','Delete permanently'),async()=>{
+            if(input.value!==p.label || token!==generation)return;
+            panel.inert=true;
+            try{
+              const result=await request('/projects/recycle',{action:'purge',projectId:p.id,registered:p.registered,
+                generation:p.generation,confirm:input.value});
+              await refresh();
+              await recycle();
+              if(result.remaining)$('binStatus').textContent=bi('删除记录成功，仍有文件未清理。','Some files remain on disk.');
+            }catch(e){$('binStatus').textContent=e.message;panel.inert=false;}
+          },'danger');
+          confirm.dataset.testid='trash.confirm';
+          confirm.disabled=true;
+          input.oninput=()=>{confirm.disabled=input.value!==p.label;};
+          panel.append(element('strong',p.label+' · '+p.id),element('p',p.registered
+            ?bi('仅解除工作台登记，保留仓库、交付记录与后台服务。无法从回收站恢复。输入完整名称确认。','Detach locally. Keep repository, runs and services. Type the name to confirm.')
+            :bi('永久清除本项目任务、需求、附件和设计稿。不会删除本机源码，无法撤销。输入完整名称确认。','Delete tasks, briefs and assets permanently. Source code stays. Type the name to confirm.')),
+            input,cancel,confirm);
+          row.hidden=true;
+          row.after(panel);
+          input.focus();
+        },'danger');
+        cleanup.dataset.testid=p===rows[0]?'trash.fixture.cleanup':'trash.cleanup.'+p.id;
+        row.append(label,button,cleanup);
         $('deletedList').append(row);
       }
     }catch(e){$('binStatus').textContent=e.message;}

@@ -18,7 +18,8 @@ function roundHistory(){
     acceptance:{round,requirementVersion:draftVersion,actions:[],previousFailures,checks,cases:[],behaviors:[]}};
 }
 async function start(port,selection='ab,cf,e'){
-  const loaded={}, runs={round2:roundHistory()};
+  const loaded={}, runs={round2:roundHistory(),
+    archived:{id:'archived',title:'历史归档 · 已完成',phase:'complete',project,profile:'local',platform:'web',jobs:{},units:{},evidence:[]}};
   const config={project,platform:'web',profile:'local',agents:{dev:{},D:{},qa:{},review:{}},requiredChecks:['build','functional','qa','review']};
   const info={...config,workspaceKey,hasPlanning:true,baseSha:'2'.repeat(40),hasTestIds:false,agents:Object.keys(config.agents),
     testChecks:['build','functional'],caseChecks:['functional'],checkModes:{build:'command',functional:'web'},
@@ -61,6 +62,8 @@ async function start(port,selection='ab,cf,e'){
   const file=path.join(temp,'projects.json');
   fs.writeFileSync(file,'{"projects":[]}');
   const local=require('../desktop/projects.cjs').projects(file);
+  const trash=local.manage({action:'create',label:'回收确认示例'}).project;
+  local.recycle({action:'remove',projectId:trash.id,confirm:trash.label});
   const desktop=bridge({
     previewProject:project,
     bindings:{list:()=>[],automatic:()=>[],set(){throw Error('模拟预览不修改本机目录绑定');}},

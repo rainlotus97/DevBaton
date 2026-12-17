@@ -208,8 +208,14 @@ function bridge(registry,port=address.port){
         if(own&&route==='/model-center'){
           return send(res,200,await require('./model-store.cjs').modelCenter(registry,await body(req)));
         }
+        if(own&&route==='/archive-visibility'){
+          if(origin!=='http://'+host)return send(res,403,{error:'请从本地工作台操作'});
+          return send(res,200,await require('./desktop/cleanup.cjs').archive(registry,await body(req)));
+        }
         if(own&&route==='/projects/recycle'){
-          return send(res,200,await registry.recycle(await body(req)));
+          const input=await body(req);
+          if(input.action==='purge' && origin!=='http://'+host)return send(res,403,{error:'请从本地工作台操作'});
+          return send(res,200,await registry.recycle(input));
         }
         if(own&&route==='/handoff'){
           return send(res,200,await require('./desktop/handoff-route.cjs').handleHandoffRoute(registry,await body(req)));
