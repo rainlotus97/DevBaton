@@ -6,6 +6,7 @@ const {execFileSync}=require('node:child_process');
 const {hash}=require('../delivery/protocol.cjs');
 const root=path.resolve(__dirname,'..');
 function pack(out){
+  execFileSync(process.execPath,[path.join(root,'scripts/sync-rules.cjs'),'--check'],{cwd:root,windowsHide:true});
   const files=execFileSync('git',['ls-files','-z','--','delivery','packages','skills','fixtures/ship-card.svg'],
     {cwd:root,windowsHide:true,encoding:'utf8'}).split('\0').filter(f=>f&&
     !/^delivery\/(?:pi\/|examples\/(?!demo\/))/.test(f)&&/\.(cjs|mjs|js|py|json|md|svg|css|html)$/.test(f));
@@ -30,7 +31,7 @@ function pack(out){
     visit(dir);
   }
   for(const dep of ['cross-spawn','fflate','pdfjs-dist','pixelmatch','saxes','yaml','playwright-core'])add(dep,root);
-  const manifest={version:require('../delivery/core/contract.cjs').version,files:{}};
+  const manifest={version:require('../delivery/core/contract.cjs').version,rules:require('../delivery/core/risks.cjs').version,files:{}};
   fs.mkdirSync(out);
   try{
     for(const name of files){

@@ -47,7 +47,20 @@ function documents(draft,dir){
 }
 async function main([cmd,file,...options]){
   switch(cmd){
-    case 'info':return {version,rules:risks.version,commands:['design','plan','inspect','verify','visual','board','run','soak']};
+    case 'info':return {version,rules:risks.version,commands:['verify-pack','design','plan','inspect','verify','visual','board','run','soak']};
+    case 'verify-pack':{
+      const root=fs.realpathSync(path.join(__dirname,'..'));
+      const manifest=json(path.join(root,'manifest.json'));
+      requireThat(manifest.version===version&&manifest.rules===risks.version&&
+        manifest.files?.['scripts/local.cjs']&&manifest.files?.['delivery/core/contract.cjs'],'离线包版本不匹配');
+      const files=Object.entries(manifest.files);
+      for(const [name,digest] of files){
+        const target=path.resolve(root,name);
+        requireThat(target.startsWith(root+path.sep)&&fs.realpathSync(target)===target&&
+          fs.statSync(target).isFile()&&hash(fs.readFileSync(target))===digest,'离线包文件已变化 · '+name);
+      }
+      return {version,rules:risks.version,verified:files.length};
+    }
     case 'design':{
       const bytes=load(file);
       if(/\.svg$/i.test(file))return {source:hash(bytes),...await require('./design-inspect.cjs').inspect([file,...options])};
