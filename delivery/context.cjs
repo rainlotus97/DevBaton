@@ -174,7 +174,7 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
           .filter(s=>require('./blackbox.cjs').controls.includes(s.action))
           .map(({step,action,testId,observed,expected,control})=>({
             step,action,testId,expected,observed,
-            ...(action==='text' && control?.publicDescription && {publicDescription:control.publicDescription}),
+            ...(request.platform==='web' && control?.publicDescription && {publicDescription:control.publicDescription}),
             source:request.platform==='web'?'visible DOM control':'visible device control',
             afterReload:steps.slice(0,step-1).some(x=>x.action==='reload'||x.action==='relaunch')
           }));

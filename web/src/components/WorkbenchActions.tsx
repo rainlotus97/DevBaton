@@ -58,13 +58,14 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
         return <section key={name}><h4>{name} · {cards.length}</h4>
           {cards.map(card=>{
             const key=identity(card),sent=released.includes(key);
+            const statusId='board-status-'+card.revision;
             return <article key={key}>
               <small>{card.plan}{card.base&&' · '+card.base}</small>
               <strong>{card.title}</strong>
               <small>{card.agent||'项目执行器'}{card.units.length>1?' · 同组 '+card.units.join('、'):''}</small>
-              <span role="status" data-testid={'board.result.'+card.id}>{sent?'已派发':card.reason||'已就绪'}</span>
+              <span role="status" id={statusId} data-public-description="true" data-testid={'board.result.'+card.id}>{sent?'已派发':card.reason||'已就绪'}</span>
               <div className="db-guide-actions">
-                {i!==2&&<button type="button" className="primary" data-testid={'board.start.'+card.id}
+                {i!==2&&<button type="button" className="primary" aria-describedby={statusId} data-testid={'board.start.'+card.id}
                   disabled={!!busy||!card.ready||sent} onClick={()=>start(card)}>
                   {busy===key?'派发中…':card.units.length>1?'开始整组 · '+card.units.length:'开始'}</button>}
                 {!data.preview&&<button type="button" className="subtle" onClick={()=>plan(card)}>查看进度</button>}

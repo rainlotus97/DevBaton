@@ -5,6 +5,7 @@ const {eligible,rescheduleGroup,holdForSchedule}=require('./scheduling.cjs');
 
 function cards(run,settings) {
   if (!['develop','preflight'].includes(run.phase) || run.testOnly || run.profile==='candidate') return [];
+  const titles=new Map(run.baseline.tasks.map(task=>[task.id,task.title]));
   return run.baseline.tasks.flatMap(task=>{
     const unit=run.units?.[task.id];
     if(!unit)return [];
@@ -15,7 +16,7 @@ function cards(run,settings) {
     const reason=unit.state==='PASS'?'已完成':run.sessionMode?'由当前会话执行':
       run.paused||run.hold?'已暂停，请到任务编排处理':run.settings!==settings?'配置已变化，请重新校验':
       run.phase!=='develop'&& !run.pool?'等待基线检查':
-      unit.state==='HELD'?'等待处理':unit.state!=='READY'?'执行中':!eligible(run,task)?'等待前置任务 '+dependencies.join('、'):
+      unit.state==='HELD'?'等待处理':unit.state!=='READY'?'执行中':!eligible(run,task)?(dependencies.length?'前置任务尚未完成 · '+dependencies.map(id=>titles.get(id)||id).join('、'):'等待前置任务重新验证'):
       unit.execution?.mode==='scheduled'?'定时启动':unit.execution?.mode!=='manual'?'已排队':
       units.some(id=>run.units[id]?.state!=='READY'||run.units[id].execution?.mode!=='manual')?'同组排期已变更':'';
     const revision=revisionFor([run.project,run.id,run.planHash,run.revision,run.round,run.phase,task.id,units.map(id=>[id,run.units[id]?.scheduleVersion]),run.settings,agent,unit.attempts?.length]);

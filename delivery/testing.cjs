@@ -45,7 +45,7 @@ function inspectControl(nodes, action) {
   // Opt-in, static public help text only. Collect in the assertion's DOM
   // snapshot. Never infer success from associated text or read form values.
   const ref=node.getAttribute('aria-describedby');
-  if(action==='text' && ref && /^[\w-]{1,96}$/.test(ref)){
+  if(['text','enabled','checked','selected','visible'].includes(action) && ref && /^[\w-]{1,96}$/.test(ref)){
     const matches=document.querySelectorAll('#'+CSS.escape(ref));
     const help=matches[0];
     if(matches.length===1 && help.matches('p[data-public-description="true"],span[data-public-description="true"]') &&

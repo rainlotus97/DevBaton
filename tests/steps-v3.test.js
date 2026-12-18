@@ -133,7 +133,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
   const html = `<!doctype html><input type=checkbox data-testid=switch>
-    <button disabled data-testid=disabled>Disabled</button>
+    <button disabled data-testid=disabled aria-describedby="reason">Disabled</button><p id="reason" data-public-description="true">Waiting for prerequisite</p>
     <div role=tab aria-selected=true data-testid=tab>Active</div>
     <p data-testid=state aria-describedby="help"></p><p data-public-description="true" id="help">Visible public help</p><span data-testid=settled aria-busy=true>old</span><script>
     setTimeout(()=>{const el=document.querySelector('span');el.textContent='ready';el.ariaBusy='false'},400);
@@ -141,7 +141,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
     box.checked = localStorage.off !== 'true';
     (box.onchange = () => {
       localStorage.off = !box.checked;
-      document.querySelector('p').innerText = box.checked ? 'on' : 'off';
+      document.querySelector('[data-testid=state]').innerText = box.checked ? 'on' : 'off';
     })();
     console.log("PRIVATE");
     </script>`;
@@ -165,6 +165,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
   assert.equal(trace.at(-1).control.publicDescription,'Visible public help');
   const prompt=require('../delivery/context.cjs').qaPrompt({platform:'web',cases:[flow]},[{check:'functional',cases:[row]}],store,'',true);
   assert.match(prompt,/Visible public help/);
+  assert.match(prompt,/Waiting for prerequisite/);
   assert.equal(trace.at(-1).frame, row.capture.initial);
   assert.equal(trace[0].control.checked, true);
   assert.equal(trace[1].control.checked, false);
