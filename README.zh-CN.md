@@ -4,7 +4,7 @@
 
 DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、一项技术改动或一份需求文档开始，在当前 Agent 对话里确定范围、任务和验收标准。工作流负责执行与检查，最后由你查看证据、体验候选版本、决定是否交付。
 
-[3.0 工作流与验证](docs/devbaton-v3.zh-CN.md) · [快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
+[DSH 插件、离线验证与项目助手](docs/unified-runtime.zh-CN.md) · [3.0 工作流与验证](docs/devbaton-v3.zh-CN.md) · [快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/devbaton-dark.png">
