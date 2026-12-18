@@ -63,7 +63,7 @@ function audit(row) {
 function manage(db,config,args,run) {
   const {project,platform} = config;
   const {action='summary'} = args;
-  const describe = cases => ({suite:{version,platform,cases},audit:cases.map(audit)});
+  const describe = cases => ({suite:{version,platform,cases},audit:cases.map(audit),coverage:require('./coverage.cjs').coverage(cases)});
   if (action === 'inspect') return describe(compile(args.suite,platform));
   db.exec('CREATE TABLE IF NOT EXISTS test_assets (project TEXT, platform TEXT, revision INTEGER, data TEXT, PRIMARY KEY(project,platform))');
   const read = () => db.prepare('SELECT revision,data FROM test_assets WHERE project=? AND platform=?').get(project,platform);

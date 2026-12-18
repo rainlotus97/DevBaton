@@ -91,3 +91,28 @@ npm run verify:workspace
 - [CI 工作流](.github/workflows/acceptance.yml)在隔离环境中运行验收检查。
 
 用 `npm stop` 停止 Web 演练，用 `npm run desktop:stop` 停止桌面服务。项目资料保留。只接入可信的本机仓库和命令。
+
+### 选择协作方式
+
+- **只用开发规则**。将 [devbaton-rules](skills/devbaton-rules/SKILL.md) 所在目录连同 scripts 和 references 安装到客户端技能目录。可离线准备任务说明，不需要启动服务。它不会代替工作台执行权限检查或出具验收记录。
+- **工作台主导**。在项目设置的「Agent 与模型」选择主 Agent。项目助手的常见指引在本地完成，只有明确发送问题才使用模型。进入「任务编排 → 新需求讨论」，保存资料后可交给桌面端，也可直接选择「保存并请主 Agent 规划」。规划使用本机 CLI，按提供方实际返回显示文本和工具状态，部分执行器只返回最终答复。刷新可重连讨论，停止只作用于对应轮次。核对提案、采纳、校验并批准，在任务看板点击已就绪的手动任务。固定脚本复跑不需要调用模型。
+- **桌面协同**。仍可复制讨论指令，让桌面会话补充决策。模型、草案版本、任务和源码按项目区分。已开始的运行沿用批准时的设置。
+
+纯终端流程使用同一服务与审批。以下命令中的大写标识须替换为上一步的实际值。discuss 会调用规划模型，未指定 --agent 时使用项目首选项。
+
+```sh
+node delivery/cli.cjs up -c project.yaml
+node delivery/cli.cjs discuss brief.md -c project.yaml
+node delivery/cli.cjs discuss reply.md --brief BRIEF_ID -c project.yaml
+node delivery/cli.cjs adopt BRIEF_ID VERSION -c project.yaml
+node delivery/cli.cjs plan DRAFT_ID -c project.yaml
+node delivery/cli.cjs start DRAFT_ID -c project.yaml
+node delivery/cli.cjs board -c project.yaml
+node delivery/cli.cjs board RUN_ID TASK_ID -c project.yaml
+node delivery/cli.cjs board RUN_ID TASK_ID --revision REVISION -c project.yaml
+node delivery/cli.cjs watch RUN_ID -c project.yaml
+```
+
+仅手动任务需要 board 放行。第一次指定任务时返回待确认的版本，核对联动任务组后再带版本启动。计划中的 paths 表示写入范围，readPaths 最多指定 16 个已提交的只读源码文件。源码索引只提供定位线索，包含部分语言符号、同名测试及直接相对导入。目录、大文件和动态依赖需要在实际工作区补查。不要把密钥放进需求、项目用例或仓库。
+
+项目用例在创建讨论时固定。主 Agent 可用 projectCaseId 复用步骤与预期，之后修改用例库不会悄悄改动原方案。按业务行为列出 risks，可选 persistence、conflict、permission、boundary、recovery。声明的风险缺少验证时先补全再采纳，文字推测的风险只提示。覆盖检查按脚本结构发现缺口，不证明功能通过。功能执行、独立 QA 和评审的结论以对应提交的证据为准。

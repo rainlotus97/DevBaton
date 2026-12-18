@@ -346,6 +346,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     const run = {
       id: runId, draftId, draftVersion: version, testOnly, revision, project: baseline.project, platform: baseline.platform,
       baseline, order, profile, endpoints, contracts, requiredChecks, target, repository,
+      sourceCards:compiled.sourceCards,testCoverage:compiled.testCoverage,
       ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
       ...(compiled.pool && { pool:compiled.pool }),
       ...(compiled.modelRoles && { modelRoles:compiled.modelRoles }),
@@ -951,6 +952,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const instances = new Set(behaviors.flatMap(item => (item.ui.bindings || []).map(binding => binding.instance)));
         queue(run, 'implement', key, {
           task: unit.execution ? { ...task, execution: unit.execution } : task,
+          sourceContext: run.sourceCards?.[key],
           dependencies: dependencyCommits(run, task), agent: unit.agent,
           previous: unit.previous && { agent: unit.previous.agent }, failure: feedback(unit.repairContext || unit.failure), rebase: unit.rebase,
           ...(unit.rebase && unit.commit && unit.inputSha && {contribution:{commit:unit.commit,inputSha:unit.inputSha}}),
@@ -1139,6 +1141,24 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   const planning = require('./planning.cjs').planningTools(db, config, artifacts, { importComponent, service, verifyComponents, inbox:local });
   const workbench = require('./workbench.cjs');
   const ask = workbench.assistant(config,db);
+  const questions=new Map();
+  const isQuestion=id=>/^ask-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
+  const replies=require('./brief-stream.cjs').briefStream(()=>({version:1}));
+  async function question(args){
+    const briefId=args.streamId;
+    if(!briefId)return ask(args,board());
+    requireThat(isQuestion(briefId)&&!questions.has(briefId),'请重新发起提问');
+    const controller=new AbortController();
+    questions.set(briefId,controller);
+    const item={briefId,version:1};
+    try{
+      const answer=await ask(args,board(),{signal:controller.signal,onEvent:replies.start(item)});
+      return {...answer,tools:replies.summary(item)};
+    } finally {
+      questions.delete(briefId);
+      replies.changed({briefId,version:2});
+    }
+  }
   function board() {
     const settings=settingsFor(config);
     const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all();
@@ -1157,7 +1177,12 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         return {queued:true,units};
       }),
     assistant_query: tool('Ask the configured read-only planner once. Requires an explicit user request.',
-      object({question:string,confirmed:{type:'boolean'}},['question','confirmed']),args=>ask(args,board())),
+      object({question:string,confirmed:{type:'boolean'},streamId:string},['question','confirmed']),question),
+    stop_assistant: tool('Stop only the matching local assistant request.',object({streamId:string},['streamId']),({streamId})=>{
+      const request=questions.get(streamId);
+      request?.abort();
+      return {stopped:!!request};
+    }),
     project_info: tool('Inspect project, HEAD, check modes, agent profiles, budget and destination.', object({identityOnly:{type:'boolean'}}), async ({identityOnly}={}) => {
       const info = projectInfo(config);
       if(identityOnly)return {project:info.project,platform:info.platform,profile:info.profile,workspaceKey:workspaceKey(config)};
@@ -1174,7 +1199,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         testChecks, checkModes, caseChecks, nativeCaseChecks,
         hasExampleTasks: !!tools.example_tasks, isOpenHarmonyPilot: config.openHarmonyPilot === true,
         arkuiDevice: config.arkui?.device === 'unconfigured' ? '' : config.arkui?.device,
-        hasTestIds: !!config.testIds, hasPlanning: true, workspaceKey:workspaceKey(config),
+        hasTestIds: !!config.testIds, hasPlanning: true, plannerAgent:config.planningAgent||info.modelRoles?.planner?.provider, workspaceKey:workspaceKey(config),
         resumeAgents: agentChoices('developer').filter(name => supportsResume(config.agents[name])),
         developmentAgents: agentChoices('developer'), qaAgents: agentChoices('qa'), reviewAgents: agentChoices('review'),
         git:gitInfo, baseSha:gitInfo?.baseSha };
@@ -1595,7 +1620,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     tools.example_tasks = tool('Build an editable local scheduling example. Does not dispatch work.', object(), async () =>
       require('./examples/demo/draft.cjs').exampleTasks(await git(config.repo, ['rev-parse', 'HEAD'])));
   }
-  return { tools, tick, listenBrief:planning.listen, close() { planning.close(); return preview.close(); } };
+  return { tools, tick, listenBrief:(id,res)=>(isQuestion(id)?replies.listen:planning.listen)(id,res), close() {
+    for(const request of questions.values())request.abort();
+    replies.close();
+    planning.close(); return preview.close(); } };
 }
 
 function shouldAdvanceModel(selection, unavailable) {

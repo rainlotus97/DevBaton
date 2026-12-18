@@ -20,7 +20,7 @@ function cards(run,settings) {
       unit.execution?.mode==='scheduled'?'定时启动':unit.execution?.mode!=='manual'?'已排队':
       units.some(id=>run.units[id]?.state!=='READY'||run.units[id].execution?.mode!=='manual')?'同组排期已变更':'';
     const revision=revisionFor([run.project,run.id,run.planHash,run.revision,run.round,run.phase,task.id,units.map(id=>[id,run.units[id]?.scheduleVersion]),run.settings,agent,unit.attempts?.length]);
-    return [{runId:run.id,plan:run.baseline.title,id:task.id,title:task.title,revision,agent,units,reason,
+    return [{runId:run.id,source:run.sourceCards?.[task.id],plan:run.baseline.title,id:task.id,title:task.title,revision,agent,units,reason,
       lane:!reason?'ready':unit.state==='READY'&&reason!=='已排队'||unit.state==='HELD'?'waiting':'active',state:unit.state,base:run.baseline.baseSha?.slice(0,10),dependencies,ready:!reason}];
   });
 }
@@ -35,7 +35,7 @@ function release(run,settings,{unitId,revision}) {
 function assistant(config,db) {
   let busy=false;
   db.exec('CREATE TABLE IF NOT EXISTS assistant_usage(at TEXT, provider TEXT, model TEXT, promptBytes INTEGER, input INTEGER, output INTEGER, cacheRead INTEGER)');
-  return async ({question,confirmed},summary)=>{
+  return async ({question,confirmed},summary,{signal,onEvent}={})=>{
     requireThat(confirmed===true && typeof question==='string' && question.trim() && question.length<=800,'请输入 1–800 个字符并确认使用主 Agent');
     requireThat(!busy,'主 Agent 正在回答，请稍后再试');
     const modelRoles=require('./model-store.cjs').snapshot(config)??config.modelRoles;
@@ -53,12 +53,14 @@ function assistant(config,db) {
     busy=true;
     try {
       const result=await require('./worker.cjs').invokeAgent(turn,name,prompt,{
-        role:'planner',readOnly:true,packetOnly:true,cwd,signal:AbortSignal.timeout(60000)});
+        role:'planner',readOnly:true,packetOnly:true,cwd,onEvent,
+        signal:signal?AbortSignal.any([signal,AbortSignal.timeout(60000)]):AbortSignal.timeout(60000)});
       const {provider,model,promptBytes,contextMode}=result.context;
       const measured=require('./context.cjs').summarizeTokens([result.context]).total;
       const tokens=measured.hasUsage ? {input:measured.input,output:measured.output,cacheRead:measured.cacheRead} : undefined;
       db.prepare('INSERT INTO assistant_usage VALUES(?,?,?,?,?,?,?)').run(new Date().toISOString(),provider,model||null,promptBytes,
         tokens?.input??null,tokens?.output??null,tokens?.cacheRead??null);
+      requireThat(!signal?.aborted,'已停止回答');
       requireThat(!result.failure && result.code===0 && result.message?.trim(),result.failure?.message||'主 Agent 未返回内容，请检查模型设置和本机登录');
       const usage=db.prepare('SELECT count(*) AS calls, sum(input+output) AS total, count(*)-count(input+output) AS unknown FROM assistant_usage').get();
       return {answer:result.message.trim().slice(0,2000),provider,model,tokens,usage,promptBytes,contextMode};

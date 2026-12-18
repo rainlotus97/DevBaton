@@ -1,3 +1,6 @@
+import {Activity,useAgentStream} from '../components/AgentActivity';
+import {CoverageView,SourceDetails} from '../components/DeliveryContext';
+import {useRoleModels} from '../lib/roleModels';
 import {describe} from '../lib/description';
 import {PlanDocuments} from '../components/PlanDocuments';
 import { DesignSummary, type DesignUsage } from '../components/DesignSummary';
@@ -52,6 +55,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const [uploaded, setUploaded] = useState<File[]>([]);
   const [dragover, setDragover] = useState(false);
   const [status, setStatus] = useState('');
+  const [savedId, setSavedId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const [loading, setLoading] = useState(Boolean(briefId));
@@ -61,10 +65,36 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const [image,setImage]=useState<{key:string;url:string}>();
   const [reply, setReply] = useState('');
   const [activeTab, setActiveTab] = useState<'chat' | 'plan'>('chat');
-  const [sseLive, setSseLive] = useState(false);
-  const [sseTools, setSseTools] = useState<Array<{ name?: string; status?: string }>>([]);
   const [reloadNonce, setReloadNonce] = useState(0);
 
+  const model=useRoleModels(project.id,deps,info)('planner');
+  const [available,setAvailable]=useState<string[]>([]);
+  const [selectedAgent,choose]=useState('');
+  const canPlan=!inbox&&!project.preview;
+  const agent=selectedAgent||available[0]||'';
+  const busy=!!brief?.busy;
+  const lastVersion=React.useRef(0);
+  const stream=useAgentStream(project.id,inbox?'':briefId,brief?.version||0,()=>setReloadNonce(n=>n+1),info?.binding);
+  const logEnd=React.useRef<HTMLDivElement>(null);
+  const follow=React.useRef(true);
+  useEffect(()=>{
+    if(!canPlan)return;
+    let alive=true;
+    const refresh=()=>deps.wf.invoke(project.id,'list_briefs').then(r=>{
+      if(alive){setAvailable(r.planners||[]);choose('')}
+    }).catch(()=>{if(alive)setAvailable([])});
+    void refresh();
+    window.addEventListener('devbaton-models-saved',refresh);
+    return ()=>{alive=false;window.removeEventListener('devbaton-models-saved',refresh)};
+  },[project.id,briefId,canPlan,deps]);
+  useEffect(()=>{
+    if(!busy||stream.live)return;
+    const timer=setInterval(()=>setReloadNonce(n=>n+1),2500);
+    return ()=>clearInterval(timer);
+  },[busy,stream.live]);
+  useEffect(()=>{
+    if(follow.current&&activeTab==='chat')logEnd.current?.scrollIntoView({block:'nearest'});
+  },[stream.feed,brief?.version,activeTab]);
   useEffect(()=>{setExtra([]);setImage(undefined);setReply('');},[project.id,briefId]);
   useEffect(() => {
     if (!briefId) {
@@ -88,7 +118,10 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         if (cancelled) return;
         setBrief(res);
         setUsage(res.designUsage);
-        setActiveTab(res.plan ? 'plan' : 'chat');
+        if(res.version!==lastVersion.current){
+          lastVersion.current=res.version;
+          setActiveTab(res.proposed && res.plan && !res.busy && !res.error ? 'plan' : 'chat');
+        }
         setLoading(false);
       } catch (e) {
         if (!cancelled) {
@@ -101,38 +134,18 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     return () => { cancelled = true; };
   }, [project.id, briefId, inbox, deps, reloadNonce]);
 
-  useEffect(() => {
-    if (!briefId || inbox || typeof EventSource === 'undefined') return;
-    const url = `/workflows/${encodeURIComponent(project.id)}/brief-events?briefId=${encodeURIComponent(briefId)}`;
-    const es = new EventSource(url);
-    es.onopen = () => setSseLive(true);
-    es.onmessage = (evt) => {
-      try {
-        const data = JSON.parse(evt.data);
-        if (Array.isArray(data?.tools)) setSseTools(data.tools);
-        if (data?.done || data?.type === 'done' || data?.type === 'brief_updated') {
-          setReloadNonce((n) => n + 1);
-        }
-      } catch {
-        // Ignore keepalive frames
-      }
-    };
-    es.onerror = () => {
-      setSseLive(false);
-    };
-    return () => {
-      setSseLive(false);
-      es.close();
-    };
-  }, [project.id, briefId, inbox]);
-
   const appendFiles = (fileList: FileList | null) => {
     if (!fileList?.length) return;
     setUploaded((prev) => [...prev, ...Array.from(fileList)]);
   };
 
   if (!briefId) {
-    const handleCreate = async () => {
+    const handleCreate = async (send=false) => {
+      if(savedId){
+        deps.store.state.planSelection={kind:'brief',id:savedId};
+        onReload();
+        return;
+      }
       if (!note.trim() && !uploaded.length && !Object.keys(selected).length) {
         setStatus(bi('请填写需求描述或上传文档。', 'Enter a note or attach a document.'));
         return;
@@ -145,6 +158,17 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         const files = await Promise.all(uploaded.map(encodeFile));
         const res=await deps.call('compose_brief',{projectId:project.id,local:inbox,note:note.trim(),files,
           designs:Object.entries(selected).map(([id,use])=>({id,use}))});
+        if(send&&canPlan&&agent){
+          try{
+            await deps.wf.invoke(project.id,'brief_turn',{briefId:res.briefId,version:res.version,agent});
+          }catch(e){
+            // Keep the saved brief. Never create a duplicate or replay a paid request.
+            setSavedId(res.briefId);
+            setStatus('资料已保存，未能确认规划状态。打开讨论核对。'+String(e));
+            setSubmitting(false);
+            return;
+          }
+        }
         deps.store.state.planSelection = { kind: 'brief', id: res.briefId };
         onReload();
       } catch (e) {
@@ -232,7 +256,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         <section className="wb-card db-pane-card">
           <div className="wb-card-head" style={{ flex: 'none' }}>
             <h2>{bi('发起新需求讨论', 'New Requirements Brief')}</h2>
-            <span className="db-badge neutral">{bi('桌面对话 · MCP', 'Desktop MCP')}</span>
+            <span className="db-badge neutral">{canPlan?'主 Agent · 桌面对话':bi('桌面对话 · MCP', 'Desktop MCP')}</span>
           </div>
           <div className="wb-actions" style={{ flex: 'none' }}>
             {[
@@ -259,10 +283,13 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               onChange={(e) => setNote(e.target.value)}
             />
             <div className="wb-actions">
-              <button type="button" className="primary" disabled={submitting} onClick={handleCreate}>
-                {bi('保存资料并开始讨论', 'Save & Start Brief')}
+              <button type="button" className={canPlan?'':'primary'} disabled={submitting} onClick={()=>handleCreate()}>
+                {savedId?'打开已保存的讨论':bi('保存资料并开始讨论', 'Save & Start Brief')}
               </button>
+              {!savedId&&canPlan&&agent&&<button type="button" data-testid="planner.create" disabled={submitting}
+                className="primary" onClick={()=>handleCreate(true)}>保存并请主 Agent 规划</button>}
             </div>
+            {canPlan&&agent&&<small className="wb-sub">仅请 {model||agent} 规划时消耗模型额度。确认提案后再安排开发。</small>}
             {status && <small className="wb-sub">{status}</small>}
           </div>
         </section>
@@ -284,13 +311,14 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   };
   const components = brief.original?.components || [];
 
-  const handleSaveReply = async () => {
-    if (!reply.trim()&&!extra.length) return;
+  const handleSaveReply = async (send=false) => {
+    if (busy||submitting||(!send&&!reply.trim()&&!extra.length)) return;
+    follow.current=true;
     setSubmitting(true);
     setStatus(bi('保存中…', 'Saving…'));
     try {
       const files=await Promise.all(extra.map(encodeFile));
-      const message=reply.trim()||bi('补充设计资料','Added design references');
+      const message=reply.trim()||(send&&!extra.length?'':bi('补充设计资料','Added design references'));
       if (inbox) {
         await deps.call('design_turn', {
           projectId: project.id,
@@ -302,7 +330,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         await deps.wf.invoke(project.id, 'brief_turn', {
           briefId: brief.briefId,
           version: brief.version,
-          message, files
+          message, files, ...(send?{agent}:{})
         });
       }
       setExtra([]);
@@ -315,6 +343,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     }
   };
 
+  const stop=async()=>{
+    setSubmitting(true);
+    try{await deps.wf.invoke(project.id,'stop_planning',{briefId,version:brief.version})}
+    catch(e){setStatus(String(e))}
+    finally{setSubmitting(false);setReloadNonce(n=>n+1)}
+  };
   const handleCopyPrompt = async () => {
     const cmd =
       '请使用 DevBaton design_context ' +
@@ -328,6 +362,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     }
   };
 
+  const riskBlocked=brief.testCoverage?.groups.some(g=>g.required?.length);
   const proposalKey=brief.briefId+'@'+brief.version;
   const requiresCheck=!!brief.plan?.documents;
   const handleAdopt = async () => {
@@ -401,8 +436,8 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
         <div className="wb-card-head" style={{ flex: 'none' }}>
           <h2>{brief.title || brief.briefId}</h2>
           <span className="db-badge neutral">
-            {sseLive && <span className="db-live-dot" />}
-            {bi('桌面对话 · MCP 同步', 'Desktop MCP Sync')}
+            {stream.live && <span className="db-live-dot" />}
+            {busy?(stream.live?'主 Agent 工作中':'正在重连') : brief.proposed?'等待确认':brief.error?'已暂停':'需求讨论'}
           </span>
         </div>
 
@@ -417,19 +452,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
           </div>
         )}
 
-        {sseTools.length > 0 && (
-          <div className="db-tool-row" style={{ flex: 'none' }}>
-            {sseTools.slice(-5).map((tool, i) => (
-              <span key={i} className={`db-tool-chip ${tool.status === 'done' ? 'done' : 'running'}`}>
-                {tool.name || 'tool'}
-              </span>
-            ))}
-          </div>
-        )}
-
-        <div className="db-pane-scroll">
+        <div className="db-pane-scroll" onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<64}}>
           {activeTab === 'plan' && brief.plan ? (
             <div className="wb-col">
+              {brief.testCoverage&&<CoverageView report={brief.testCoverage}/>}
+              {brief.sourceWarning&&<p role="alert" className="asset-warn">{brief.sourceWarning}</p>}
+              {Object.entries(brief.sourceCards||{}).map(([id,source])=><SourceDetails key={id} source={source} title={'源码范围 · '+id}/>)}
               <PlanDocuments plan={brief.plan} version={brief.version} />
               {requiresCheck&&brief.proposed&&<label style={{display:'flex',gap:8,alignItems:'center'}}>
                 <input type="checkbox" style={{width:16,height:16}} data-testid="plan.confirm" checked={checkedProposal===proposalKey}
@@ -491,57 +519,59 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             </div>
           ) : (
             <div className="wb-col">
-              {!brief.messages?.length ? (
-                <p className="wb-sub">
-                  {bi('在桌面会话继续讨论，结果会自动回显到这里。', 'Continue in desktop chat; results sync back here automatically.')}
-                </p>
-              ) : (
-                brief.messages.map((m, idx) => (
-                  <div key={idx} className={`wb-bubble ${m.role === 'user' ? 'user' : ''}`}>
-                    <small>{m.role === 'user' ? bi('你', 'You') : (m.agent || bi('桌面 Agent', 'Agent'))}</small>
-                    <div>{m.text || ''}</div>
-                  </div>
-                ))
-              )}
+              {!brief.messages?.length&&!busy&&!brief.error&&<div className="db-agent-empty">
+                <IconSparkle size={22}/><strong>从需求开始</strong>
+                <p>主 Agent 会核对已选资料，梳理业务边界、源码范围和测试场景。确认方案后再派发开发任务。</p>
+              </div>}
+              {brief.messages?.map((m,i)=><article key={i} className={'db-turn '+m.role}>
+                <small>{m.role==='user'?'你':m.role==='system'?'系统':m.agent||'主 Agent'}
+                  {m.usage?.tokens&&' · '+(m.usage.tokens.input+m.usage.tokens.output).toLocaleString()+' Token'}</small>
+                <Activity tools={m.tools}/><div>{m.text}</div>
+              </article>)}
+              {busy&&<article className="db-turn" data-testid="planner.running">
+                <small role="status"><span className="db-live-dot"/> {brief.busy} · {stream.live?'正在分析':'正在同步'}</small>
+                {stream.feed.version===brief.version&&<><Activity active tools={stream.feed.tools}/><div>{stream.feed.text}</div></>}
+              </article>}
+              {brief.error&&<aside role="alert" className="asset-warn"><Activity tools={brief.errorTools}/>{brief.error}</aside>}
+              <div ref={logEnd}/>
             </div>
           )}
         </div>
-
-        <div className="wb-form" style={{ flex: 'none', paddingTop: 10, borderTop: '1px solid var(--line)' }}>
-          <textarea
-            rows={2}
-            placeholder={bi('补充需求细节、回答待确认问题，或说明拆分调整要求…', 'Add details, answer open questions, or request plan adjustments…')}
-            value={reply}
-            onChange={(e) => setReply(e.target.value)}
-          />
+        <div className="db-composer">
+          <textarea disabled={busy||submitting} data-testid="planner.reply" rows={2}
+            placeholder={bi('补充业务规则或回答问题…','Add details or answer questions…')}
+            onKeyDown={e=>{
+              if(!e.nativeEvent.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&canPlan&&agent&&reply.trim()){
+                e.preventDefault();void handleSaveReply(true)
+              }
+            }}
+            value={reply} onChange={e=>setReply(e.target.value)}/>
           <div className="wb-actions">
-            <label className="wb-sub">{extra.length ? extra.map(f=>f.name).join(', '):bi('＋ 补充附件','＋ Attach files')}
-              <input hidden type="file" multiple accept=".png,.html,.htm,.css,.pdf,.docx,.md,.txt,.json" onChange={e=>setExtra(Array.from(e.target.files||[]))}/>
+            <label className="wb-sub">{extra.length ? extra.map(f=>f.name).join(', '):'＋ 附件'}
+              <input hidden disabled={busy||submitting} type="file" multiple accept=".png,.html,.htm,.css,.pdf,.docx,.md,.txt,.json" onChange={e=>setExtra(Array.from(e.target.files||[]))}/>
             </label>
-            <button type="button" disabled={submitting} onClick={handleSaveReply}>
-              {bi('保存补充', 'Save Reply')}
-            </button>
-            <button type="button" className="subtle" onClick={handleCopyPrompt}>
-              {bi('复制讨论指令给当前对话', 'Copy Chat Prompt')}
-            </button>
-            {!inbox && brief.plan && !brief.draftId && (
-              <button type="button" className="primary" data-testid="plan.adopt" disabled={submitting||requiresCheck&&checkedProposal!==proposalKey} onClick={handleAdopt}>
-                {bi('采纳为可编辑草案', 'Adopt as Editable Draft')}
+            {!busy&&<>
+              <button type="button" className="subtle" disabled={submitting||!reply.trim()&&!extra.length} onClick={()=>handleSaveReply()}>保存补充</button>
+              <button type="button" className="subtle" onClick={handleCopyPrompt}>复制讨论指令给当前对话</button>
+            </>}
+            {busy?<button disabled={submitting} data-testid="planner.stop" onClick={stop}>停止规划</button>:canPlan&&<>
+              {available.length>1?<select aria-label="主 Agent" value={agent} onChange={e=>choose(e.target.value)}>
+                {available.map(a=><option key={a}>{a}</option>)}</select>:<small className="wb-sub">{model||agent||'请配置主 Agent'}</small>}
+              <button type="button" data-testid="planner.send" disabled={submitting||!agent}
+                className={brief.proposed?'':'primary'} onClick={()=>handleSaveReply(true)}>
+                {reply.trim()||extra.length?'发送给主 Agent':brief.error?'重新规划':brief.plan?'重新分析':'请主 Agent 规划'}</button>
+            </>}
+            {!inbox&&brief.proposed&&brief.plan&&!busy&&(
+              <button type="button" className="primary" data-testid="plan.adopt" disabled={submitting||!!brief.sourceWarning||riskBlocked||!!brief.openQuestions?.length||requiresCheck&&checkedProposal!==proposalKey} onClick={handleAdopt}>
+                {brief.draftId?'更新已采纳草案':'采纳为可编辑草案'}
               </button>
             )}
-            {brief.draftId && (
-              <button
-                type="button"
-                className="primary"
-                onClick={() => {
-                  deps.store.state.planSelection = { kind: 'draft', id: brief.draftId! };
-                  onReload();
-                }}
-              >
-                {bi('打开已采纳草案 →', 'Open Adopted Draft →')}
-              </button>
-            )}
+            {brief.draftId&&!busy&&!brief.proposed&&<button type="button" onClick={()=>{
+              deps.store.state.planSelection={kind:'draft',id:brief.draftId!};onReload()
+            }}>打开已采纳草案 →</button>}
           </div>
+          {riskBlocked&&<small role="alert">已声明的业务风险仍缺验证，请补充提案中的用例后再采纳。</small>}
+          {canPlan&&<small className="wb-sub">⌘ / Ctrl + Enter 发送 · 使用本机模型额度 · 只读规划，不会开工</small>}
           {status && <small className="wb-sub">{status}</small>}
         </div>
       </section>

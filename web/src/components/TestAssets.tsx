@@ -1,3 +1,4 @@
+import {CoverageView,type Coverage} from './DeliveryContext';
 import {stepName,coverage} from '../lib/description';
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -13,6 +14,7 @@ type Props = {
   runs: RunSummary[];
 };
 type Report = {
+  coverage?:Coverage;
   suite: { version: string; platform: string; cases: DraftCase[] };
   audit: { id:string; assertions:number; warnings:{code:string;step?:number;message:string}[] }[];
 };
@@ -146,6 +148,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
       <LoadingBar active={busy}/>
       {error && <div role="alert" className="asset-warn">{error}</div>}
       <section className="asset-audit" aria-busy={busy}>
+        <CoverageView report={report?.coverage}/>
         <h4 data-testid="tests.audit.title">{bi('脚本自检','Script checks')}</h4>
         <div className="wb-sub">{bi('检查平台动作与断言覆盖。实际效果需运行验证，不调用模型。','Checks platform steps and assertions. Run to verify outcomes. No model calls.')}</div>
         {!!library && !library.runnable && <div className="wb-sub">{bi('当前项目未启用可用的功能执行器，仅可管理用例。','No functional runner available. Library only.')}</div>}

@@ -41,12 +41,13 @@ function caseContract({ id, expected, check, title, precondition, sr, type, prio
 function caseInfo(test) {
   return { ...caseContract(test), steps: test.steps, stepsText: test.stepsText };
 }
-function behaviorInfo({ id, requirement, flow, edgeCases, cases, api, ui, architecture, codeDesign, flows }) {
+function behaviorInfo({ id, requirement, flow, edgeCases, risks, cases, api, ui, architecture, codeDesign, flows }) {
   return {
     id,
     requirement,
     flow,
     edgeCases,
+    risks,
     cases,
     api,
     ui,
@@ -86,7 +87,10 @@ function taskCard(request, inputSha, artifacts, mode) {
       ? { id: c.id, name: c.name, manifestPath: c.manifestPath, lazy: true, readOrder: [...(c.files?.['summary.json']?['summary.json']:[]),'baseline.png','blueprint.json','handoff.md','ir.json','starter'], contract: c.contract }
       : c)
     : request.components;
-  const full = { ...brief, platform, runId, behaviors, cases, openapi: scopedAPI(request.openapi, behaviors), components };
+  const source=request.sourceContext;
+  const full = { ...brief, platform, runId, behaviors, cases,
+    ...(source && {source:{...source,dependencyCommits:request.dependencies,
+      ...(source.base!==inputSha && {verifyOnInput:true})}}), openapi: scopedAPI(request.openapi, behaviors), components };
   const summary = { ...brief, behaviors: behaviors.map(({ id }) => ({ id })) };
   let card;
   if (mode === 'repair') {
@@ -104,6 +108,7 @@ function taskCard(request, inputSha, artifacts, mode) {
       : mode === 'handoff' ? 'Take over this task. Inspect the worktree diff against inputSha and preserve prior progress.'
         : 'Implement this approved task in the current Git worktree.',
     'Keep changes minimal. Preserve unrelated styling and behavior. The runner handles full build, UI tests, QA and review. Only edit task.paths. Do not change expectations, approve, publish or call workflow tools. Leave edits for the runner to commit.',
+    ...(source ? ['Use source as navigation hints only. Read relevant files at inputSha in the assembled worktree. Check dependencies again if verifyOnInput. Missing paths may be new. Only task.paths are writable.'] : []),
     mode === 'repair' ? 'Keep prior stable test IDs.' : require('./planning.cjs').languageRule(platform,task.paths),
     'If details is present, read that local JSON for the scoped contract. Reply briefly with changes and checks.',
     ...(hasLazy ? ['UI components are lazy-loaded: read manifestPath only when you need design/IR details for this task.'] : []),
@@ -185,11 +190,25 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
         if(row.briefReads) Object.assign(observedCase,{briefReads:row.briefReads,pageAnswerWrites:row.pageAnswerWrites});
         // Preserve checked HTTP observations and client boundaries. Never send
         // request bodies, submitted form values, cookies, or raw URLs to QA.
-        const responses=steps.filter(s=>s.action==='response')
-          .map(({step,observed,expected})=>({
-            step,observed:observed.split(' · ')[0],expected:expected.split(' · ')[0],
-            ...(test.steps[step-1].field && {fieldMatched:true})
-          }));
+        // Only repeat an exact scalar already public in the approved QA
+        // contract. Other values get a case-local equality label, never a hash.
+        const publicValues=new Set(approved.map(s=>s.value).filter(v=>v!==undefined));
+        const words=new Set((test.expected||'').match(/[a-zA-Z0-9_-]+/g)||[]);
+        const labels=new Map();
+        const responses=steps.filter(s=>s.action==='response').map(({step,observed,expected})=>{
+          const {field,value}=test.steps[step-1];
+          const proof={step,observed:observed.split(' · ')[0],expected:expected.split(' · ')[0]};
+          if(!field)return proof;
+          proof.fieldMatched=true;
+          if(!/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(field)||/token|auth|password|key|cookie|secret|credential/i.test(field))return proof;
+          if(!labels.has(value))labels.set(value,'value#'+(labels.size+1));
+          const display=publicValues.has(value)||words.has(String(value))?JSON.stringify(value):labels.get(value);
+          if(display.length<=64 && observed.includes(' · '+field+'='+String(value))){
+            proof.observed+=' · '+field+'='+display;
+            proof.expected+=' · '+field+'='+display;
+          }
+          return proof;
+        });
         if(responses.length) observedCase.responses=responses;
         observedCase.observations=steps
           .filter(s=>controls.includes(s.action))
@@ -208,7 +227,7 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
     'For each case compare its approved steps to actual visible DOM or device observations in order. text, visible, value, enabled, checked and selected are read-only assertions. They do not invalidate an earlier assertion. go, click, fill, select, reload and relaunch are actions. Require a visible assertion after the final action, not another action after an assertion.',
     'The runner checks uniqueness, visibility and step order (Layer 1 deterministic gate). Perform Layer 2 black-box QA audit on measured values, screenshots, visual diff heatmaps, and whether assertions genuinely satisfy user expectations, exception/empty states, and UI fidelity — never pass solely because test assertions returned 200/OK. Flag missing evidence or contradictory observations. For failure cite case ID, step, control and discrepancy.',
     'Evaluate each approved goal. Separate data displayed inside the tested app (including failed or unverified historical records) from the verdict for this run. For status viewers compare displayed states with source evidence. Never count mock data as proof of a real delivery. Require visual fidelity evidence only for requested visual claims. A screenshot digest is not a viewed image.',
-    'Numbered rows show case ID, goal, actions, then expected and actual values in execution order. For JSON reports join cases by ID to checks[].cases[].observations. Read details by ID if a file is listed.',
+    'Numbered rows show case ID, goal, actions, then expected and actual values in execution order. Within a case, identical value# labels denote equal redacted response values. For JSON reports join cases by ID to checks[].cases[].observations. Read details by ID if a file is listed.',
     instructions,
     perCase && 'All listed machine assertions were executed. If the evidence is insufficient to prove the goal, use FAIL and identify the missing observation. Only the runner can establish an environment BLOCK.',
     perCase ? '逐条审阅每条 functional 用例。每条返回 id、最后一个实测断言的控件 ID lastControl、判定 status 和具体依据 reason。逐条指出实测值与预期是否相符，若有缺口请指出具体步骤。不得根据其他用例推断。总评 status、summary，失败时 caseId 为首个失败用例，通过时为 null。' :

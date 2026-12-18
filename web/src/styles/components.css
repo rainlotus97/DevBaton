@@ -1244,3 +1244,37 @@ dialog.db-replay[open] {
 .db-ask textarea {width:100%;resize:vertical}
 .db-ask .db-guide-actions {justify-content:space-between}
 @media(max-width:760px){.db-task-lanes {grid-template-columns:1fr}}
+
+/* Planning, execution and replay share the same compact disclosure surface. */
+.db-turn,.db-agent-empty {display:grid;gap:8px;min-width:0;line-height:1.7;overflow-wrap:anywhere;font-size:14px}
+.db-turn>div,.db-guide p {white-space:pre-wrap}
+.db-turn small,.db-disclosure small,.db-agent-empty p {color:var(--muted);font-size:12px}
+.db-turn.user {margin-left:auto;max-width:90%;background:var(--db-blue-bg);padding:10px 16px;border-radius:16px 16px 4px 16px}
+.db-turn.user small {color:var(--db-blue-fg)}
+.db-agent-empty {margin:5% auto;padding:18px;max-width:400px;text-align:center;justify-items:center}
+.db-agent-empty p {margin:0}
+.db-composer {flex:none;margin:10px 14px 14px;padding:10px 12px;display:grid;gap:8px;border:1px solid var(--line);border-radius:14px}
+.db-composer:focus-within {border-color:var(--db-blue-border);box-shadow:0 0 0 3px var(--db-blue-bg)}
+.db-composer textarea {width:100%;min-height:48px;max-height:18vh;border:0;padding:4px;background:transparent;box-shadow:none;outline:none;resize:vertical}
+.db-composer .wb-actions {flex-wrap:wrap;gap:6px;display:flex;align-items:center}
+.db-composer .wb-actions label {cursor:pointer;margin-right:auto;overflow-wrap:anywhere}
+.db-composer input[hidden] {display:none}
+.db-composer .wb-actions :is(button,select) {width:auto;min-height:30px;padding:5px 9px;font-size:12px}
+.db-composer small {font-size:11px;overflow-wrap:anywhere}
+.db-disclosure {border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-width:0;overflow-wrap:anywhere;font-size:12px;line-height:1.65}
+.db-disclosure summary {cursor:pointer;font-weight:600}
+.db-disclosure p {margin:8px 0 0}
+.db-disclosure .asset-warn {display:block}
+.db-disclosure[open] summary {margin-bottom:8px}
+.db-tools {max-height:200px;overflow:auto}
+.db-tool-step {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 0}
+.db-coverage {display:grid;gap:10px;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.db-coverage p {margin:0}
+.db-metrics {display:grid;grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:8px}
+.db-metrics span {font-size:11px;color:var(--muted);padding:10px;border:1px solid var(--line);border-radius:10px}
+.db-metrics b {display:block;font-size:19px;color:var(--fg);font-variant-numeric:tabular-nums}
+.db-brief-grid .wb-card-head h2 {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.db-brief-grid .wb-card-head .db-badge {flex:none}
+@media(max-height:650px),(max-width:820px){
+  .db-composer {max-height:35vh;overflow:auto;margin:6px}
+}

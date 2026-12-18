@@ -45,5 +45,5 @@ test('QA includes measured values for medium batches without a truncated file re
   const report=qaPrompt({platform:'web',cases},[{check:'functional',cases:reports}],storage);
   assert.doesNotMatch(report,/"details":/);
   assert.equal(report.match(/visible DOM control text/g).length,23);
-  assert.match(report,/"A22" "saved"\n  1 click "save"\n  2 visible DOM control text "result" expected="ok" actual="ok"/);
+  assert.match(report,/\{"id":"A22","expected":"saved","check":"functional"\}\n  1 click "save"\n  2 visible DOM control text "result" expected="ok" actual="ok"/);
 });

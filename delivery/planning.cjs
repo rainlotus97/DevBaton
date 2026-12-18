@@ -91,6 +91,7 @@ function planningRules(platform, style, paths) {
     '按用户可验收的结果写 story，包含角色、价值、前置条件、正常/异常流程、边界和来源。将多稿、状态变体和同页面小控件合并。已有组件优先复用。独立可演示且可单测的组件或页面才单列，禁止一个按钮一个任务。',
     '功能用例按行为关联。precondition 写适用环境、角色和初值。逐项问“动作未生效也会通过吗”。用与目标不同的初值，动作后核对业务结果。visible 只能证明可见。保存后重进查值，取消后验证原值。区分模拟预览与正式执行环境。',
     '按风险补独立可复跑场景。输入取上下限和相邻非法值；权限、冲突、异步失败要验证拒绝、原状态不被破坏及恢复。按需标 type 功能或异常。主流程、失败和边界分例，不靠重复点击凑数。小修复聚焦复现和防回归。未知规则、接口或不可执行的步骤列入 openQuestions，不能编造证据。',
+    '写入范围 task.paths 与只读参考 task.readPaths 分开。只引用 paths 索引中已有的必要源码。功能涉及持久化、冲突、权限、输入边界、失败恢复时用 behavior.risks 数组声明适用项 persistence/conflict/permission/boundary/recovery，并关联可执行用例。缺口先列入待确认问题。项目用例用 {id,owner,projectCaseId} 引用，复用前按 more 核对实际步骤。',
     '按文件边界和依赖拆任务，无依赖可并行。共用文件只归一个任务。需要胶合代码时安排最后的 assembly 依赖各部分并拥有接线文件，否则由系统自动集成。小改动优先合并或用轻量开发配置，复杂集成用主力。遵守用户给定的分工与排期。',
     '独立组件用真实展示页和稳定 ID 验状态，无需依赖业务全流程。组合场景另写端到端验收。覆盖异常及最终可见结果。保留已有手改内容、接口、设计和用例来源。禁止虚构测过。',
     '优先复用 library 中匹配的真实用例，写 {id,owner,libraryId} 由系统补齐步骤。新任务默认 execution.mode=manual，入池不执行，时间只按用户安排。task.execution.mode 可选 auto/manual/skip/scheduled，定时需 execution.notBefore 为带时区 ISO 时间。只交修改行前先读取该行。',
@@ -208,6 +209,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
 
     const briefId = randomUUID();
     const original = { note, sources, components, baseSha, ...(draft ? { draftId, version } : {}) };
+    const saved=require('./verify/assets.cjs').manage(db,config,{action:'list'});
+    if(saved.suite.cases.length)original.projectCases=blobs.put('planning/project-cases',{revision:saved.revision,cases:saved.suite.cases});
     if (config.caseLibrary) {
       try {
         const suite = await require('./page-cases.cjs').readLibrary(config,baseSha);
@@ -247,6 +250,13 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     if (name === 'note') return item.original.note;
     if (name === 'messages') return item.messages;
     if (name === 'openapi') return item.plan?.openapi || {};
+    if(name==='projectCasesIndex'&&item.original.projectCases)
+      return rowIndex(JSON.parse(blobs.get(item.original.projectCases)).cases);
+    if(name==='projectCases'){
+      const row=item.original.projectCases && JSON.parse(blobs.get(item.original.projectCases)).cases.find(c=>c.id===rowId);
+      requireThat(row,'项目用例快照中没有该用例');
+      return row;
+    }
     if (name === 'library') requireThat(item.original.library, '没有可用的用例库');
     else requireThat(['tasks','cases','behaviors'].includes(name), '无法读取此资料');
     const rows = name === 'library' ? JSON.parse(blobs.get(item.original.library)).cases : item.plan?.[name];
@@ -256,7 +266,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   }
   async function inventory(item,name){
     const base=item.plan?.baseSha||item.original.baseSha;
-    if(name==='paths')return (await git(config.repo,['ls-tree','-r','--name-only','-z',base])).split('\0').filter(Boolean);
+    if(name==='paths')return [...(await require('./source-context.cjs').index(config.repo,base)).files.keys()];
     if(name==='controls')return config.testIds?(await require('./test-ids.cjs').getTestIds(config,base)).items.map(row=>row.id):[];
     throw Error('无效索引');
   }
@@ -288,6 +298,22 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         try { assertAgentRole(config,name,'developer'); return true; } catch { return false; }
       }), defaultAgent:config.defaultAgent, concurrency:config.concurrency ?? 2, checks:config.requiredChecks,
       controls:controls.slice(0,24),paths:fileList.slice(0,12),plan:item.plan };
+    const candidates=fileList.filter(p=>require('./source-context.cjs').allowed(p));
+    const matches=candidates.filter(p=>original.note.includes(p));
+    const targets=matches.length?matches:candidates.length<=5?candidates:[];
+    let source;
+    try{
+      source=await require('./source-context.cjs').prepare(config.repo,item.plan||{
+        baseSha:info,tasks:targets.length?[{id:'scope',paths:targets.slice(0,8)}]:[]
+      });
+    }catch(e){
+      // A malformed reference must remain editable on the next turn.
+      card.sourceWarning=e.message;
+    }
+    if(source){
+      if(dir && json(source).length>3200)card.sourceCards={more:more('sourceCards',source)};
+      else card.sourceCards=source;
+    }
     for(const [name,values] of [['paths',fileList],['controls',controls]]){
       if(values.length<=card[name].length)continue;
       card[name+'Index']={count:values.length,more:more(name,values)};
@@ -318,6 +344,13 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       const file=name+(index === undefined ? '' : '-'+index)+'.json';
       fs.writeFileSync(path.join(dir,file),json(value));
       return file;
+    }
+    if(original.projectCases){
+      const pinned=JSON.parse(blobs.get(original.projectCases));
+      const search=[original.note,...messages.slice(-2).map(m=>m.text)].join(' ');
+      const ranked=pinned.cases.sort((a,b)=>Number(search.includes(b.id))-Number(search.includes(a.id)));
+      if(ranked.length>32)card.projectCasesIndex={count:ranked.length,more:more('projectCasesIndex',rowIndex(ranked))};
+      card.projectCases=ranked.slice(0,32).map((row,i)=>({id:row.id,expected:row.expected.slice(0,100),more:more('projectCases',row,i,row.id)}));
     }
     if (original.library && original.baseSha===info) {
       const suite=JSON.parse(blobs.get(original.library));
@@ -368,6 +401,14 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       // Validate the entire proposal even when some work is deferred.
       requireThat(Array.isArray(draft.tasks), '计划缺少任务');
       if (Array.isArray(draft.cases)) draft.cases=draft.cases.map(test=>{
+        if(test?.projectCaseId){
+          requireThat(!test.libraryId && !test.steps,'项目用例与自定义步骤不可混用');
+          const row=section(item,'projectCases',test.projectCaseId);
+          const metadata={};
+          for(const key of ['sr','type','title','priority','precondition','stepsText'])
+            if(Object.hasOwn(test,key))metadata[key]=test[key];
+          return {...row,...metadata,id:test.id||row.id,owner:test.owner,check:'functional',projectCaseSource:{id:row.id,digest:item.original.projectCases.sha256}};
+        }
         if (!test?.libraryId) return test;
         const row=section(item,'library',test.libraryId);
         const {source}=JSON.parse(blobs.get(item.original.library));
@@ -399,6 +440,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         requireThat(config.requiredChecks.includes(test.check) && !['qa','review'].includes(test.check), test.id+' 未配置此检查');
         if (test.check === 'functional') (config.platform==='arkui' ? validateNative : validateWeb)(test);
       }
+      require('./verify/coverage.cjs').coverage(draft.cases,draft.behaviors);
       const contract=docPolicy.compile(config,draft,plan.documents);
       if(contract)draft.documents=contract;
       item.plan = draft;
@@ -420,7 +462,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   const profile = config.planningAgent;
   const plannerRoles = () => require('./model-store.cjs').snapshot(config) ?? config.modelRoles;
   const planners = roles => roles ? [profile || roles.planner.provider] :
-    [...new Set([...providers, ...(profile ? [profile] : [])])];
+    [...new Set([...(profile ? [profile] : []), ...providers])];
   async function run(item, agent, controller, modelRoles) {
     const onEvent=stream.start(item);
     let dir;
@@ -464,8 +506,13 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         ...row, ...(createdAt && { createdAt }), ...(updatedAt && { updatedAt })
       }))
     })),
-    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),args=>{
+    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),async args=>{
       const item=read(args);
+      if(item.plan){
+        try{item.sourceCards=await require('./source-context.cjs').prepare(config.repo,item.plan)}
+        catch(e){item.sourceWarning=e.message}
+        item.testCoverage=require('./verify/coverage.cjs').coverage(item.plan.cases,item.plan.behaviors);
+      }
       return sourcesOf(item).some(s=>s.root||/\.png$/i.test(s.name))?{...item,designUsage:catalog.designUsage(item)}:item;
     }),
     brief_context:tool('Read compact planning inputs, pinned UI IDs, source previews and response format. Follow rules and return via answer_brief.',
@@ -567,8 +614,11 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         const item=idle(args);
         requireThat(item.proposed && item.plan,'请先确认 Agent 已给出完整方案');
         const draft=item.plan;
+        const risks=require('./verify/coverage.cjs');
+        risks.enforce(risks.coverage(draft.cases,draft.behaviors));
+        await require('./source-context.cjs').prepare(config.repo,draft);
         const contract=docPolicy.ensureCurrent(config,draft);
-        if(contract)requireThat(!item.openQuestions?.length,'请先确认未决问题');
+        requireThat(!item.openQuestions?.length,'请先确认未决问题');
         const update=item.draftId && {draftId:item.draftId,version:item.draftVersion};
         const pending=save({...item,busy:'saving'});
         const controller=new AbortController();

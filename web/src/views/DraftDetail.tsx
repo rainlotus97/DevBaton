@@ -1,3 +1,4 @@
+import {CoverageView,SourceDetails,type SourceCard} from '../components/DeliveryContext';
 import {PlanDocuments} from '../components/PlanDocuments';
 import {useRoleModels} from '../lib/roleModels';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -432,13 +433,13 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
               </button>
               {!lockedRun && project.profile !== 'candidate' && (
                 <div className="db-launch-actions">
-                  <button type="button" disabled={busy||dirty} onClick={handleValidate}>
+                  <button type="button" disabled={busy||dirty} data-testid="draft.validate" onClick={handleValidate}>
                     {bi('校验并预览', 'Validate Plan')}
                   </button>
                   {sessionAvailable && <button type="button" className="primary" disabled={busy||dirty} onClick={handleStartSession}>
                     {bi('启动当前会话执行', 'Start Session Run')}
                   </button>}
-                  {info?.execution!=='desktop' && <button type="button" className={sessionAvailable?'':'primary'} disabled={busy || dirty || !validated} onClick={handleStartCli}>
+                  {info?.execution!=='desktop' && <button type="button" className={sessionAvailable?'':'primary'} disabled={busy || dirty || !validated} data-testid="draft.startCli" onClick={handleStartCli}>
                     {bi('后台 CLI 开工', 'Start CLI Run')}
                   </button>}
                   {!sessionAvailable&&info?.workflowVersion===3&&info.execution!=='cli'&&<small className="wb-sub">多任务计划需独立派发。桌面会话请先选择单项。</small>}
@@ -455,6 +456,12 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       </div>
 
       <div className="db-pane-scroll">
+        {!dirty&&validated?.sourceCards&&<div className="db-coverage" data-testid="plan.sources">
+          <strong>派发前准备 · 源码与依赖</strong>
+          {Object.entries(validated.sourceCards as Record<string,SourceCard>).map(([id,source])=>
+            <SourceDetails key={id} source={source} title={draft.tasks?.find(t=>t.id===id)?.title||id}/>)}
+        </div>}
+        {!dirty&&validated?.testCoverage&&<CoverageView report={validated.testCoverage}/>}
         {!creating && <PlanDocuments plan={draft} version={draftVersion} />}
         {!lockedRun && !creating && (visibilityOnly > 0 || baseChanged) && (
           <div className="wb-summary-bar" role="note" data-testid="plan.preflight">

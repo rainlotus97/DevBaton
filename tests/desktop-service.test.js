@@ -168,3 +168,20 @@ test('a foreground listener opts into cooperative shutdown without a child IPC c
   assert.equal(server.listening, false);
   assert.equal(s.record(), false);
 });
+
+test('shutdown drains discussion subscriptions without waiting for a browser to close',async t=>{
+  const s=await sandbox(t);
+  const owner=s.checkout('streaming');
+  const server=http.createServer((req,res)=>{
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.write('data: ready\n\n');
+  }).listen(s.port,'127.0.0.1');
+  await once(server,'listening');
+  owner.track(server,owner.file);
+  const response=await fetch(s.origin+'/workflows/demo/brief-events?briefId=example');
+  t.after(()=>server.closeAllConnections());
+  const body=response.text();
+  await owner.manage('down',owner.file,quiet);
+  assert.equal(await body,'data: ready\n\n');
+  assert.ok(!s.record());
+});

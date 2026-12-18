@@ -1,3 +1,5 @@
+import {Activity,useAgentStream} from './AgentActivity';
+import {SourceDetails,type SourceCard} from './DeliveryContext';
 import React,{useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Project,WorkbenchViewDeps} from '../types';
@@ -6,10 +8,10 @@ import {useRoleModels} from '../lib/roleModels';
 import {bi} from '../lib/i18n';
 
 type Props={project:Project;deps:WorkbenchViewDeps;settings:()=>void};
-type Card={runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
+type Card={source?:SourceCard;runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
   lane:string;base:string;ready:boolean;state:string;reason:string;revision:string};
 type Board={cards:Card[];preview?:boolean};
-type Answer={promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
+type Answer={tools?:import('../types').PlannerTool[];promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
 const identity=(c:Card)=>c.runId+'/'+c.id;
 const lane=(card:Card)=>card.lane==='ready'?0:card.lane==='waiting'?1:2;
 
@@ -79,6 +81,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
             return <article key={key}>
               <small>{card.plan}{card.base&&' · '+card.base}</small>
               <strong>{card.title}</strong>
+              {card.source&&<SourceDetails source={card.source} title="源码"/>}
               <small>{card.agent||'项目执行器'}{card.units.length>1?' · 同组 '+card.units.join('、'):''}</small>
               <span role="status" id={statusId} data-public-description="true" data-testid={'board.result.'+card.id}>{sent?'已派发':card.reason||'已就绪'}</span>
               <div className="db-guide-actions">
@@ -100,6 +103,12 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
   const [answer,setAnswer]=useState<Answer>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
+  const [streamId,setStreamId]=useState('');
+  const stream=useAgentStream(project.id,streamId,1,()=>{});
+  async function stop(){
+    try{await deps.wf.invoke(project.id,'stop_assistant',{streamId})}
+    catch(e){setError(String(e))}
+  }
   const model=useRoleModels(project.id,deps)('planner');
   const local=project.profile==='inbox';
   const topics=[
@@ -118,9 +127,11 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
   async function ask(){
     if(busy||answer||!question.trim())return;
     setError('');setBusy(true);setAnswer(undefined);
-    try{setAnswer(await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true},70000))}
+    const streamId='ask-'+crypto.randomUUID();
+    setStreamId(streamId);
+    try{setAnswer(await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true,streamId},70000))}
     catch(e){setError((e as Error).message)}
-    finally{setBusy(false)}
+    finally{setBusy(false);setStreamId('')}
   }
   return <DetailModal open onClose={close} title={bi('项目助手','Project assistant')} subtitle={project.label}>
     <div className="db-guide-actions">{topics.map(t=><button type="button" key={t.id} aria-pressed={topic===t.id}
@@ -146,9 +157,14 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
         <p>{suggested.text}</p>
       </div>}
       <div className="db-guide-actions"><small>仅在需要进一步分析时发送。CLI 会加载额外上下文，短问题也可能消耗数千 Token。</small>
-        <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!!answer||!question.trim()} onClick={ask}>{busy?'回答中…':answer?'已回答':suggested?'继续询问主 Agent':'发送给主 Agent'}</button></div>
+        {busy&&<button type="button" data-testid="assistant.stop" onClick={stop}>停止回答</button>}
+        <button type="button" data-testid="assistant.ask"  className="primary" disabled={busy||!!answer||!question.trim()} onClick={ask}>{busy?'回答中…':answer?'已回答':suggested?'继续询问主 Agent':'发送给主 Agent'}</button></div>
+      {busy&&<article className="db-turn">
+        <small role="status"><span className="db-live-dot"/> {stream.live?'正在回答':'正在同步回答'}</small>
+        <Activity active tools={stream.feed.tools}/><div>{stream.feed.text}</div>
+      </article>}
       {error&&<p role="alert">{error}</p>}
-      {answer&&<div className="db-guide" data-testid="assistant.answer" role="status"><p>{answer.answer}</p>
+      {answer&&<div className="db-guide" data-testid="assistant.answer" role="status"><Activity tools={answer.tools}/><p>{answer.answer}</p>
         <small>{answer.provider} {answer.model} · {answer.tokens?((answer.tokens.input||0)+(answer.tokens.output||0)).toLocaleString()+' Token':'用量未上报'}</small>
         {answer.tokens&&<small>输入 {answer.tokens.input.toLocaleString()}（含缓存读取 {(answer.tokens.cacheRead??0).toLocaleString()}） · 输出 {answer.tokens.output.toLocaleString()}
           {answer.promptBytes!=null&&' · 工作台发送 '+answer.promptBytes.toLocaleString()+' 字节'}{answer.contextMode==='packet'&&' · 精简上下文'}</small>}

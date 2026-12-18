@@ -56,7 +56,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           planHash,
           settings: compiled.settings,
           policy,
-          coverage: compiled.coverage,
+          coverage: compiled.coverage, sourceCards:compiled.sourceCards, testCoverage:compiled.testCoverage,
           visualBaselines: compiled.visualBaselines,
           round: 1,
           decisions: [],
