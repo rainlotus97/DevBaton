@@ -61,6 +61,23 @@ async function inspectStages(page,artifacts) {
     return result;
   } finally {await observer.close();}
 }
+// Independent oracle for the two checked-in page-cases.json scenarios.
+// Never compute expectations with the production coverage algorithm.
+async function inspectCoverage(page,artifacts) {
+  const rows=[];
+  for(const [key,value,label] of [['unique',2,'不同脚本'],['assertions',7,'值与状态断言'],
+      ['negative',1,'异常用例'],['weak',0,'待补结果']]){
+    const testId='tests.coverage.'+key;
+    const target=page.getByTestId(testId);
+    await target.waitFor({state:'visible',timeout:5000});
+    const observed=(await target.innerText()).replace(/\s/g,'').slice(0,80);
+    const expected=value+label;
+    if(observed!==expected)throw Error(testId+' 预期 '+expected+'，实测 '+observed);
+    rows.push({testId,visible:true,expected,observed});
+  }
+  return {fixture:'save-and-reopen + stale-save-protected',rows,
+    screenshot:artifacts.put('image/png',await page.screenshot({scale:'css'}))};
+}
 function watch(page,test,log,artifacts) {
   if(!log)return;
   const ids=new Set(test.steps.map(s=>s.testId));
@@ -96,6 +113,9 @@ function watch(page,test,log,artifacts) {
   }
   return {
     async step(id){
+      if(id==='tests.coverage.title' && ids.has('tests.assets') &&
+          new URL(page.url()).searchParams.get('projectId')==='devbaton')
+        extra.coverageInspection=await inspectCoverage(page,artifacts);
       if(ids.has('archive.fixture.hide') && ['nav.archive','archive.fixture.hide','archive.restore'].includes(id))
         await archiveState(id).catch(()=>{extra.archiveObservationIncomplete=true});
       if(id==='workspace.plan' && ids.has('workspace.tests') && !extra.stageInspection)

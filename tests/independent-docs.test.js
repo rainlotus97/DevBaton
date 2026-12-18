@@ -108,3 +108,19 @@ test('only opt-in passing check names are public, never failures, skipped work o
   assert.deepEqual(publicChecks(argv,{stdout,code:1}),[]);
   assert.deepEqual(publicChecks(['node','api'],{stdout,code:0}),[]);
 });
+
+test('isolated pilot reads coverage results independently and rejects a wrong counter',async()=>{
+  const {watch}=require('../delivery/pilot-evidence.cjs');
+  const values={unique:'2不同脚本',assertions:'7 值与状态断言',negative:'1异常用例',weak:'0待补结果'};
+  const page={url:()=>'http://localhost/?projectId=devbaton',screenshot:async()=>Buffer.from('frame'),
+    getByTestId:id=>({waitFor:async options=>assert.equal(options.state,'visible'),innerText:async()=>values[id.split('.').at(-1)]})};
+  const spec={steps:[{testId:'tests.assets'},{testId:'tests.coverage.title'}]};
+  assert.equal(watch(page,spec,undefined,{}),undefined);
+  const witness=watch(page,spec,[],{put:type=>type});
+  await witness.step('tests.coverage.title');
+  const result=(await witness.end()).coverageInspection;
+  assert.equal(result.rows.length,4);
+  assert.equal(result.screenshot,'image/png');
+  values.weak='1待补结果';
+  await assert.rejects(witness.step('tests.coverage.title'),/tests.coverage.weak/);
+});

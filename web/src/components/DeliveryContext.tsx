@@ -24,8 +24,8 @@ export function CoverageView({report}:{report?:Coverage}){
       {report?.cases?`已分析 ${report.cases} 条用例，${report.unique} 个不同脚本，${report.assertions} 个值与状态断言，${report.negative} 条异常用例，${report.weak.length} 条缺少结果核对。`:'尚无可执行脚本。选择已有用例或从草案导入。'}
     </p>
     {report?.cases ? <>
-      <div className="db-metrics">{[[report.unique,'不同脚本'],[report.assertions,'值与状态断言'],[report.negative,'异常用例'],[report.weak.length,'待补结果']].map(([n,label])=>
-        <span key={label}><b>{n}</b>{label}</span>)}</div>
+      <div className="db-metrics">{[['unique',report.unique,'不同脚本'],['assertions',report.assertions,'值与状态断言'],['negative',report.negative,'异常用例'],['weak',report.weak.length,'待补结果']].map(([key,n,label])=>
+        <span key={key} data-testid={'tests.coverage.'+key}><b>{n}</b>{label}</span>)}</div>
       {report.groups.length>0&&<details className="db-disclosure" open={!!gaps.length}>
         <summary>{report.groups.length} 项行为 · {gaps.length} 项有待核对</summary>
         {report.groups.map(g=><p key={g.id}><b>{g.title}</b> · {g.count} 个脚本
