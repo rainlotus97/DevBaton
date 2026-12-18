@@ -1,7 +1,7 @@
 const { isRecord, requireThat } = require('./protocol.cjs');
 
-const efforts = { planner: 'high', developer: 'medium', qa: 'high', review: 'high' };
-const providers = Object.freeze(['codex', 'claude', 'agy-cli']);
+const {defaults:efforts,cli,services}=require('./core/executors.json');
+const providers=Object.freeze(Object.keys(cli));
 
 function defaultRoles() {
   return Object.fromEntries(Object.entries(efforts).map(([role, effort]) =>
@@ -13,12 +13,12 @@ function validateChoice(row, role, primary=false) {
   requireThat(isRecord(row) && Object.keys(row).every(k => keys.includes(k)),
     role + ' 需要独立的执行器、模型和推理强度设置');
   if(primary&&role==='developer'&&row.provider==='pi'){
-    requireThat(typeof row.model==='string'&&/^(deepseek|openai|anthropic)\/[a-zA-Z0-9][\w.-]{0,127}$/.test(row.model)&&
+    requireThat(typeof row.model==='string'&&Object.hasOwn(services,row.model.split('/')[0])&&/^[a-z]+\/[a-zA-Z0-9][\w.-]{0,127}$/.test(row.model)&&
       !row.fallbacks&&row.effort==='medium','请使用已选的 Pi 模型，独立开发不自动切换服务');
     return {provider:'pi',model:row.model,effort:'medium'};
   }
   requireThat(providers.includes(row.provider), role + ' 不支持此执行器');
-  const levels = row.provider==='codex' ? ['low','medium','high','xhigh','max','ultra'] : ['low','medium','high'];
+  const levels = cli[row.provider].efforts;
   requireThat(levels.includes(row.effort), role + ' 推理强度无效');
   requireThat(typeof row.model === 'string' && (!row.model.trim() || /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,127}$/.test(row.model.trim())),
     role + ' 模型名无效，请输入模型标识或留空');

@@ -349,6 +349,7 @@ export interface RunDigest {
 export interface RunSummary {
   canSupplement?: boolean;
   localCheckStatus?: string;
+  modelModes?: Record<string,string>;
   modelRoles?: RoleModels;
   simulation?: boolean;
   tokens?: {input:number;output:number;cacheRead:number;total:number};

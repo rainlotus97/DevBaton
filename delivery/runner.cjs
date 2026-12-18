@@ -349,7 +349,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       sourceCards:compiled.sourceCards,testCoverage:compiled.testCoverage,
       ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
       ...(compiled.pool && { pool:compiled.pool }),
-      ...(compiled.modelRoles && { modelRoles:compiled.modelRoles }),
+      ...(compiled.modelRoles && { modelRoles:compiled.modelRoles,modelModes:require('./model-store.cjs').initialRoles(config).modes }),
       planHash, settings, policy, ...(config.v3 && {workflowSnapshot: structuredClone(config.v3)}), coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
       componentChecks, phase: preflight ? 'preflight' : candidateSha ? 'test' : 'develop', paused: false, candidateSha,
       qualityChecks, preflightEvidence: [], excluded: compiled.excluded, autoDraftPR: compiled.autoDraftPR,

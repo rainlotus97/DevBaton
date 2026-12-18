@@ -2,8 +2,65 @@ const bi=(zh,en)=>typeof document!=='undefined'&&document.documentElement?.lang=
 
 // Role preferences are scoped to the project and snapshotted by a new run.
 // Only the desktop service may discover CLIs or persist the configuration.
-const defaults={planner:'high',developer:'medium',qa:'high',review:'high'};
-const providers={codex:'Codex',claude:'Claude','agy-cli':'AGY CLI'};
+// registry:begin
+const registry={
+  "version": 1,
+  "defaults": {
+    "planner": "high",
+    "developer": "medium",
+    "qa": "high",
+    "review": "high"
+  },
+  "cli": {
+    "codex": {
+      "name": "Codex",
+      "command": "codex",
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    "claude": {
+      "name": "Claude",
+      "command": "claude",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "agy-cli": {
+      "name": "AGY CLI",
+      "command": "agy",
+      "efforts": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  },
+  "services": {
+    "deepseek": {
+      "name": "DeepSeek",
+      "variable": "DEEPSEEK_API_KEY"
+    },
+    "openai": {
+      "name": "OpenAI",
+      "variable": "OPENAI_API_KEY"
+    },
+    "anthropic": {
+      "name": "Anthropic",
+      "variable": "ANTHROPIC_API_KEY"
+    }
+  }
+};
+// registry:end
+const defaults=registry.defaults;
+const providers=Object.fromEntries(Object.entries(registry.cli).map(([id,p])=>[id,p.name]));
 const levelLabel=key=>({low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
 const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
 
@@ -40,7 +97,7 @@ export function allowedEfforts(catalog,provider,model){
   const pinned=provider==='agy-cli' && model.match(/-(low|medium|high)$/i)?.[1].toLowerCase();
   if(pinned)return [pinned];
   const efforts=catalog[provider]?.models.find(row=>row.id===model)?.efforts;
-  return efforts?.length?efforts:provider==='codex'?Object.keys(levels):['low','medium','high'];
+  return efforts?.length?efforts:registry.cli[provider]?.efforts||[];
 }
 
 export function modelCenter({$,element,request}){
@@ -54,6 +111,7 @@ export function modelCenter({$,element,request}){
     for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
     for(const [id,name] of Object.entries(levels))effort.add(new Option(name,id));
   }
+  for(const [id,service] of Object.entries(registry.services))$('leadService').add(new Option(service.name,id));
   // The shared picker derives the interactive .trigger ID on every refresh.
   // Removing the source ID would also remove the visible selector.
   window.UIForgeSelect.refresh();
@@ -81,7 +139,20 @@ export function modelCenter({$,element,request}){
       providers[f.provider.value]+(f.model.value?' · '+f.model.value:'');
     const migrating=snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked;
     $('leadSummary').textContent=migrating?'请选择主 Agent':direct.checked?'内置 Pi · '+(piModel.value||'选择模型服务'):'当前主 Agent · '+label(planner);
-    $('leadRoles').textContent=controls.slice(1).map((f,i)=>['开发','测试','评审'][i]+'  '+(!i&&piDevelopment()?'Pi · 单文件':label(f))).join('　/　');
+    const missing=new Set();
+    const summary=controls.map((f,i)=>{
+      const pi=i===0?direct.checked:i===1&&piDevelopment();
+      const row=element('span');
+      const unavailable=!pi&&linked(f)&&snapshot?.providers?.find(p=>p.id===f.provider.value)?.installed===false;
+      if(unavailable)missing.add(providers[f.provider.value]);
+      row.append(element('small',['规划','开发','测试','评审'][i]),
+        element('b',pi?'Pi · '+(piModel.value||'待选择'):label(f)));
+      if(unavailable)row.append(element('small','未找到 CLI'));
+      return row;
+    });
+    $('leadRoles').replaceChildren(...summary);
+    $('leadHint').textContent=missing.size?[...missing].join('、')+' 未安装。可在下方更换对应角色，已有自动化用例仍可直接复跑。':
+      '选择主 Agent 仅调整规划与问答。其他分工单独保存，新任务生效。';
     copy.hidden=direct.checked||migrating||!linked(planner)||!controls.slice(1).some(f=>snapshot?.modes?.[f.role]!=='unbound'&&
       (!linked(f)||f.provider.value!==planner.provider.value||f.model.value!==planner.model.value));
     copy.disabled=disabled;

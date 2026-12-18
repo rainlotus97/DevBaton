@@ -65,7 +65,7 @@ let cached;
 function installed(){
   if(cached&&cached.until>Date.now())return cached.value;
   const value=Promise.all(require('./model-policy.cjs').providers.map(id=>new Promise(resolve=>{
-    const command=id==='agy-cli'?'agy':id;
+    const command=require('./core/executors.json').cli[id].command;
     const done=(error,out)=>resolve({id,installed:!error,version:error?'':out.match(/\b\d+\.\d+\.\d+[\w.-]*/)?.[0]||''});
     // No prompts, API keys, sign-in probes or billable inference.
     const opts={timeout:3000,maxBuffer:8192,windowsHide:true,cwd:require('node:os').homedir()};

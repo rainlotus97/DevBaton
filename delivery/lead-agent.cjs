@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path');
 const {requireThat}=require('./protocol.cjs');
-const providers={deepseek:'DEEPSEEK_API_KEY',openai:'OPENAI_API_KEY',anthropic:'ANTHROPIC_API_KEY'};
+const providers=Object.fromEntries(Object.entries(require('./core/executors.json').services).map(([id,p])=>[id,p.variable]));
 function validate(value){
   if(value==null)return null;
   const {provider,model}=value;

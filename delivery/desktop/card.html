@@ -438,7 +438,8 @@ footer{justify-content:space-between;flex-wrap:wrap}
       <div id="leadQuick" aria-label="沿用本机 CLI"></div>
       <strong id="leadSummary" data-testid="models.summary"></strong>
       <button id="leadCopy" type="button" class="subtle" data-testid="models.reuse">开发、测试和评审沿用此 CLI 与模型</button>
-      <small id="leadRoles"></small>
+      <div id="leadRoles" data-testid="models.resolved"></div>
+      <small id="leadHint" role="status"></small>
     </section>
     <section class="lead-setup">
       <div id="leadMigration" hidden>
@@ -448,7 +449,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
       <label><input type="checkbox" id="leadUsePi" data-testid="models.pi.enable"> 改用内置 Pi 作为主 Agent</label>
       <small>按需使用项目记忆、资料和任务建议。沿用服务环境中的 API Key，CLI 登录不会转给 Pi。</small>
       <div id="leadConnection" hidden>
-        <label>模型服务<select id="leadService" data-testid="models.pi.provider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
+        <label>模型服务<select id="leadService" data-testid="models.pi.provider"></select></label>
         <label>模型<select id="leadModel" data-testid="models.pi.model"></select></label>
         <button type="button" id="leadDetect" data-testid="models.pi.detect">重新检测</button>
         <small id="leadStatus" role="status"></small>

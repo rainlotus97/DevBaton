@@ -698,3 +698,7 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #modelCenter #leadConnection input[type=checkbox]{height:15px;width:15px;padding:0}
 #modelsAdvanced>summary{padding:14px 0;cursor:pointer;font-size:14px;font-weight:650;border-top:1px solid var(--line)}
 #modelsAdvanced h4{font-size:14px;margin:18px 0 12px}
+#leadRoles{display:grid;grid-template-columns:repeat(auto-fit,minmax(124px,1fr));gap:8px}
+#leadRoles span{display:grid;align-content:start;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
+#leadRoles b{font-size:13px;overflow-wrap:anywhere}
+#leadRoles small:last-child{color:var(--danger)}

@@ -13,3 +13,6 @@ function sync(file,marker,text){
   writeFileSync(path,next);
 }
 sync('skills/devbaton-rules/references/verification.md',['<!-- rules -->','<!-- /rules -->'],risks.version+' · '+risks.guidance());
+const registry=require('../delivery/core/executors.json');
+sync('delivery/desktop/model-center.js',['// registry:begin','// registry:end'],
+  'const registry='+JSON.stringify(registry,null,2)+';');
