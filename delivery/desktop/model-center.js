@@ -269,6 +269,8 @@ export function modelCenter({$,element,request}){
     lock(false);
     show(save.disabled?bi('适用于下次新运行。','Applies to future runs.'):bi('有未保存的更改。','Unsaved changes.'));
   }
+  // Both migration choices live in modelsBody. Update connection visibility
+  // and the Save state after their mutually exclusive change handlers.
   body.oninput=change;
   body.onchange=change;
   reset.onclick=()=>{populate();change();};
@@ -285,7 +287,10 @@ export function modelCenter({$,element,request}){
     saving=write;
     const payload={projectId:project.id};
     if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
-    if(write&&(direct.checked||snapshot.piLead||snapshot.needsLeadChoice&&useProject.checked))payload.piLead=connection();
+    // Role edits alone must never migrate a local-only model to a remote provider.
+    if(write&&(direct.checked||snapshot.piLead||(snapshot.needsLeadChoice&&useProject.checked))){
+      payload.piLead=connection();
+    }
     lock(true);
     show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
     try{

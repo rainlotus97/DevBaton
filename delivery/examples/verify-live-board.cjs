@@ -54,7 +54,7 @@ async function main() {
     ];
     await call('test_assets',{action:'save',revision:0,suite:{version:'uiforge/page-cases/v1',cases:followUp}});
     const {briefId}=await call('create_brief',{input:{draftId,version:initial.draftVersion,
-      note:'继续当前草案。核对冲突保护、持久化与错误恢复，保留全部原有任务、风险、接口与两条用例。只用 changes 更新 behaviors 完整两行和 cases 新增两行。为 save-mode 追加 invalid-mode，为 reject-stale-save 追加 retry-after-refresh。读取项目库核对步骤，用 id、同名 projectCaseId 和 owner settings 引用，禁止重写步骤。无需提问，说明验证要点。'}});
+      note:'继续当前草案。核对冲突保护、持久化与错误恢复，保留全部原有任务、风险、接口与两条用例。只用 changes 更新 behaviors 完整两行和 cases 新增两行。为 save-mode 追加 invalid-mode，风险为 persistence 和 boundary；为 reject-stale-save 追加 retry-after-refresh，风险为 conflict 和 recovery。读取项目库核对步骤，用 id、同名 projectCaseId 和 owner settings 引用，禁止重写步骤。无需提问，说明验证要点。'}});
     const entry = {id:info.project,label:initial.draft.title,profile:'local',online:true};
     server = bridge({list:async()=>[entry],resolve:async id=>{
       assert.equal(id,entry.id);
@@ -77,7 +77,13 @@ async function main() {
       console.log('Planner',proposal.error,JSON.stringify(proposal.messages.at(-1)));
       assert.ok(proposal.proposed && !proposal.error);
       if(usePi)assert.equal(proposal.messages.at(-1).usage.provider,'pi');
+      const gaps=proposal.testCoverage.groups.flatMap(g=>g.required.map(reason=>g.id+' '+reason));
+      assert.deepEqual(gaps,[],'Planning needs additional risk evidence: '+gaps.join(', '));
       assert.equal(proposal.testCoverage.unique,4);
+      for(const [id,risks] of Object.entries({'save-mode':['persistence','boundary'],'reject-stale-save':['conflict','recovery']})){
+        const row=proposal.plan.behaviors.find(b=>b.id===id);
+        for(const risk of risks)assert.ok(row?.risks?.includes(risk),id+' missing risk '+risk);
+      }
       assert.equal(proposal.plan.cases.filter(c=>c.projectCaseSource).length,2);
       assert.equal(proposal.sourceCards.settings.entries[0].path,'host.cjs');
       assert.deepEqual(proposal.plan.tasks,initial.draft.tasks);

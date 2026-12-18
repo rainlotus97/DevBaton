@@ -35,6 +35,11 @@ async function run(connection,prompt,{dir,signal,onEvent,board,clarify}={}){
   const {provider,model}=validate(connection);
   const apiKey=process.env[providers[provider]]?.trim();
   requireThat(apiKey,'请为工作台服务配置 '+providers[provider]+'，重启后重试。未调用其他执行器。');
+  if(board!==undefined){
+    requireThat(Array.isArray(board.items)&&board.items.length<=12&&
+      Number.isSafeInteger(board.total)&&board.total>=board.items.length&&
+      Number.isSafeInteger(board.ready)&&board.ready>=0&&board.ready<=board.total,'任务看板快照无效');
+  }
   const sdk=await runtime();
   const deadline=AbortSignal.timeout(dir?180000:60000);
   signal=signal?AbortSignal.any([signal,deadline]):deadline;

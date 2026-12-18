@@ -42,9 +42,10 @@ test('Pi settings stay project scoped, no silent CLI fallback or saved keys',asy
   assert.equal(api.piLead(config),undefined);
 });
 
-test('Pi reads board, answers follow-up and clarifies in browser without an agent CLI',
-  {timeout:210000,skip:process.env.DEVBATON_TEST_PI!=='1'},async t=>{
-  const live=true;
+async function migrationPage(t,live=false){
+  if(!live)t.mock.method(lead,'catalog',async()=>({providers:[{
+    id:'deepseek',variable:'DEEPSEEK_API_KEY',ready:true,models:['deepseek-flash']
+  }]}));
   const socket=http.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const port=socket.address().port;
@@ -82,6 +83,26 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
   assert.ok(await ui('models.save').isDisabled());
   assert.equal(fs.readFileSync(info.modelPolicyFile,'utf8'),legacy);
   await capture('pi-upgrade');
+  return {page,ui,call,capture,url};
+}
+
+test('Browser migration requires explicit selection and supports both Pi and project executor',async t=>{
+  const {page,ui,call}=await migrationPage(t);
+  await ui('models.pi.enable').check();
+  await page.locator('#leadConnection').waitFor();
+  await page.locator('#leadStatus').filter({hasText:'已检测到'}).waitFor();
+  assert.ok(await ui('models.save').isEnabled());
+  await ui('models.lead.project').check();
+  assert.equal(await ui('models.pi.enable').isChecked(),false);
+  assert.equal(await page.locator('#leadConnection').isVisible(),false);
+  await ui('models.save').click();
+  await ui('models.status').filter({hasText:'已保存'}).waitFor();
+  assert.deepEqual((await call('list_briefs')).planners,['codex']);
+});
+
+test('Pi reads board, answers follow-up and clarifies in browser without an agent CLI',
+  {timeout:210000,skip:process.env.DEVBATON_TEST_PI!=='1'},async t=>{
+  const {page,ui,call,capture,url}=await migrationPage(t,true);
   await ui('models.pi.enable').check();
   await page.locator('#leadStatus').filter({hasText:'已检测到 DEEPSEEK_API_KEY'}).waitFor({timeout:10000});
   assert.equal(await page.locator('#leadModel').inputValue(),'deepseek-flash');
@@ -112,7 +133,7 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
   await ui('planner.clarify').click();
   await ui('planner.send').waitFor({timeout:70000});
   const brief=await call('get_brief',{briefId:(await call('list_briefs')).briefs[0].id});
-  if(live)console.log(brief.error,JSON.stringify(brief.messages.at(-1)??null).slice(0,350));
+  console.log(brief.error,JSON.stringify(brief.messages.at(-1)??null).slice(0,350));
   await capture('pi-brief');
   assert.equal(brief.messages.at(-1).usage.provider,'pi');
   assert.equal(brief.proposed,false);
@@ -149,4 +170,27 @@ test('embedded Pi streams planning text, aborts and redacts provider failures',
   mode='cancel';
   await assert.rejects(run(),/停止/);
   assert.equal(ctrl.signal.aborted,true);
+});
+
+test('Pi task_board returns exact totals and scoped items to the next provider turn',
+  {skip:!fs.existsSync(path.join(__dirname,'../delivery/pi/node_modules/@earendil-works/pi-agent-core'))},async t=>{
+  const sdk=await import('../delivery/pi/runtime.mjs');
+  const board={total:15,ready:3,items:[{task:'migration',status:'waiting',dependencies:['init']}]};
+  const events=[];
+  let received,turns=0;
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const {messages}=JSON.parse(init?.body||await input.text());
+    const call=++turns===1;
+    if(!call)received=messages.find(m=>m.role==='tool')?.content;
+    const delta=call?{tool_calls:[{index:0,id:'board-1',type:'function',function:{name:'task_board',arguments:'{}'}}]}:{content:'3 ready'};
+    const parts=[{delta,finish_reason:null},{delta:{},finish_reason:call?'tool_calls':'stop'}];
+    const body=parts.map(row=>'data: '+JSON.stringify({id:'stream',model:'deepseek-flash',object:'chat.completion.chunk',
+      choices:[{index:0,...row}]})).join('\n\n');
+    return new Response(body+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  });
+  const result=await sdk.run({provider:'deepseek',model:'deepseek-flash',apiKey:'synthetic',board,
+    signal:AbortSignal.timeout(5000),prompt:'read board',onEvent:e=>events.push(e)});
+  assert.deepEqual(JSON.parse(received),board);
+  assert.equal(result.message,'3 ready');
+  assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','done']);
 });
