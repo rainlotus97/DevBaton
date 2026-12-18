@@ -18,7 +18,9 @@ async function main() {
   await once(socket,'listening');
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
-  const host = await pilot({port, agent:'codex', board:true});
+  // --pi additionally authorizes sending the synthetic fixture to DeepSeek.
+  const usePi=process.argv[3]==='--pi';
+  const host = await pilot({port, agent:'codex', board:true,modelCenter:usePi});
   const work = path.dirname(host.config);
   console.log('Isolated workspace',work);
   let browser, server;
@@ -26,15 +28,34 @@ async function main() {
     const client = new Client(host.mcp,host.instance);
     const call = (name,args={}) => client.call(name,args);
     const info = await call('project_info');
+    if(usePi){
+      const store=require('../model-store.cjs');
+      const config=JSON.parse(fs.readFileSync(host.config,'utf8'));
+      info.modelPolicyFile=store.policyPath(config);
+      await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles:store.snapshot(config),
+        version:'initial',piLead:{provider:'deepseek',model:'deepseek-flash'}});
+      assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
+    }
     const {draftId} = host;
-    const {draft,draftVersion} = await call('get_draft',{draftId});
-    const plan = await call('validate_draft',{draft});
-    assert.equal(plan.profile,'local');
-    assert.deepEqual(plan.requiredChecks,['build','functional','qa','review']);
-    assert.equal(draft.tasks[0].execution.mode,'manual');
-    console.log('Validated', draft.title, plan.order, plan.requiredChecks, plan.planHash);
-    const {id:runId} = await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash});
-    const entry = {id:info.project,label:draft.title,profile:'local',online:true};
+    const initial=await call('get_draft',{draftId});
+    const followUp=[
+      {id:'invalid-mode',expected:'非法模式返回 INVALID_MODE，刷新后仍为关闭，不能改写版本',steps:[
+        {action:'response',method:'PATCH',path:'/fixture/reset',body:{mode:'off',revision:1},status:200},
+        {action:'reload'},{action:'value',testId:'mode',value:'off'},
+        {action:'response',path:'/api/settings',status:200,field:'revision',value:1},
+        {action:'response',method:'PATCH',path:'/api/settings',body:{mode:'unknown',revision:1},status:400,field:'code',value:'INVALID_MODE'},
+        {action:'response',path:'/api/settings',status:200,field:'revision',value:1},
+        {action:'reload'},{action:'text',testId:'current',value:'当前模式：关闭'},{action:'value',testId:'mode',value:'off'}]},
+      {id:'retry-after-refresh',expected:'冲突后刷新，重新选择关闭并保存，重新进入仍为关闭',steps:[
+        ...initial.draft.cases[1].steps,
+        {action:'select',testId:'mode',value:'off'},{action:'click',testId:'save'},
+        {action:'text',testId:'state',value:'已保存'},{action:'reload'},
+        {action:'text',testId:'current',value:'当前模式：关闭'},{action:'value',testId:'mode',value:'off'}]}
+    ];
+    await call('test_assets',{action:'save',revision:0,suite:{version:'uiforge/page-cases/v1',cases:followUp}});
+    const {briefId}=await call('create_brief',{input:{draftId,version:initial.draftVersion,
+      note:'继续当前草案。核对冲突保护、持久化与错误恢复，保留全部原有任务、风险、接口与两条用例。只用 changes 更新 behaviors 完整两行和 cases 新增两行。为 save-mode 追加 invalid-mode，风险为 persistence 和 boundary；为 reject-stale-save 追加 retry-after-refresh，风险为 conflict 和 recovery。读取项目库核对步骤，用 id、同名 projectCaseId 和 owner settings 引用，禁止重写步骤。无需提问，说明验证要点。'}});
+    const entry = {id:info.project,label:initial.draft.title,profile:'local',online:true};
     server = bridge({list:async()=>[entry],resolve:async id=>{
       assert.equal(id,entry.id);
       return {...entry,base:host.panel,info,call};
@@ -46,6 +67,43 @@ async function main() {
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     const url='http://127.0.0.1:'+server.address().port+'/?projectId='+entry.id;
+    try {
+      await page.goto(url+'&view=plan&brief='+briefId);
+      await page.getByTestId('planner.send').click();
+      await page.getByTestId('planner.running').waitFor();
+      await page.screenshot({path:path.join(work,'discussion.png')});
+      await page.getByTestId('planner.running').waitFor({state:'hidden',timeout:240000});
+      const proposal=await call('get_brief',{briefId});
+      console.log('Planner',proposal.error,JSON.stringify(proposal.messages.at(-1)));
+      assert.ok(proposal.proposed && !proposal.error);
+      if(usePi)assert.equal(proposal.messages.at(-1).usage.provider,'pi');
+      const gaps=proposal.testCoverage.groups.flatMap(g=>g.required.map(reason=>g.id+' '+reason));
+      assert.deepEqual(gaps,[],'Planning needs additional risk evidence: '+gaps.join(', '));
+      assert.equal(proposal.testCoverage.unique,4);
+      for(const [id,risks] of Object.entries({'save-mode':['persistence','boundary'],'reject-stale-save':['conflict','recovery']})){
+        const row=proposal.plan.behaviors.find(b=>b.id===id);
+        for(const risk of risks)assert.ok(row?.risks?.includes(risk),id+' missing risk '+risk);
+      }
+      assert.equal(proposal.plan.cases.filter(c=>c.projectCaseSource).length,2);
+      assert.equal(proposal.sourceCards.settings.entries[0].path,'host.cjs');
+      assert.deepEqual(proposal.plan.tasks,initial.draft.tasks);
+      await page.getByTestId('source.card').locator('summary').click();
+      await page.screenshot({path:path.join(work,'proposal.png')});
+      await page.getByTestId('plan.adopt').click();
+      await page.getByTestId('draft.validate').waitFor();
+    } catch(e) {
+      console.log((await page.locator('body').innerText()).slice(-1100),errors);
+      await page.screenshot({path:path.join(work,'error.png')});
+      throw e;
+    }
+    const {draft,draftVersion} = await call('get_draft',{draftId});
+    const plan = await call('validate_draft',{draft});
+    assert.equal(plan.profile,'local');
+    assert.deepEqual(plan.requiredChecks,['build','functional','qa','review']);
+    assert.equal(draft.tasks[0].execution.mode,'manual');
+    console.log('Validated', draft.title, plan.order, plan.requiredChecks, plan.planHash);
+    const {id:runId} = await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash});
+    assert.equal(draft.cases.length,4);
     await page.goto(url+'&view=home');
     await page.getByTestId('board.open').click();
     const start = page.getByTestId('board.start.settings');
@@ -72,6 +130,7 @@ async function main() {
     const result=await call('run_status',{runId});
     console.log('Usage',JSON.stringify(result.promptHistory));
     fs.writeFileSync(path.join(work,'result.json'),JSON.stringify(result,null,2),{mode:0o600});
+    assert.equal(result.phase,'awaiting_acceptance',JSON.stringify(result.hold));
     browser=await launchBrowser(require('playwright-core').chromium);
     const detail=await browser.newPage({viewport:{width:1440,height:950}});
     detail.on('pageerror',e=>errors.push(e.message));
@@ -96,7 +155,7 @@ async function main() {
     }
     for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider==='codex' && p.tokens?.input>0));
     const cases=result.evidence.find(e=>e.check==='functional').cases;
-    assert.equal(cases.length,2);
+    assert.equal(cases.length,4);
     for(const row of cases) assert.ok(row.status==='PASS' && row.trace && row.frames?.length && row.assertions>1);
     assert.deepEqual(errors,[]);
     console.log('Verified',runId,result.candidateSha);

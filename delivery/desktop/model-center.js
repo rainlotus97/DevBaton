@@ -59,6 +59,36 @@ export function modelCenter({$,element,request}){
   window.UIForgeSelect.refresh();
 
   let project,snapshot,serial=0,saving=false;
+  const direct=$('leadUsePi'),service=$('leadService'),piModel=$('leadModel'),detect=$('leadDetect');
+  const useProject=$('leadUseProject');
+  const connection=()=>direct.checked?{provider:service.value,model:piModel.value}:null;
+  let piProviders=[];
+  function refreshPi(preferred){
+    const entry=piProviders.find(p=>p.id===service.value);
+    const options=entry?.models||[];
+    piModel.replaceChildren(...options.map(id=>new Option(id,id)));
+    if(options.includes(preferred))piModel.value=preferred;
+    $('leadStatus').textContent=entry?(entry.ready?'已检测到 '+entry.variable+' · 尚未发起推理。':'未检测到 '+entry.variable+'。请为本机工作台服务配置此环境变量后重启。'):'读取 Pi 模型目录…';
+    window.UIForgeSelect.refresh();
+  }
+  async function detectPi(){
+    const ticket=serial;
+    detect.disabled=true;
+    try{
+      const {providers}=await request('/model-center',{projectId:project.id,piCatalog:true});
+      if(ticket!==serial||!direct.checked)return;
+      piProviders=providers;
+      const ready=providers.find(p=>p.ready);
+      if(!snapshot.piLead&&!piModel.value&&ready)service.value=ready.id;
+      refreshPi(piModel.value);
+      if(dirty())change();else lock(false);
+    }catch(e){if(ticket===serial)$('leadStatus').textContent=e.message}
+    finally{if(ticket===serial)detect.disabled=false}
+  }
+  direct.onchange=()=>{if(direct.checked){useProject.checked=false;void detectPi()}};
+  useProject.onchange=()=>{if(useProject.checked)direct.checked=false};
+  detect.onclick=detectPi;
+  service.onchange=()=>refreshPi();
   function show(text,error=false){
     status.textContent=text;
     status.classList.toggle('danger',error);
@@ -170,6 +200,15 @@ export function modelCenter({$,element,request}){
     Object.assign(field,{binding,bindText,add,detail,list,order,label:caption,entries:[],hint});
   }
   function populate(roles){
+    const lead=roles&&snapshot.piLead;
+    $('leadMigration').hidden=!snapshot.needsLeadChoice;
+    useProject.checked=false;
+    direct.checked=!!lead;
+    piProviders=[];
+    service.value=lead?.provider||'deepseek';
+    piModel.replaceChildren(...(lead?[new Option(lead.model,lead.model)]:[]));
+    $('leadStatus').textContent='';
+    if(lead)void detectPi();
     for(const field of controls){
       const {role,provider,model,effort,binding}=field;
       const entry=roles?.[role]||{provider:'codex',model:'',effort:defaults[role]};
@@ -190,7 +229,8 @@ export function modelCenter({$,element,request}){
     }]));
   }
   function dirty(){
-    return !!snapshot&&JSON.stringify(read())!==JSON.stringify(snapshot.roles);
+    return !!snapshot&&(snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
+      JSON.stringify(connection())!==JSON.stringify(snapshot.piLead||null));
   }
   function lock(busy){
     const disabled=busy||!snapshot?.editable;
@@ -198,11 +238,17 @@ export function modelCenter({$,element,request}){
     cancel.disabled=saving;
     reset.disabled=disabled;
     for(const button of $('modelsProviders').querySelectorAll('button')) button.disabled=disabled||button.getAttribute('aria-busy')==='true';
-    save.disabled=disabled||!dirty();
+    $('leadConnection').hidden=!direct.checked;
+    for(const input of [direct,piModel,service,detect])input.disabled=disabled;
+    useProject.disabled=disabled;
+    save.disabled=disabled||(snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked)||!dirty()||(direct.checked&&(!piModel.value||!piProviders.some(p=>p.id===service.value&&p.ready)));
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
       const mode=snapshot?.modes?.[role];
-      const active=mode!=='unbound'&&(mode!=='custom'||binding.checked);
+      const usingPi=role==='planner'&&direct.checked;
+      field.provider.closest('.modelRow').hidden=usingPi;
+      binding.parentNode.hidden=usingPi||mode!=='custom';
+      const active=!usingPi&&mode!=='unbound'&&(mode!=='custom'||binding.checked);
       const discoveredCount=catalogState.get()[provider.value]?.models?.length||0;
       binding.disabled=disabled;
       provider.disabled=model.disabled=effort.disabled=disabled||!active;
@@ -223,6 +269,8 @@ export function modelCenter({$,element,request}){
     lock(false);
     show(save.disabled?bi('适用于下次新运行。','Applies to future runs.'):bi('有未保存的更改。','Unsaved changes.'));
   }
+  // Both migration choices live in modelsBody. Update connection visibility
+  // and the Save state after their mutually exclusive change handlers.
   body.oninput=change;
   body.onchange=change;
   reset.onclick=()=>{populate();change();};
@@ -239,6 +287,10 @@ export function modelCenter({$,element,request}){
     saving=write;
     const payload={projectId:project.id};
     if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
+    // Role edits alone must never migrate a local-only model to a remote provider.
+    if(write&&(direct.checked||snapshot.piLead||(snapshot.needsLeadChoice&&useProject.checked))){
+      payload.piLead=connection();
+    }
     lock(true);
     show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
     try{

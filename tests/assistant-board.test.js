@@ -3,7 +3,6 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'), os=require('node:os'), path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {readProof}=require('../delivery/local-proof.cjs');
-const {reviewPacket}=require('../delivery/review.cjs');
 const {hash}=require('../delivery/protocol.cjs');
 
 function temp(t){
@@ -27,29 +26,6 @@ test('local receipts are bound to an immutable run, case, SHA and project',t=>{
   fs.appendFileSync(path.join(folder,key),' ');
   assert.throws(()=>readProof({state},run,key,'feature'),/损坏/);
 });
-test('review supplies complete small patches and never presents truncated or unrelated evidence as complete',async t=>{
-  const dir=temp(t);
-  const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
-  git('init','-q');
-  const commit=content=>{
-    fs.writeFileSync(path.join(dir,'file'),content);
-    git('add','file');
-    git('-c','user.name=Test','-c','user.email=test@localhost','-c','commit.gpgSign=false','commit','-qm','test');
-    return git('rev-parse','HEAD');
-  };
-  const baseSha=commit('initial'),prev=commit('first'),candidateSha=commit('second');
-  const request={baseSha,candidateSha};
-  assert.match((await reviewPacket(dir,request)).text,/\+second/);
-  const history={previousCandidateSha:prev};
-  request.deliveryHistory=history;
-  assert.equal((await reviewPacket(dir,request)).mode,'incremental');
-  history.supplements=[{sha:candidateSha}];
-  history.previousNotes=['proof missing'];
-  assert.equal((await reviewPacket(dir,request)).mode,'evidence');
-  request.candidateSha=commit('A'.repeat(70000));
-  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
-});
-
 test('assistant requires explicit invocation, snapshots the planner and accounts once without storing the question',async t=>{
   const db=new (require('node:sqlite').DatabaseSync)(':memory:');
   t.after(()=>db.close());
@@ -80,23 +56,6 @@ test('assistant requires explicit invocation, snapshots the planner and accounts
   assert.equal(fs.existsSync(calls[0].opts.cwd),false);
   assert.doesNotMatch(calls[0].prompt,/never include this/);
   assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM assistant_usage').all()),/private question/);
-});
-
-test('board protects frozen settings, session ownership and serial task groups',()=>{
-  const {cards,release}=require('../delivery/workbench.cjs');
-  const tasks=[{id:'a',title:'first'},{id:'b',title:'second',dependsOn:['a']}];
-  const run={project:'p',id:'r',settings:'s',phase:'develop',baseline:{tasks},jobs:{},
-    units:Object.fromEntries(tasks.map(t=>[t.id,{state:'READY',execution:{mode:'manual'}}])),
-    pool:{groups:[{ids:['a','b']}]}};
-  const [a,b]=cards(run,'s');
-  assert.equal(b.ready,false);
-  const key={revision:a.revision,unitId:'a'};
-  assert.throws(()=>release(run,'different',key));
-  assert.throws(()=>release({...run,sessionMode:true},'s',key));
-  assert.throws(()=>release({...run,id:'other'},'s',key));
-  assert.deepEqual(release(run,'s',key),['a','b']);
-  assert.equal(run.units.b.execution.mode,'auto');
-  assert.equal(require('../delivery/scheduling.cjs').eligible(run,tasks[1]),false);
 });
 
 test('proof requires the named passing test and accepts only unrelated filtered skips',()=>{

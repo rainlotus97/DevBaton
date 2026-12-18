@@ -45,5 +45,201 @@ test('QA includes measured values for medium batches without a truncated file re
   const report=qaPrompt({platform:'web',cases},[{check:'functional',cases:reports}],storage);
   assert.doesNotMatch(report,/"details":/);
   assert.equal(report.match(/visible DOM control text/g).length,23);
-  assert.match(report,/"A22" "saved"\n  1 click "save"\n  2 visible DOM control text "result" expected="ok" actual="ok"/);
+  assert.match(report,/\{"id":"A22","expected":"saved","check":"functional"\}\n  1 click "save"\n  2 visible DOM control text "result" expected="ok" actual="ok"/);
+});
+
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {reviewPacket}=require('../delivery/review.cjs');
+test('[public] Incremental review uses a previous candidate and falls back to scoped review for oversized changes',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'db-regression-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
+  git('init','-q');
+  const commit=content=>{
+    fs.writeFileSync(path.join(dir,'file'),content);
+    git('add','file');
+    git('-c','user.name=Test','-c','user.email=test@localhost','-c','commit.gpgSign=false','commit','-qm','test');
+    return git('rev-parse','HEAD');
+  };
+  const baseSha=commit('initial'),prev=commit('first'),candidateSha=commit('second');
+  const request={baseSha,candidateSha};
+  assert.match((await reviewPacket(dir,request)).text,/\+second/);
+  const history={previousCandidateSha:prev};
+  request.deliveryHistory=history;
+  assert.equal((await reviewPacket(dir,request)).mode,'incremental');
+  fs.writeFileSync(path.join(dir,'control.js'),'const observed=123;');
+  git('add','control.js');
+  request.candidateSha=commit('third');
+  history.cited=[{path:'control.js',line:1},{path:'../secret.js',line:2}];
+  const cited=await reviewPacket(dir,request,undefined,'codex');
+  assert.match(cited.text,/Current source excerpt control.js/);
+  assert.doesNotMatch(cited.text,/secret.js/);
+  history.supplements=[{sha:request.candidateSha}];
+  history.previousNotes=['proof missing'];
+  assert.equal((await reviewPacket(dir,request)).mode,'evidence');
+  fs.writeFileSync(path.join(dir,'more'),'B'.repeat(36000));
+  git('add','more');
+  request.candidateSha=commit('A'.repeat(36000));
+  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+  const multi=await reviewPacket(dir,request,undefined,'codex');
+  assert.equal(multi.mode,'incremental');
+  assert.ok(multi.text.includes('B'.repeat(36000))&&multi.text.includes('A'.repeat(36000)));
+  request.candidateSha=commit('A'.repeat(70000));
+  assert.equal((await reviewPacket(dir,request,undefined,'codex')).mode,'scoped');
+  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+});
+
+test('[public] Task board rejects stale and cross-run releases and respects serial task dependencies',()=>{
+  const {cards,release}=require('../delivery/workbench.cjs');
+  const tasks=[{id:'a',title:'first'},{id:'b',title:'second',dependsOn:['a']}];
+  const run={project:'p',id:'r',settings:'s',phase:'develop',baseline:{tasks},jobs:{},
+    units:Object.fromEntries(tasks.map(t=>[t.id,{state:'READY',execution:{mode:'manual'}}])),
+    pool:{groups:[{ids:['a','b']}]}};
+  const [a,b]=cards(run,'s');
+  assert.equal(b.ready,false);
+  const key={revision:a.revision,unitId:'a'};
+  assert.throws(()=>release(run,'different',key));
+  assert.throws(()=>release({...run,sessionMode:true},'s',key));
+  assert.throws(()=>release({...run,id:'other'},'s',key));
+  assert.deepEqual(release(run,'s',key),['a','b']);
+  assert.equal(run.units.b.execution.mode,'auto');
+  assert.equal(require('../delivery/scheduling.cjs').eligible(run,tasks[1]),false);
+});
+
+test('[public] Project coverage distinguishes repeated scripts, missing results and checked values',()=>{
+  const {coverage}=require('../delivery/verify/coverage.cjs');
+  const steps=[{action:'text',testId:'state',value:'saved'}];
+  const report=coverage([{id:'a',steps},{id:'b',steps},{id:'c',steps:[{action:'visible',testId:'save'}]}]);
+  assert.equal(report.unique,2);
+  assert.deepEqual(report.weak,['c']);
+  assert.deepEqual(report.duplicates,[{id:'b',original:'a'}]);
+});
+test('only opt-in passing check names are public, never failures, skipped work or raw output',()=>{
+  const {publicChecks}=require('../delivery/testing.cjs');
+  const argv=['node','--test'];
+  const stdout=['✔ [public] dependency (14.5ms)','ok 2 - [public] state','✔ private','ok 3 - [public] test # SKIP','secret'].join('\n');
+  assert.deepEqual(publicChecks(argv,{stdout,code:0}),['dependency','state']);
+  assert.deepEqual(publicChecks(argv,{stdout,code:1}),[]);
+  assert.deepEqual(publicChecks(['node','api'],{stdout,code:0}),[]);
+});
+
+test('isolated pilot reads coverage results independently and rejects a wrong counter',async()=>{
+  const {watch}=require('../delivery/pilot-evidence.cjs');
+  const values={unique:'2不同脚本',assertions:'7 值与状态断言',negative:'1异常用例',weak:'0待补结果'};
+  const page={url:()=>'http://localhost/?projectId=devbaton',screenshot:async()=>Buffer.from('frame'),
+    getByTestId:id=>({waitFor:async options=>assert.equal(options.state,'visible'),innerText:async()=>values[id.split('.').at(-1)]})};
+  const spec={steps:[{testId:'tests.assets'},{testId:'tests.coverage.title'}]};
+  assert.equal(watch(page,spec,undefined,{}),undefined);
+  const witness=watch(page,spec,[],{put:type=>type});
+  await witness.step('tests.coverage.title');
+  const result=(await witness.end()).coverageInspection;
+  assert.equal(result.rows.length,4);
+  assert.equal(result.screenshot,'image/png');
+  values.weak='1待补结果';
+  await assert.rejects(witness.step('tests.coverage.title'),/tests.coverage.weak/);
+});
+
+test('[public] Persistence requires field evidence after reentry, navigation and unrelated headings are insufficient',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const check=steps=>enforce(coverage([{id:'x',steps}],[{id:'s',cases:['x'],risks:['persistence']}]));
+  const go={action:'go',path:'/'},click={action:'click',testId:'home'};
+  const heading={action:'text',testId:'title',value:'Home'};
+  const edit={action:'fill',testId:'name',value:'Alice'};
+  const read={action:'value',testId:'name',value:'Alice'};
+  assert.throws(()=>check([click,go,heading]),/持久化/);
+  assert.throws(()=>check([edit,click,go,heading]),/持久化/);
+  assert.throws(()=>check([edit,click,go,{...read,value:'Bob'}]),/持久化/);
+  assert.throws(()=>check([edit,click,heading,go,heading,{...read,client:'secondary'}]),/持久化/);
+  check([edit,click,go,read]);
+  assert.throws(()=>check([go,{action:'text',testId:'current',value:'关闭'},{action:'select',testId:'mode',value:'all'},
+    {action:'click',testId:'save'},{action:'reload'},{action:'text',testId:'current',value:'全部'}]),/持久化/);
+  const toggle={action:'checked',testId:'alarm',value:'false'};
+  check([toggle,{action:'click',testId:'alarm'},{action:'relaunch'},{...toggle,value:'true'}]);
+});
+
+test('[public] Coverage excludes repeated assertions and duplicate scripts but keeps fresh checks after reload',()=>{
+  const {coverage}=require('../delivery/verify/coverage.cjs');
+  const state={action:'text',testId:'message',value:'saved'};
+  const report=coverage([{id:'a',steps:[state,state]},{id:'b',steps:[state,state]},{id:'c',steps:[state]}]);
+  assert.equal(report.assertions,1);
+  assert.equal(report.unique,1);
+  assert.equal(coverage([{id:'a',steps:[state,{action:'reload'},state]}]).assertions,2);
+});
+
+test('[public] Recovery requires a failure before retry and success, visual QA retains image access',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const {qaFrames}=require('../delivery/testing.cjs');
+  const status=value=>[{action:'click',testId:'save'},{action:'text',testId:'state',value}];
+  const check=(...values)=>enforce(coverage([{id:'x',type:'异常',steps:values.flatMap(status)}],[{id:'s',cases:['x'],risks:['recovery']}]));
+  assert.throws(()=>check('ok','saved','offline'),/失败恢复/);
+  assert.throws(()=>check('失败','错误'),/失败恢复/);
+  check('冲突','已保存');
+  const sha256='3'.repeat(64);
+  const frames=[{type:'image/png',sha256},{type:'image/png',sha256},{type:'image/png',sha256:'../secret'}];
+  assert.deepEqual(qaFrames([{id:'x',expected:'与设计稿一致',frames}],'images'),[{id:'x',png:[sha256]}]);
+  assert.deepEqual(qaFrames([{id:'x',frames:[]}],'images'),[]);
+});
+
+test('[public] Long assistant replies allow a follow-up without losing the current question and reported usage',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const modelRoles=require('../delivery/model-policy.cjs').defaultRoles();
+  const ask=require('../delivery/workbench.cjs').assistant({modelRoles},db);
+  const calls=t.mock.method(require('../delivery/worker.cjs'),'invokeAgent',async()=>({
+    code:0,message:'x'.repeat(3000),context:{provider:'codex',promptBytes:600,tokens:{input:1200,output:50}}
+  }));
+  const first=await ask({confirmed:true,question:'hello'},[]);
+  assert.equal(first.answer.length,2000);
+  assert.equal(first.usage.total,1250);
+  const second=await ask({confirmed:true,question:'how to start?',history:['hello',first.answer]},[]);
+  assert.equal(second.usage.total,2500);
+  assert.match(calls.mock.calls[1].arguments[2],/how to start/);
+});
+
+test('[public] QA identifies unavailable screenshots and hands off an intact oversized index for inspection',()=>{
+  const {qaScreenshots}=require('../delivery/testing.cjs');
+  const root='/tmp/case-evidence';
+  const missing=qaScreenshots([{id:'previous',frames:[]}],{root});
+  assert.equal(missing.images,false);
+  assert.match(missing.guidance,/missing evidence/);
+  const frames=Array.from({length:160},(_,i)=>({type:'image/png',sha256:i.toString(16).padStart(64,'0')}));
+  const small=qaScreenshots([{id:'visual',frames:frames.slice(0,1)}],{root});
+  assert.equal(small.images,true);
+  assert.equal(small.externalIndex,false);
+  assert.ok(small.guidance.includes(frames[0].sha256));
+  let saved;
+  const index=qaScreenshots([{id:'visual',frames}],{root,put(type,rows){
+    assert.equal(type,'qa/frames');
+    saved=rows;
+    return {sha256:'a'.repeat(64)};
+  }});
+  assert.equal(index.externalIndex,true);
+  assert.ok(index.guidance.includes('a'.repeat(64)));
+  assert.deepEqual(saved,[{id:'visual',directory:root,png:frames.map(f=>f.sha256)}]);
+});
+
+test('[public] Upgrading a loopback-only lead blocks implicit CLI dispatch until an explicit selection',async t=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const store=require('../delivery/model-store.cjs');
+  const state=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'lead-upgrade-'));
+  t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+  const config={state,modelCenter:true};
+  const file=store.policyPath(config),roles=store.snapshot(config);
+  const old=JSON.stringify({version:'old',roles,localLead:{port:11434,model:'private'}});
+  fs.writeFileSync(file,old);
+  const registry={resolve:async()=>({info:{modelPolicyFile:file}})};
+  const args={projectId:'demo',version:'old',roles};
+  assert.equal(store.read(file).needsLeadChoice,true);
+  await assert.rejects(store.modelCenter(registry,args),/明确选择/);
+  assert.equal(fs.readFileSync(file,'utf8'),old);
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const cli=t.mock.method(require('../delivery/worker.cjs'),'invokeAgent',async()=>assert.fail());
+  const ask=require('../delivery/workbench.cjs').assistant(config,db);
+  await assert.rejects(ask({confirmed:true,question:'hello'},[]),/旧版主 Agent/);
+  assert.equal(cli.mock.callCount(),0);
+  await store.modelCenter(registry,{...args,piLead:null});
+  assert.equal(store.piLead(config),undefined);
+  assert.equal(store.read(file).needsLeadChoice,undefined);
 });

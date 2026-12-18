@@ -57,6 +57,8 @@ export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
   provider:string; model:string; effort:string; binding?:'cli';
 }>>;
 export interface ProjectInfo {
+  piLeadModel?:string;
+  needsLeadChoice?:boolean;
   hasCaseLibrary?: boolean;
   modelRoles?: RoleModels;
   modelModes?: Record<string,string>;
@@ -114,7 +116,10 @@ export interface BriefSummary {
   updatedAt?: string;
 }
 
+export type PlannerTool={id:string;name:string;status:string};
 export interface BriefMessage {
+  tools?:PlannerTool[];
+  usage?:{tokens?:{input:number;output:number;cacheRead?:number};model?:string};
   role: 'user' | 'assistant' | string;
   agent?: string;
   text?: string;
@@ -129,6 +134,12 @@ export interface BriefSource {
 }
 
 export interface BriefDetail {
+  sourceWarning?:string;
+  sourceCards?:Record<string,import('./components/DeliveryContext').SourceCard>;
+  busy?:string;
+  error?:string;
+  errorTools?:PlannerTool[];
+  testCoverage?:import('./components/DeliveryContext').Coverage;
   sources?:BriefSource[];
   supplements?:BriefSource[];
   addedDesigns?:BriefSource[];

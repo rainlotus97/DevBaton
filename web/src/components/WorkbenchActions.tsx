@@ -1,3 +1,5 @@
+import {Activity,useAgentStream} from './AgentActivity';
+import {SourceDetails,type SourceCard} from './DeliveryContext';
 import React,{useEffect,useState} from 'react';
 import {createPortal} from 'react-dom';
 import type {Project,WorkbenchViewDeps} from '../types';
@@ -6,10 +8,10 @@ import {useRoleModels} from '../lib/roleModels';
 import {bi} from '../lib/i18n';
 
 type Props={project:Project;deps:WorkbenchViewDeps;settings:()=>void};
-type Card={runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
+type Card={source?:SourceCard;runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
   lane:string;base:string;ready:boolean;state:string;reason:string;revision:string};
 type Board={cards:Card[];preview?:boolean};
-type Answer={promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
+type Answer={tools?:import('../types').PlannerTool[];promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
 const identity=(c:Card)=>c.runId+'/'+c.id;
 const lane=(card:Card)=>card.lane==='ready'?0:card.lane==='waiting'?1:2;
 
@@ -79,6 +81,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
             return <article key={key}>
               <small>{card.plan}{card.base&&' · '+card.base}</small>
               <strong>{card.title}</strong>
+              {card.source&&<SourceDetails source={card.source} title="源码"/>}
               <small>{card.agent||'项目执行器'}{card.units.length>1?' · 同组 '+card.units.join('、'):''}</small>
               <span role="status" id={statusId} data-public-description="true" data-testid={'board.result.'+card.id}>{sent?'已派发':card.reason||'已就绪'}</span>
               <div className="db-guide-actions">
@@ -97,10 +100,26 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
 function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;board:()=>void}) {
   const [topic,setTopic]=useState('start');
   const [question,setQuestion]=useState('');
+  const [expandHelp,showHelp]=useState(false);
+  const [history,setHistory]=useState<{question:string;result:Answer}[]>([]);
   const [answer,setAnswer]=useState<Answer>();
+  const log=React.useRef<HTMLDivElement>(null);
+  const follow=React.useRef(true);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
+  const [streamId,setStreamId]=useState('');
+  const stream=useAgentStream(project.id,streamId,1,()=>{});
+  async function stop(){
+    try{await deps.wf.invoke(project.id,'stop_assistant',{streamId})}
+    catch(e){setError(String(e))}
+  }
   const model=useRoleModels(project.id,deps)('planner');
+  const direct=model.startsWith('内置 Pi');
+  useEffect(()=>{
+    const el=log.current;
+    if(follow.current&&el)el.scrollTop=el.scrollHeight;
+  },[stream.feed,busy,history]);
+  useEffect(()=>{setHistory([]);setAnswer(undefined)},[model]);
   const local=project.profile==='inbox';
   const topics=[
     {id:'start',name:'如何开始',text:local?'先保存任务和设计稿。接入本地仓库时核对迁移预览，确认后复制资料并保留原件。':'在需求讨论中选择资料，确认范围并采纳草案。到任务编排校验、批准，再从看板启动已就绪的手动任务。'},
@@ -116,16 +135,24 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     /看板|开始|规划|任务|拆分|需求|派发/.test(question)?topics[0]:undefined;
   const selected=topics.find(t=>t.id===topic)!;
   async function ask(){
-    if(busy||answer||!question.trim())return;
+    if(busy||!question.trim())return;
     setError('');setBusy(true);setAnswer(undefined);
-    try{setAnswer(await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true},70000))}
+    const streamId='ask-'+crypto.randomUUID();
+    setStreamId(streamId);
+    follow.current=true;showHelp(false);
+    try{
+      const result=await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true,streamId,
+        history:history.slice(-3).flatMap(h=>[h.question.slice(0,800),h.result.answer.slice(0,2000)])},70000);
+      setHistory(rows=>[...rows.slice(-11),{question:question.trim(),result}]);
+      setAnswer(result);setQuestion('');
+    }
     catch(e){setError((e as Error).message)}
-    finally{setBusy(false)}
+    finally{setBusy(false);setStreamId('')}
   }
   return <DetailModal open onClose={close} title={bi('项目助手','Project assistant')} subtitle={project.label}>
     <div className="db-guide-actions">{topics.map(t=><button type="button" key={t.id} aria-pressed={topic===t.id}
-      data-testid={'assistant.'+t.id} onClick={()=>setTopic(t.id)}>{t.name}</button>)}</div>
-    <section className="db-guide">
+      data-testid={'assistant.'+t.id} onClick={()=>{setTopic(t.id);showHelp(t.id!==topic||!expandHelp)}}>{t.name}</button>)}</div>
+    {(!history.length&&!busy||expandHelp)&&<section className="db-guide">
       <small aria-describedby="db-help-body" data-testid="assistant.cost">本地规则 · 不调用模型</small>
       <strong aria-describedby="db-help-body" data-testid="assistant.heading">{selected.name}</strong>
       <p id="db-help-body" data-public-description="true">{selected.text}</p>
@@ -136,23 +163,47 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
         {topic==='start'&&<button type="button" onClick={()=>{close();deps.go('brief',project.id)}}>新需求讨论</button>}
         {!local&&topic==='start'&&<button type="button" onClick={board}>查看任务看板</button>}
       </div>
-    </section>
+    </section>}
     {!local&&!project.preview&&<section className="db-ask">
-      <label htmlFor="lead-question">询问主 Agent · {model||'项目规划模型'}</label>
-      <textarea id="lead-question" data-testid="assistant.question" rows={3} maxLength={800} disabled={busy}
-        placeholder="例如，固定脚本复跑需要调用模型吗？" value={question} onChange={e=>{setQuestion(e.target.value);setAnswer(undefined);setError('')}}/>
-      {suggested&&!busy&&!answer&&<div className="db-guide" data-testid="assistant.suggestion">
-        <small>本地参考 · {suggested.name} · 0 Token</small>
-        <p>{suggested.text}</p>
+      <div className="db-assistant-head">
+        <label htmlFor="lead-question">主 Agent · {model||'项目规划模型'}</label>
+        {history.length>0&&<button type="button" className="subtle" disabled={busy} onClick={()=>{setHistory([]);setAnswer(undefined)}}>新话题</button>}
+        {deps.openModels&&<button type="button" className="subtle" disabled={busy} onClick={()=>{close();deps.openModels?.()}}>模型设置</button>}
+      </div>
+      {!history.length&&!busy&&<small>{direct?'Pi 可按需查询本项目任务，不会代你启动或验收。':'模型设置中可启用内置 Pi，无需安装 Agent CLI。'}</small>}
+      {(!!history.length||busy)&&<div ref={log} className="db-assistant-log" role="log"
+        onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<44}}>
+        {history.map(({question:q,result:r},i)=><React.Fragment key={i}>
+          <article className="db-turn user">{q}</article>
+          <article className="db-turn" data-testid="assistant.answer">
+            <small>{r.provider==='pi'?'内置 Pi':r.provider} · {r.model||'默认模型'}</small>
+            <Activity tools={r.tools}/><div>{r.answer}</div>
+            <details className="db-assistant-usage"><summary>{r.tokens?(r.tokens.input+r.tokens.output).toLocaleString()+' Token':'用量未上报'}</summary>
+              {r.tokens&&<small>输入 {r.tokens.input.toLocaleString()}（含缓存读取 {(r.tokens.cacheRead??0).toLocaleString()}） · 输出 {r.tokens.output.toLocaleString()}
+                {r.promptBytes!=null&&' · 工作台发送 '+r.promptBytes.toLocaleString()+' 字节'}</small>}
+              {r.usage&&<small>本项目助手累计 {r.usage.calls} 次 · 已上报 {(r.usage.total??0).toLocaleString()} Token · 未上报 {r.usage.unknown} 次</small>}
+            </details>
+          </article>
+        </React.Fragment>)}
+        {busy&&<><article className="db-turn user">{question}</article><article className="db-turn">
+          <small role="status"><span className="db-live-dot"/> {stream.live?'正在回答':'正在同步回答'}</small>
+          <Activity active tools={stream.feed.tools}/><div>{stream.feed.text}</div>
+        </article></>}
       </div>}
-      <div className="db-guide-actions"><small>仅在需要进一步分析时发送。CLI 会加载额外上下文，短问题也可能消耗数千 Token。</small>
-        <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!!answer||!question.trim()} onClick={ask}>{busy?'回答中…':answer?'已回答':suggested?'继续询问主 Agent':'发送给主 Agent'}</button></div>
       {error&&<p role="alert">{error}</p>}
-      {answer&&<div className="db-guide" data-testid="assistant.answer" role="status"><p>{answer.answer}</p>
-        <small>{answer.provider} {answer.model} · {answer.tokens?((answer.tokens.input||0)+(answer.tokens.output||0)).toLocaleString()+' Token':'用量未上报'}</small>
-        {answer.tokens&&<small>输入 {answer.tokens.input.toLocaleString()}（含缓存读取 {(answer.tokens.cacheRead??0).toLocaleString()}） · 输出 {answer.tokens.output.toLocaleString()}
-          {answer.promptBytes!=null&&' · 工作台发送 '+answer.promptBytes.toLocaleString()+' 字节'}{answer.contextMode==='packet'&&' · 精简上下文'}</small>}
-        {answer.usage&&<small>本项目助手累计 {answer.usage.calls} 次 · 已上报 {(answer.usage.total??0).toLocaleString()} Token · 未上报 {answer.usage.unknown} 次</small>}</div>}
+      {suggested&&!busy&&!answer&&<div className="db-guide" data-testid="assistant.suggestion">
+        <small>本地参考 · {suggested.name} · 0 Token</small><p>{suggested.text}</p>
+      </div>}
+      <div className="db-composer">
+        <textarea id="lead-question" data-testid="assistant.question" rows={2} maxLength={800} disabled={busy}
+          onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing&&(e.metaKey||e.ctrlKey)){e.preventDefault();void ask()}}}
+          placeholder={history.length?'继续提问…':'例如，如何复跑之前的测试用例？'} value={question}
+          onChange={e=>{setQuestion(e.target.value);setAnswer(undefined);setError('')}}/>
+        <div className="db-guide-actions"><small>{history.length?'携带最近 3 轮 · 关闭后清空':'⌘ / Ctrl + Enter 发送'}</small>
+          {busy?<button type="button" data-testid="assistant.stop" onClick={stop}>停止回答</button>:
+            <button type="button" data-testid="assistant.ask" className="primary" disabled={!question.trim()} onClick={ask}>
+              {suggested?'继续询问主 Agent':'发送给主 Agent'}</button>}</div>
+      </div>
     </section>}
   </DetailModal>
 }

@@ -157,3 +157,16 @@ test('usage warning follows the frozen budget and ignores unknown attempts',()=>
   assert.equal(summarizeTokens([{}],usage).hotspots.length,0);
   assert.equal(summarizeTokens([call],{...usage,enabled:false}).hotspots.length,0);
 });
+
+test('standalone skill ships references and preserves edited offline scripts',t=>{
+  const root=dir(t);
+  const {installSkills}=require('../delivery/desktop/install-skills.cjs');
+  installSkills(root);
+  const target=path.join(root,'devbaton-rules');
+  assert.ok(fs.existsSync(path.join(target,'references','verification.md')));
+  const script=path.join(target,'scripts','prepare.py');
+  assert.match(fs.readFileSync(script,'utf8'),/def prepare/);
+  fs.writeFileSync(script,'edited');
+  assert.ok(installSkills(root).preserved.includes('devbaton-rules'));
+  assert.equal(fs.readFileSync(script,'utf8'),'edited');
+});

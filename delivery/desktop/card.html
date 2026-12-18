@@ -427,6 +427,20 @@ footer{justify-content:space-between;flex-wrap:wrap}
     </div>
   </header>
   <div id="modelsBody" hidden>
+    <section class="lead-setup">
+      <div id="leadMigration" hidden>
+        <p>旧版主 Agent 已停用。选择内置 Pi 或明确切换到项目执行器后再保存。确认前不会发送问题或资料。</p>
+        <label><input type="checkbox" id="leadUseProject" data-testid="models.lead.project"> 使用下方项目规划执行器</label>
+      </div>
+      <label><input type="checkbox" id="leadUsePi" data-testid="models.pi.enable"> 工作台主 Agent · 内置 Pi</label>
+      <small>无需安装 Agent CLI。Pi 可查询任务、阅读所选资料并规划。发送时由所选服务处理问题和相关资料，按服务计费。开发和评审单独配置。</small>
+      <div id="leadConnection" hidden>
+        <label>模型服务<select id="leadService" data-testid="models.pi.provider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
+        <label>模型<select id="leadModel" data-testid="models.pi.model"></select></label>
+        <button type="button" id="leadDetect" data-testid="models.pi.detect">重新检测</button>
+        <small id="leadStatus" role="status"></small>
+      </div>
+    </section>
     <div id="modelsProviders"></div>
     <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
       <p>Codex · <code>codex login</code>　 Claude · <code>claude auth login</code>　 AGY · <code>agy</code></p>

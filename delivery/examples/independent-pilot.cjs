@@ -91,6 +91,9 @@ async function start(port,selection='ab,cf,e'){
   handlers.workflow_settings=()=>require('../workflow-config.cjs').manage({repo:temp});
   const library = new (require('node:sqlite').DatabaseSync)(':memory:');
   handlers.test_assets=args=>require('../verify/assets.cjs').manage(library,config,args);
+  // Exercise the same import and analysis paths as a real project. Keep
+  // the second project empty so cross-project leaks remain observable.
+  handlers.test_assets({action:'save',revision:0,suite:require('./demo/page-cases.json')});
   const tools=Object.fromEntries(Object.entries(handlers).map(([name,fn])=>[name,tool(name,record,fn)]));
   const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
   await once(server,'listening');

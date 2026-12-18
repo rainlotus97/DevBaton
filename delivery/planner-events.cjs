@@ -152,4 +152,4 @@ function plannerEvents(onEvent) {
   return { write, end, get failed() { return failed; } };
 }
 
-module.exports = { plannerEvents };
+module.exports = { plannerEvents, visible };

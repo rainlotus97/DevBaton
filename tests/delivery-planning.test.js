@@ -349,3 +349,74 @@ test('required documents reject nested placeholders, pasted sections and duplica
   second.precondition=first.precondition;
   assert.throws(()=>docs.compile(config,draft),/自动化步骤重复/);
 });
+
+test('proposal pins reused checks, shows declared gaps and blocks adoption until covered',async t=>{
+  const {call,plan,db,config}=await setup(t);
+  const assets=require('../delivery/verify/assets.cjs');
+  const row=structuredClone(plan.cases[0]);
+  row.steps.push({action:'value',testId:'mode',value:'all'});
+  const save=(revision,value)=>assets.manage(db,config,{action:'save',revision,replace:true,
+    suite:{version:'uiforge/page-cases/v1',cases:[value]}});
+  save(0,row);
+  const item=await call('create_brief',{input:{note:'Keep saved changes on refresh'}});
+  save(1,{...row,expected:'changed elsewhere'});
+  const card=await call('brief_context',key(item));
+  assert.equal(card.projectCases[0].expected,row.expected);
+  assert.ok(!card.projectCases[0].steps);
+  plan.cases[0]={id:row.id,owner:row.owner,projectCaseId:row.id};
+  plan.behaviors[0].risks=['permission'];
+  const proposal=await call('answer_brief',{...key(item),reply:{message:'check me',plan}});
+  const read=await call('get_brief',{briefId:item.briefId});
+  assert.equal(read.plan.cases[0].expected,row.expected);
+  assert.deepEqual(read.plan.cases[0].steps,row.steps);
+  assert.equal(read.testCoverage.groups[0].required.length,1);
+  await assert.rejects(call('adopt_plan',key(proposal)),/已声明的风险/);
+  const updated=await call('answer_brief',{...key(proposal),reply:{message:'permission not in scope',
+    changes:{behaviors:[{...plan.behaviors[0],risks:['persistence']}]}}});
+  assert.ok((await call('adopt_plan',key(updated))).draftId);
+});
+
+test('immutable scoped source hints share Git metadata and never include uncommitted bodies or links',async t=>{
+  const {config:{repo}}=await setup(t);
+  const source=require('../delivery/source-context.cjs');
+  for(const [name,text] of Object.entries({'View.tsx':"import {save} from './store';\nexport function View(){}",
+    'View.test.ts':'test()', 'store.ts':'export const save=1;', 'private-key.ts':'unsafe','extra.ts':'extra'}))
+    fs.writeFileSync(path.join(repo,name),text);
+  fs.symlinkSync('store.ts',path.join(repo,'link.ts'));
+  await git(repo,['add','.']);
+  await git(repo,['commit','-m','sample']);
+  const baseSha=await git(repo,['rev-parse','HEAD']);
+  fs.writeFileSync(path.join(repo,'View.tsx'),'const dirtyText = 42');
+  const [a,b]=await Promise.all([source.index(repo,baseSha),source.index(repo,baseSha)]);
+  assert.equal(a,b);
+  const task={id:'view',paths:['View.tsx'],readPaths:['extra.ts'],dependsOn:['other']};
+  const draft={baseSha,tasks:[{id:'other',paths:['next.ts']},task]};
+  const cards=await source.prepare(repo,draft);
+  assert.deepEqual(cards.view.references.map(x=>x.path),['extra.ts','View.test.ts','store.ts']);
+  assert.deepEqual(cards.view.entries[0].symbols,['View:2']);
+  assert.deepEqual(cards.view.dependencies,[{id:'other',paths:['next.ts']}]);
+  assert.deepEqual(cards.other.missing,['next.ts']);
+  assert.doesNotMatch(JSON.stringify(cards),/dirtyText|export function/);
+  for(const file of ['private-key.ts','link.ts','../extra.ts']){
+    task.readPaths=[file];
+    await assert.rejects(source.prepare(repo,draft),/只读引用/);
+  }
+});
+
+test('risk checks normalize aliases, report duplicates and require same-client recovery evidence',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const click={action:'click',testId:'submit'};
+  const state=value=>({action:'text',testId:'state',value});
+  const steps=[click,state('offline'),{action:'reload'},state('offline')];
+  const check=steps=>coverage([{id:'x',type:'异常',steps}],[{id:'s',risks:['recovery'],cases:['x']}]);
+  assert.throws(()=>enforce(check(steps)),/失败恢复/);
+  assert.throws(()=>enforce(check([...steps,click,state('offline')])),/失败恢复/);
+  assert.throws(()=>enforce(check([...steps,...[click,state('ok')].map(s=>({...s,client:'secondary'}))])),/失败恢复/);
+  enforce(check([...steps,click,state('ok')]));
+  const report=coverage([{id:'a',steps:[state('ok')]},{id:'b',steps:[{action:'assertText',target:'state',expected:'ok',client:'main'}]}]);
+  assert.equal(report.unique,1);
+  assert.deepEqual(report.duplicates,[{id:'b',original:'a'}]);
+  const implicit=coverage([],[{id:'x',requirement:'保存后重进'}]);
+  assert.ok(implicit.groups[0].gaps.length);
+  enforce(implicit);
+});

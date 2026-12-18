@@ -401,7 +401,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
               </div>
             </div>
           ) : sel.kind === 'brief' ? (
-            <BriefStudio project={project} briefId={sel.id} info={info} deps={deps} onReload={reload} />
+            <BriefStudio key={project.id+":"+sel.id} project={project} briefId={sel.id} info={info} deps={deps} onReload={reload} />
           ) : sel.kind === 'draft' ? (
             <DraftDetail
               project={project}
