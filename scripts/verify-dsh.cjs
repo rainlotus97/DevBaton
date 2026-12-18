@@ -1,0 +1,63 @@
+'use strict';
+// Opt-in. The host fixture creates an empty session in a disposable DSH_HOME.
+// The actual plugin, client, service and browser are unmodified.
+const {launch,link,plugin}=require('./dsh-web.cjs');
+const {launchBrowser}=require('../packages/verifier/playwright-collector');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
+const {setTimeout:delay}=require('node:timers/promises');
+const {once}=require('node:events');
+async function verify(){
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'baton-dsh-'));
+  const env={...process.env,DSH_HOME:home};
+  for(const key of Object.keys(env))if(/API_KEY|AUTH_TOKEN/i.test(key))delete env[key];
+  const overlay=path.join(home,'probe.yml');
+  const dir=path.join(home,'profiles/web/node_modules/baton-fixture');
+  let child,browser;
+  try{
+    const init=require('cross-spawn').sync('dsh',['--profile','web','--help'],{env,timeout:60000});
+    assert.equal(init.status,0);
+    fs.mkdirSync(dir,{recursive:true});
+    fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'baton-fixture',type:'module',main:'index.js'}));
+    fs.writeFileSync(path.join(dir,'index.js'),`
+      export const inject=['sessionController','workspaceRegistry'];
+      export async function apply(ctx){
+        const w=await ctx.workspaceRegistry.create(process.cwd());
+        await ctx.sessionController.create({workspaceId:w.id});
+      }`);
+    fs.writeFileSync(overlay,fs.readFileSync(path.join(plugin,'cordis.patch.yml'),'utf8')+'    - id: fixture\n      name: baton-fixture\n');
+    child=launch(env,overlay,0,'pipe');
+    let logs='';
+    for(const pipe of [child.stdout,child.stderr])pipe.on('data',b=>logs=(logs+b).slice(-8000));
+    for(let i=0;i<450&&!logs.includes('dsh web: http')&&child.exitCode===null;i++)await delay(200);
+    const url=logs.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\S*)/)?.[1];
+    assert.ok(url,'DSH Web 未启动，请检查 Profile 和插件版本');
+    browser=await launchBrowser(require('playwright-core').chromium);
+    const p=await browser.newPage({viewport:{width:1350,height:880}});
+    p.setDefaultTimeout(12000);
+    await p.goto(url);
+    for(let i=0;i<2;i++){
+      if(i)await p.reload();
+      for(const label of [/^(继续|Continue)$/, /^(稍后配置|Set up later|Skip for now)$/i]){
+      const next=p.getByText(label).first();
+      if(await next.isVisible()||await next.waitFor({timeout:4500}).then(()=>true,()=>false))await next.click();
+      }
+      const button=p.getByTestId('baton.toggle');
+      if(!await button.waitFor({timeout:3000}).then(()=>true,()=>false))await p.getByText(/^(新会话|New Session)$/i).last().click();
+      await button.click().catch(async e=>{console.log((await p.locator("body").innerText()).slice(-210));throw e});
+      const status=p.getByTestId('baton.status');
+      await status.getByText('devbaton',{exact:true}).waitFor();
+      assert.match(await status.innerText(),/任务/);
+      assert.equal(await p.evaluate(()=>fetch('/api/devbaton').then(r=>r.status)),403);
+      assert.equal(await p.evaluate(()=>fetch('/api/devbaton?session=invalid',{headers:{'X-DevBaton':'1'}}).then(r=>r.status)),409);
+      console.log(i?'Reload':'Open',await status.innerText());
+    }
+    if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'native.png')});
+    const target=link(home,true);
+    assert.equal(fs.existsSync(target),false);
+  }finally{
+    await browser?.close();
+    if(child?.exitCode===null){const exit=once(child,'exit');child.kill();const timer=setTimeout(()=>child.kill("SIGKILL"),3000);await exit;clearTimeout(timer)}
+    fs.rmSync(home,{force:true,recursive:true});
+  }
+}
+verify().catch(e=>{console.error(String(e).replace(/token=\S+/g,'[redacted]'));process.exitCode=1});
