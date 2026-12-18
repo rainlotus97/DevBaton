@@ -100,6 +100,43 @@ test('Browser migration requires explicit selection and supports both Pi and pro
   assert.deepEqual((await call('list_briefs')).planners,['codex']);
 });
 
+test('User can clear saved project memory in the workbench and reload with no note',async t=>{
+  const {page,ui,call}=await migrationPage(t);
+  await ui('models.pi.enable').check();
+  await page.locator('#leadStatus').filter({hasText:'已检测到'}).waitFor();
+  await ui('models.save').click();
+  await ui('models.status').filter({hasText:'已保存'}).waitFor();
+  await ui('models.cancel').click();
+  const open=async()=>{
+    await ui('assistant.open').click();
+    await ui('assistant.access').click();
+    await ui('assistant.note').waitFor();
+  };
+  const save=async()=>{
+    await ui('assistant.remember').click();
+    await page.getByText('已保存，下次提问生效').waitFor();
+  };
+  await open();
+  await ui('assistant.note').fill('reload verification');
+  await save();
+  const original=await call('project_memory');
+  assert.equal(original.note,'reload verification');
+  await page.reload();
+  await open();
+  assert.equal(await ui('assistant.note').inputValue(),original.note);
+  await page.getByRole('button',{name:'清空内容'}).click();
+  assert.equal((await call('project_memory')).note,original.note);
+  await save();
+  const cleared=await call('project_memory');
+  assert.equal(cleared.note,'');
+  assert.notEqual(cleared.version,original.version);
+  await page.reload();
+  await open();
+  assert.equal(await ui('assistant.note').inputValue(),'');
+  assert.equal((await call('project_memory')).note,'');
+  assert.ok(await page.getByRole('button',{name:'清空内容'}).isDisabled());
+});
+
 test('Pi reads board, answers follow-up and clarifies in browser without an agent CLI',
   {timeout:210000,skip:process.env.DEVBATON_TEST_PI!=='1'},async t=>{
   const {page,ui,call,capture,url}=await migrationPage(t,true);

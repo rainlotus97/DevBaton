@@ -78,7 +78,10 @@ function manage({config,load,save,gaps,store,syncBudget,settingsFor},args){
   for(const item of items)requireThat(build(item.sourceId,item.caseId).digest===item.digest,'补测证据已变化，请重新关联');
   requireThat(!gaps(run,run.requiredChecks.filter(k=>k!=='review')).length,'原始测试或 QA 证据不完整');
   requireThat(run.attempts<run.policy.maxAttempts,'评审预算已用完');
-  run.previousReviewNotes=run.hold.result.findings?.slice(0,8).map(f=>String(f.summary).slice(0,320));
+  // Keep the entire last verdict. The review packet already spills oversized
+  // input to a scoped file. Clipping here can hide a blocker or its conclusion.
+  run.previousReviewNotes=run.hold.result.findings?.map(({severity,behavior,path,line,summary})=>
+    ({severity,behavior,path,line,summary}));
   run.lastSupplementRevision=revision;
   run.round++;run.paused=false;run.hold=null;
   run.evidence=run.evidence.filter(row=>row.check!=='review');
