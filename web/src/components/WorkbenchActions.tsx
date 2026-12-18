@@ -32,7 +32,8 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
     try{
       const result=await deps.wf.invoke(project.id,'task_board',{action:'start',unitId:card.id,runId:card.runId,revision:card.revision});
       if(!result.queued)throw Error('尚未进入执行队列，请刷新看板');
-      setReleased(prev=>prev.concat(result.units.map((id:string)=>card.runId+'/'+id)));
+      if(result.preview)setReleased(prev=>prev.concat(result.units.map((id:string)=>card.runId+'/'+id)));
+      else setMessage('已加入执行队列 · '+result.units.join('、'));
       refresh(v=>v+1);
     }catch(e){setMessage((e as Error).message);refresh(v=>v+1)}
     finally{setBusy('')}
@@ -45,7 +46,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
     subtitle={project.label+' · '+(data?.preview?'演示队列，不会启动真实 Agent':'开发阶段 · 已批准的任务')}
     footer={<><button type="button" className="subtle" disabled={!!busy} onClick={()=>{setReleased([]);setMessage('');refresh(v=>v+1)}}>刷新看板</button>
       <button type="button" onClick={()=>plan()}>任务编排 →</button></>}>
-    {message&&<p role="alert">{message}</p>}
+    {message&&<p role="status">{message}</p>}
     {!data&&!message&&<PageLoading/>}
     {data&&!data.cards.length&&<section className="db-guide"><strong>暂无开发中的任务</strong>
       <p>在任务编排中批准草案，将需要逐项启动的任务选为手动执行。自动任务会按依赖直接排队。</p>
@@ -61,7 +62,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
               <small>{card.plan}{card.base&&' · '+card.base}</small>
               <strong>{card.title}</strong>
               <small>{card.agent||'项目执行器'}{card.units.length>1?' · 同组 '+card.units.join('、'):''}</small>
-              <span role="status" data-testid={'board.result.'+card.id}>{sent?(data.preview?'已派发':'已进入执行队列'):card.reason||'已就绪'}</span>
+              <span role="status" data-testid={'board.result.'+card.id}>{sent?'已派发':card.reason||'已就绪'}</span>
               <div className="db-guide-actions">
                 {i!==2&&<button type="button" className="primary" data-testid={'board.start.'+card.id}
                   disabled={!!busy||!card.ready||sent} onClick={()=>start(card)}>
@@ -88,6 +89,9 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     {id:'setup',name:'接入与配置',text:local?'从目录绑定接入本机 Git 仓库，核对迁移数量和目标项目。': '当前项目已接入执行器。本地开发和验收无需 GitHub 授权。要提交 PR，在发布配置中核对远端和目标分支，预检权限。主 Agent 在项目设置的「Agent 与模型」中选择。'},
     {id:'tests',name:'测试与复跑',text:'在测试中心选择已保存的自动化用例，核对当前版本和环境后复跑。固定脚本直接操作应用，不调用模型。独立 QA 和评审另计用量。失败时先检查步骤截图、定位和实际断言。'}
   ];
+  const suggested=/复跑|自动化|用例|测试|脚本|retest|rerun/i.test(question)?topics[2]:
+    /接入|配置|授权|绑定|github|gitlab|模型|设置/i.test(question)?topics[1]:
+    /看板|开始|规划|任务|拆分|需求|派发/.test(question)?topics[0]:undefined;
   const selected=topics.find(t=>t.id===topic)!;
   async function ask(){
     if(busy||!question.trim())return;
@@ -114,7 +118,11 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     {!local&&!project.preview&&<section className="db-ask">
       <label htmlFor="lead-question">询问主 Agent · {model||'项目规划模型'}</label>
       <textarea id="lead-question" data-testid="assistant.question" rows={3} maxLength={800} disabled={busy}
-        placeholder="例如，哪些任务还在等前置条件？" value={question} onChange={e=>setQuestion(e.target.value)}/>
+        placeholder="例如，固定脚本复跑需要调用模型吗？" value={question} onChange={e=>{setQuestion(e.target.value);setAnswer(undefined);setError('')}}/>
+      {suggested&&!busy&&!answer&&<div className="db-guide" data-testid="assistant.suggestion">
+        <small>本地参考 · {suggested.name} · 0 Token</small>
+        <p>{suggested.text}</p>
+      </div>}
       <div className="db-guide-actions"><small>单次只读问答 · 发送问题与当前项目摘要，消耗 Token</small>
         <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!question.trim()} onClick={ask}>{busy?'回答中…':'发送给主 Agent'}</button></div>
       {error&&<p role="alert">{error}</p>}

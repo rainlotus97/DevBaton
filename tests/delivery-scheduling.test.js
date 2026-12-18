@@ -293,6 +293,9 @@ test('board releases approved manual units exactly once and rechecks the graph a
   s.call('pause_run');
   assert.throws(()=>start(first),/任务状态/);
   s.call('resume_run');
+  s.call('schedule_task',{unitId:'unit0',mode:'auto'});
+  s.call('schedule_task',{unitId:'unit0',mode:'manual'});
+  assert.throws(()=>start(first),/任务状态/);
   assert.deepEqual(start(list()[0]).units,['unit0']);
   assert.throws(()=>start(first),/任务状态/);
   s.restart();

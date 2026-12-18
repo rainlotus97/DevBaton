@@ -18,7 +18,7 @@ function cards(run,settings) {
       unit.state==='HELD'?'等待处理':unit.state!=='READY'?'执行中':!eligible(run,task)?'等待前置任务 '+dependencies.join('、'):
       unit.execution?.mode==='scheduled'?'定时启动':unit.execution?.mode!=='manual'?'已排队':
       units.some(id=>run.units[id]?.state!=='READY'||run.units[id].execution?.mode!=='manual')?'同组排期已变更':'';
-    const revision=revisionFor([run.project,run.id,run.planHash,run.revision,run.round,run.phase,task.id,units,run.settings,agent,unit.attempts?.length]);
+    const revision=revisionFor([run.project,run.id,run.planHash,run.revision,run.round,run.phase,task.id,units.map(id=>[id,run.units[id]?.scheduleVersion]),run.settings,agent,unit.attempts?.length]);
     return [{runId:run.id,plan:run.baseline.title,id:task.id,title:task.title,revision,agent,units,reason,
       lane:!reason?'ready':unit.state==='READY'&&reason!=='已排队'||unit.state==='HELD'?'waiting':'active',state:unit.state,base:run.baseline.baseSha?.slice(0,10),dependencies,ready:!reason}];
   });
