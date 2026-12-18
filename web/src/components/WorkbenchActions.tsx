@@ -114,6 +114,7 @@ function ProjectAccess({project,deps,busy}:Pick<Props,'project'|'deps'>&{busy:bo
   }
   return <details className="db-access" onToggle={e=>{if(e.currentTarget.open&&!draft&&!pending)void sync()}}>
     <summary data-testid="assistant.access">项目记忆与派发权限</summary>
+    <small>可用 /ref 名称 问题 引用本机已授权给当前 Pi 模型的 Skill 或只读 MCP。引用时禁止派发。</small>
     <small>仅保存本项目约定，Pi 需要时可读取并发送给所选服务。请勿填写密码或密钥。</small>
     {draft&&<fieldset disabled={pending||busy}>
       <textarea aria-label="项目约定" data-testid="assistant.note" maxLength={1200} rows={3}
