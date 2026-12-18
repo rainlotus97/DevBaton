@@ -10,7 +10,7 @@ export function apply(ctx){
       render:(_,v)=>[{type:'text',text:v.summary}]},
     async execute(args,exec){
       const header=exec.agent?.session.header;
-      const state=await session.read(header?.sessionId??exec.agent?.session.id,header?.cwd,{runId:args.runId,material:true});
+      const state=await session.read(header?.id??exec.agent?.session.id,header?.cwd,{runId:args.runId,material:true});
       const text=JSON.stringify(state);
       return {summary:text.length>5200?text.slice(0,5150)+'…（仅摘要，请到卡片查看完整内容）':text};
     }

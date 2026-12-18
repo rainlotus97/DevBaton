@@ -49,6 +49,18 @@ async function verify(){
       assert.match(await status.innerText(),/任务/);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton').then(r=>r.status)),403);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton?session=invalid',{headers:{'X-DevBaton':'1'}}).then(r=>r.status)),409);
+      await status.getByText('需求与设计').click();
+      const pin=status.getByTestId('baton.pin').first();
+      if(!i&&await pin.count()){
+        await pin.click();
+        await status.getByRole('button',{name:'确认',exact:true}).click();
+        await status.getByText('已选',{exact:true}).waitFor().catch(async e=>{
+          console.log('Pin result',await status.getByRole('status').allTextContents());
+          throw e;
+        });
+        console.log('Pinned version in isolated session');
+      }
+      await status.getByText('需求与设计').click();
       await status.getByText('运行记录与核验').click();
       await status.getByTestId('baton.run').first().click();
       await status.getByTestId('baton.detail').waitFor();

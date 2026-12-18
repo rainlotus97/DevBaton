@@ -61,6 +61,16 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
         entry.tickets.set(ticket,{action,input,until:clock()+90000});
         return ticket;
       }
+      if(library.runnable&&library.items?.length){
+        const {git,baseSha}=await wf('project_info');
+        if(baseSha){
+          result.branch=git?.branch;
+          result.head=baseSha.slice(0,10);
+          result.replays=library.items.slice(0,8).map(({id,steps})=>({
+            id,steps,ticket:issue('test_assets',{action:'run',baseSha,ids:[id],revision:library.revision})
+          }));
+        }
+      }
       for(const [index,row] of result.cards.entries()){
         if(row.ready)row.ticket=issue('task_board',boardRequest({action:'start',runId:row.runId,unitId:row.id,revision:cards[index].revision}));
       }
@@ -89,6 +99,11 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       await call('design_context',intent.input);
       entry.selected=intent.input;
       return {selected:true};
+    }
+    if(intent.action==='test_assets'){
+      if((await wf('project_info')).baseSha!==intent.input.baseSha)throw Error('候选提交已变化');
+      const {id}=await wf(intent.action,intent.input);
+      return {replay:id};
     }
     return wf(intent.action,intent.input);
   }

@@ -46,3 +46,24 @@ test('model reads cannot receive a click ticket, artifact or launch URL',async()
   const state=await service.read('tools','b');
   assert.doesNotMatch(JSON.stringify(state),/ticket|url|revision|127\.0\.0\.1/);
 });
+test('card replays one approved case only on the displayed HEAD and library revision',async()=>{
+  let head='a'.repeat(40),runs=0;
+  const service=sessions(()=>({call:async(name,{action,input})=>{
+    if(name==='open_workspace')return {projectId:'demo'};
+    if(name==='design_catalog')return {briefs:[],items:[]};
+    if(action==='list_runs')return {runs:[]};
+    if(action==='task_board')return {cards:[]};
+    if(action==='project_info')return {baseSha:head,git:{branch:'main'}};
+    if(action==='test_assets'&&input.action==='summary')return {runnable:true,revision:3,total:1,items:[{id:'save',steps:5}]};
+    assert.equal(action,'test_assets');
+    assert.deepEqual(input,{action:'run',baseSha:head,revision:3,ids:['save']});
+    runs++;
+    return {id:'test-only'};
+  }}));
+  const ticket=async()=>(await service.read('session','cwd',{},true)).replays[0].ticket;
+  const stale=await ticket();
+  head='b'.repeat(40);
+  await assert.rejects(service.act('session','cwd',stale),/提交/);
+  assert.deepEqual(await service.act('session','cwd',await ticket()),{replay:'test-only'});
+  assert.equal(runs,1);
+});

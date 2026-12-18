@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
     const chip={padding:'4px 10px',borderRadius:8,cursor:'pointer',background:'#8882',fontSize:13};
     const line={display:'flex',alignItems:'center',gap:10,justifyContent:'space-between',padding:'7px 0',borderBottom:'1px solid #8882'};
     const link=(href,label)=>h('a',{href,target:'_blank',rel:'noreferrer',style:{textDecoration:'underline'}},label);
-    const phase={develop:'开发',preflight:'预检',testing:'测试',review:'独立评审',awaiting_acceptance:'待人工终验',complete:'已结束',integrate:'集成'};
+    const phase={develop:'开发',preflight:'预检',test:'测试',testing:'测试',review:'独立评审',awaiting_acceptance:'待人工终验',complete:'已结束',integrate:'集成'};
     function Panel({sessionId}){
       const [open,setOpen]=useState(false),[row,update]=useState({}),[run,select]=useState('');
       const [pending,ask]=useState(null),[busy,lock]=useState(false),[message,notify]=useState(''),[count,refresh]=useState(0);
@@ -31,6 +31,7 @@ window.__ModuleLoader__.load({
         try{
           const r=await fetch(url,{method:'POST',headers:{...headers,'X-Baton-Ticket':pending.ticket}});
           const data=await r.json();
+          if(data.replay)select(data.replay);
           notify(data.error||(data.selected?'已绑定当前资料版本':'任务已提交，请查看进度'));
         }catch{notify('连接中断，请重新核对进度，不会自动重发')}
         finally{ask(null);lock(false)}
@@ -46,7 +47,7 @@ window.__ModuleLoader__.load({
           c.ticket&&button('开始',()=>ask({ticket:c.ticket,label:'启动 '+c.title+' · 同组 '+c.units.join('、')})))),
         details('需求与设计',[
           ...row.briefs.map(b=>h('div',{style:line,key:b.id},link(b.url,b.title+' · v'+b.version),
-            b.selected?'已选':button('关联',()=>ask({ticket:b.ticket,label:'允许本会话读取 '+b.title+' · v'+b.version}),'baton.pin'))),
+            b.selected?h('span',null,'已选'):button('关联',()=>ask({ticket:b.ticket,label:'允许本会话读取 '+b.title+' · v'+b.version}),'baton.pin'))),
           ...row.designs.map(d=>h('div',{style:line,key:d.id},link(d.url,d.title)))]),
         details('运行记录与核验',row.runs.map(r=>h('div',{key:r.id},h('div',{style:line},
           button(r.title,()=>select(run===r.id?'':r.id),'baton.run'),phase[r.phase]||r.phase,
@@ -54,7 +55,10 @@ window.__ModuleLoader__.load({
           run===r.id&&row.run===run&&row.detail&&h('div',{'data-testid':'baton.detail'},
             row.detail.hold?.message||r.candidate||'尚无候选提交',
             row.detail.checks.map(c=>h('p',{key:c.check},[c.check,c.status,c.summary].filter(Boolean).join(' · '))))))),
-        h('div',{style:line},link(row.tests,'项目用例 '+row.cases+' · 查看与复跑 ↗'),button('刷新',()=>{ask(null);refresh(x=>x+1)})));
+        row.replays&&details('复跑项目用例 · '+[row.branch,row.head].filter(Boolean).join(' '),
+          row.replays.map(c=>h('div',{style:line,key:c.id},c.id+' · '+c.steps+' 步',
+            button('复跑',()=>ask({ticket:c.ticket,label:'在 '+row.head+' 运行 '+c.id+'，会实际操作测试应用'}),'baton.replay')))),
+        h('div',{style:line},link(row.tests,'项目用例 '+row.cases+' · 全部用例 ↗'),button('刷新',()=>{ask(null);refresh(x=>x+1)})));
       return h('div',{style:{position:'relative'}},
         h('button',{type:'button','data-testid':'baton.toggle','aria-expanded':open,onClick:()=>{setOpen(!open);ask(null);update({})},
           style:{...chip,background:'#1c1c1e',color:'white'}},'DevBaton'),
