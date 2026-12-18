@@ -59,6 +59,25 @@ export function modelCenter({$,element,request}){
   window.UIForgeSelect.refresh();
 
   let project,snapshot,serial=0,saving=false;
+  const direct=$('leadUseLocal'),port=$('leadPort'),localModel=$('leadModel'),detect=$('leadDetect');
+  const connection=()=>direct.checked?{port:Number(port.value),model:localModel.value.trim()}:null;
+  const localHint='请先启动本机模型服务，如 Ollama。只连接 127.0.0.1 的 /v1 接口，选中资料会传给该服务。';
+  detect.onclick=async()=>{
+    const ticket=serial,selected=port.value;
+    detect.disabled=true;
+    $('leadStatus').textContent='正在读取本机模型目录…';
+    try{
+      const result=await request('/model-center',{projectId:project.id,localCatalog:true,port:Number(selected)});
+      if(ticket!==serial||port.value!==selected||!direct.checked)return;
+      $('leadModels').replaceChildren(...result.models.map(id=>new Option(id,id)));
+      if(result.models.length&&!result.models.includes(localModel.value))localModel.value=result.models[0];
+      $('leadStatus').textContent=result.models.length?'发现 '+result.models.length+' 个模型，可在模型栏切换。未执行推理。':'未找到模型，请在本机服务中加载模型。';
+      change();
+    }catch(e){if(ticket===serial)$('leadStatus').textContent=e.message}
+    finally{if(ticket===serial)detect.disabled=false}
+  };
+  port.oninput=()=>{$('leadModels').replaceChildren();localModel.value='';$('leadStatus').textContent=localHint};
+
   function show(text,error=false){
     status.textContent=text;
     status.classList.toggle('danger',error);
@@ -170,6 +189,12 @@ export function modelCenter({$,element,request}){
     Object.assign(field,{binding,bindText,add,detail,list,order,label:caption,entries:[],hint});
   }
   function populate(roles){
+    const lead=roles&&snapshot.localLead;
+    direct.checked=!!lead;
+    port.value=lead?.port||11434;
+    localModel.value=lead?.model||'';
+    $('leadModels').replaceChildren();
+    $('leadStatus').textContent=localHint;
     for(const field of controls){
       const {role,provider,model,effort,binding}=field;
       const entry=roles?.[role]||{provider:'codex',model:'',effort:defaults[role]};
@@ -190,7 +215,8 @@ export function modelCenter({$,element,request}){
     }]));
   }
   function dirty(){
-    return !!snapshot&&JSON.stringify(read())!==JSON.stringify(snapshot.roles);
+    return !!snapshot&&(JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
+      JSON.stringify(connection())!==JSON.stringify(snapshot.localLead||null));
   }
   function lock(busy){
     const disabled=busy||!snapshot?.editable;
@@ -198,11 +224,16 @@ export function modelCenter({$,element,request}){
     cancel.disabled=saving;
     reset.disabled=disabled;
     for(const button of $('modelsProviders').querySelectorAll('button')) button.disabled=disabled||button.getAttribute('aria-busy')==='true';
-    save.disabled=disabled||!dirty();
+    $('leadConnection').hidden=!direct.checked;
+    for(const input of [direct,localModel,port,detect])input.disabled=disabled;
+    save.disabled=disabled||!dirty()||(direct.checked&&(!localModel.value.trim()||!port.value||!port.validity.valid));
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
       const mode=snapshot?.modes?.[role];
-      const active=mode!=='unbound'&&(mode!=='custom'||binding.checked);
+      const usingLocal=role==='planner'&&direct.checked;
+      field.provider.closest('.modelRow').hidden=usingLocal;
+      binding.parentNode.hidden=usingLocal||mode!=='custom';
+      const active=!usingLocal&&mode!=='unbound'&&(mode!=='custom'||binding.checked);
       const discoveredCount=catalogState.get()[provider.value]?.models?.length||0;
       binding.disabled=disabled;
       provider.disabled=model.disabled=effort.disabled=disabled||!active;
@@ -239,6 +270,7 @@ export function modelCenter({$,element,request}){
     saving=write;
     const payload={projectId:project.id};
     if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
+    if(write&&(direct.checked||snapshot.localLead))payload.localLead=connection();
     lock(true);
     show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
     try{

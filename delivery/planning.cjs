@@ -91,7 +91,7 @@ function planningRules(platform, style, paths) {
     '按用户可验收的结果写 story，包含角色、价值、前置条件、正常/异常流程、边界和来源。将多稿、状态变体和同页面小控件合并。已有组件优先复用。独立可演示且可单测的组件或页面才单列，禁止一个按钮一个任务。',
     '功能用例按行为关联。precondition 写适用环境、角色和初值。逐项问“动作未生效也会通过吗”。用与目标不同的初值，动作后核对业务结果。visible 只能证明可见。保存后重进查值，取消后验证原值。区分模拟预览与正式执行环境。',
     '按风险补独立可复跑场景。输入取上下限和相邻非法值；权限、冲突、异步失败要验证拒绝、原状态不被破坏及恢复。按需标 type 功能或异常。主流程、失败和边界分例，不靠重复点击凑数。小修复聚焦复现和防回归。未知规则、接口或不可执行的步骤列入 openQuestions，不能编造证据。',
-    '写入范围 task.paths 与只读参考 task.readPaths 分开。只引用 paths 索引中已有的必要源码。功能涉及持久化、冲突、权限、输入边界、失败恢复时用 behavior.risks 数组声明适用项 persistence/conflict/permission/boundary/recovery，并关联可执行用例。持久化需在同一客户端重进后回读写入字段，或核对同一控件写入前后的值变化。缺口先列入待确认问题。项目用例用 {id,owner,projectCaseId} 引用，复用前按 more 核对实际步骤。',
+    '写入范围 task.paths 与只读参考 task.readPaths 分开。只引用 paths 索引中已有的必要源码。功能涉及持久化、冲突、权限、输入边界、失败恢复时用 behavior.risks 数组声明适用项 persistence/conflict/permission/boundary/recovery，并关联可执行用例。持久化需在同一客户端重进后回读写入字段，枚举要读原控件 value，开关核对 checked 前后变化。恢复场景需先看到失败再重试并断言成功。缺口先列入待确认问题。项目用例用 {id,owner,projectCaseId} 引用，复用前按 more 核对实际步骤。',
     '按文件边界和依赖拆任务，无依赖可并行。共用文件只归一个任务。需要胶合代码时安排最后的 assembly 依赖各部分并拥有接线文件，否则由系统自动集成。小改动优先合并或用轻量开发配置，复杂集成用主力。遵守用户给定的分工与排期。',
     '独立组件用真实展示页和稳定 ID 验状态，无需依赖业务全流程。组合场景另写端到端验收。覆盖异常及最终可见结果。保留已有手改内容、接口、设计和用例来源。禁止虚构测过。',
     '优先复用 library 中匹配的真实用例，写 {id,owner,libraryId} 由系统补齐步骤。新任务默认 execution.mode=manual，入池不执行，时间只按用户安排。task.execution.mode 可选 auto/manual/skip/scheduled，定时需 execution.notBefore 为带时区 ISO 时间。只交修改行前先读取该行。',
@@ -461,9 +461,10 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   const { providers } = require('./model-policy.cjs');
   const profile = config.planningAgent;
   const plannerRoles = () => require('./model-store.cjs').snapshot(config) ?? config.modelRoles;
-  const planners = roles => roles ? [profile || roles.planner.provider] :
+  const connection=()=>require('./model-store.cjs').localLead(config);
+  const planners = (roles,local=connection()) => local?['devbaton-local']:roles ? [profile || roles.planner.provider] :
     [...new Set([...(profile ? [profile] : []), ...providers])];
-  async function run(item, agent, controller, modelRoles) {
+  async function run(item, agent, controller, modelRoles, local, discussOnly) {
     const onEvent=stream.start(item);
     let dir;
     try {
@@ -477,12 +478,19 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       const card = await context(item,dir);
       if (controller.signal.aborted) return;
       const prompt = '当前目录是只读资料副本。路径清单在 paths.json。按需读取标有 more 的资料，禁止访问目录外文件。只输出要求的 JSON。\n' + json(card);
-      const answer = await require('./worker.cjs').invokeAgent(turn,agent,prompt,
+      // A clarification never enters the proposal parser or creates a task.
+      // Supply only the current brief, decisions and file previews.
+      const answer = discussOnly?await require('./lead-agent.cjs').run(local,
+        '根据以下需求和已有决定，只提出一个最需要澄清的具体问题，不生成代码或计划。使用中文回答。\n'+
+        json({note:card.note,messages:card.messages,decisions:card.decisions,openQuestions:card.openQuestions,
+          previews:card.sources.map(s=>s.preview)}),{signal:controller.signal,onEvent}):
+        local?await require('./lead-agent.cjs').run(local,json(card),{dir,signal:controller.signal,onEvent}):
+        await require('./worker.cjs').invokeAgent(turn,agent,prompt,
         { role:'planner',readOnly:true,cwd:dir,signal:controller.signal,onEvent });
       if (controller.signal.aborted) return;
       requireThat(answer.code === 0, answer.failure?.message || '规划执行器未成功返回，请检查 CLI 登录和配置');
       const value = answer.message.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
-      const reply = JSON.parse(value);
+      const reply = discussOnly?{message:value}:JSON.parse(value);
       propose(read(item), reply, agent, answer.context);
     } catch (e) {
       if (controller.signal.aborted) return;
@@ -551,7 +559,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         return args.detail?catalog.readDesign(item,args):readSource(item,args.sourceId,args.offset,args.raw);
       }),
     brief_turn:tool('Append a user decision. By default wait for the desktop agent. Only specify a local planner after explicit user selection.',
-      object({...fields,message:string,agent:string,answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
+      object({...fields,message:string,agent:string,discussOnly:{type:'boolean'},answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
         const item = idle(args);
         if (item.draftId) {
           const latest = await service('requirements').call('get_draft',{draftId:item.draftId});
@@ -586,13 +594,14 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         item.proposed = false;
         const agent = args.agent || 'desktop';
         if (agent==='desktop') return save(item);
-        const modelRoles=plannerRoles();
-        requireThat(planners(modelRoles).includes(agent), '规划执行器已变更或未配置，请刷新');
+        const modelRoles=plannerRoles(),local=connection();
+        requireThat(planners(modelRoles,local).includes(agent), '规划执行器已变更或未配置，请刷新');
+        requireThat(!args.discussOnly||local,'仅本机直连支持单独澄清');
         item.busy=agent;
         const pending=save(item);
         const controller=new AbortController();
         active.set(item.briefId,controller);
-        void run(pending,agent,controller,modelRoles);
+        void run(pending,agent,controller,modelRoles,local,args.discussOnly===true);
         return pending;
       }),
     stop_planning:tool('Stop a running planner without changing the source or saved draft.',object(fields,key),args=>{

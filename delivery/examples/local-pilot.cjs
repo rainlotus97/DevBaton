@@ -10,7 +10,7 @@ const { Client } = require('../mcp.cjs');
 const { drafts } = require('./demo/draft.cjs');
 const { requireThat } = require('../protocol.cjs');
 
-async function pilot({ port = '4180', agent = 'demo', board = false, streamFixture = false }) {
+async function pilot({ port = '4180', agent = 'demo', board = false, streamFixture = false, modelCenter=false }) {
   requireThat(['demo', 'codex'].includes(agent), 'Choose demo or codex');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uiforge-pilot-'));
   const repo = path.join(root, 'project');
@@ -66,6 +66,7 @@ async function pilot({ port = '4180', agent = 'demo', board = false, streamFixtu
       {action:'text',testId:'state',value:'已保存'}, {action:'text',testId:'current',value:'当前模式：仅本地告警'}
     ].map(step => ({...step, client:'secondary'})));
     evolved.cases[1].steps.push({action:'value',testId:'mode',value:'local'});
+    evolved.cases[0].steps.push({action:'value',testId:'mode',value:'all'});
     evolved.behaviors[0].risks=['persistence'];
     evolved.behaviors[1].risks=['conflict'];
     profile.planningAgent='lead';
@@ -80,6 +81,7 @@ async function pilot({ port = '4180', agent = 'demo', board = false, streamFixtu
     profile.serviceRetries = 1;
     profile.maxMinutes = 12;
   }
+  if(modelCenter)Object.assign(profile,{modelCenter:true,state:path.join(root,'state')});
   fs.writeFileSync(config, JSON.stringify(profile, null, 2));
   const cli = path.join(__dirname, '../cli.cjs');
   const address = JSON.parse(execFileSync(process.execPath, [cli, 'up', '-c', config], { encoding: 'utf8' }));

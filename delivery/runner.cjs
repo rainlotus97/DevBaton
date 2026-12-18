@@ -1177,7 +1177,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         return {queued:true,units};
       }),
     assistant_query: tool('Ask the configured read-only planner once. Requires an explicit user request.',
-      object({question:string,confirmed:{type:'boolean'},streamId:string},['question','confirmed']),question),
+      object({question:string,confirmed:{type:'boolean'},streamId:string,history:{type:'array',items:{type:'string'},maxItems:6}},['question','confirmed']),question),
     stop_assistant: tool('Stop only the matching local assistant request.',object({streamId:string},['streamId']),({streamId})=>{
       const request=questions.get(streamId);
       request?.abort();
@@ -1199,7 +1199,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         testChecks, checkModes, caseChecks, nativeCaseChecks,
         hasExampleTasks: !!tools.example_tasks, isOpenHarmonyPilot: config.openHarmonyPilot === true,
         arkuiDevice: config.arkui?.device === 'unconfigured' ? '' : config.arkui?.device,
-        hasTestIds: !!config.testIds, hasPlanning: true, plannerAgent:config.planningAgent||info.modelRoles?.planner?.provider, workspaceKey:workspaceKey(config),
+        hasTestIds: !!config.testIds, hasPlanning: true, localLeadModel:require('./model-store.cjs').localLead(config)?.model, plannerAgent:config.planningAgent||info.modelRoles?.planner?.provider, workspaceKey:workspaceKey(config),
         resumeAgents: agentChoices('developer').filter(name => supportsResume(config.agents[name])),
         developmentAgents: agentChoices('developer'), qaAgents: agentChoices('qa'), reviewAgents: agentChoices('review'),
         git:gitInfo, baseSha:gitInfo?.baseSha };

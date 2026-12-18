@@ -1278,3 +1278,17 @@ dialog.db-replay[open] {
 @media(max-height:650px),(max-width:820px){
   .db-composer {max-height:35vh;overflow:auto;margin:6px}
 }
+
+.db-assistant-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.db-assistant-head label{margin-right:auto;font-size:14px;font-weight:650}
+.db-assistant-log{display:grid;gap:16px;max-height:clamp(180px,39vh,510px);overflow:auto;overscroll-behavior:contain;padding:6px 8px 12px 0}
+.db-assistant-log .db-turn.user{white-space:pre-wrap}
+.db-assistant-usage{font-size:12px;color:var(--muted)}
+.db-assistant-usage summary{cursor:pointer}
+.db-assistant-usage small{display:block;margin-top:4px}
+.db-composer{border:1px solid var(--line);padding:10px;border-radius:16px;background:var(--db-surface,#fff)}
+.db-composer:focus-within{border-color:var(--db-blue-fg);box-shadow:0 0 0 3px var(--db-blue-bg)}
+.db-ask .db-composer textarea{border:0;box-shadow:none;outline:0;padding:6px;min-height:54px;background:transparent}
+.db-composer .db-guide-actions small{padding-left:6px}
+.db-assistant-log .db-turn,.db-turn{grid-template-columns:minmax(0,1fr);align-items:start}
+.db-assistant-log .db-turn.user{width:fit-content;max-width:90%}

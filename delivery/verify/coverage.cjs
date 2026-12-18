@@ -8,14 +8,14 @@ const rules={
   conflict:['并发冲突',/并发|两个客户端|版本冲突|旧版本|stale write/i,'验证旧写入被拒绝及冲突后的页面状态'],
   permission:['权限',/越权|无权限|拒绝访问|未授权|forbidden/i,'验证拒绝访问及操作受限的结果'],
   boundary:['输入边界',/上下限|最大长度|非法输入|最小值|最大值/,'分别验证有效值和边界外输入'],
-  recovery:['失败恢复',/失败后重试|断线重连|网络恢复/,'验证失败状态和恢复后的业务结果']
+  recovery:['失败恢复',/失败后重试|断线重连|网络恢复/,'同一客户端先断言失败提示，重试相同操作，再断言同一控件的成功提示']
 };
 const mutation=s=>['click','fill','select'].includes(s.action)||s.action==='response'&&s.method==='PATCH';
 const state=s=>controls.includes(s.action)&&s.action!=='visible';
 const client=s=>s.client||'main';
 // Match by client and field, without assuming an English save-button ID.
-// Display labels may differ from submitted enum values. In that case require
-// a before/after change on the same readout, across an actual edit.
+// A display label may differ from an enum. Require a separate value readback
+// on that field rather than inferring success from unrelated text.
 function persistence(steps) {
   const before=new Map(), edits=new Map(), toggles=new Set();
   let reopened=false;
@@ -46,7 +46,7 @@ function persistence(steps) {
       continue;
     }
     if(before.has(key) && before.get(key)!==s.value &&
-      ((edits.size && s.action==='text') || (toggles.has(s.testId) && ['checked','selected'].includes(s.action))))return true;
+      toggles.has(s.testId) && ['checked','selected'].includes(s.action))return true;
   }
   return false;
 }
@@ -81,14 +81,18 @@ function analyze(test) {
   // A retry must follow a failed observation on this client. A refresh
   // and a repeated check of the original error are not evidence of recovery.
   const clicks=new Map(),seenStates=new Map();
+  const problem=/失败|出错|错误|冲突|过期|已被其他|离线|断开|超时|不可用|拒绝|offline|failed|conflict|timeout|error|denied/i;
+  const success=/成功|已保存|已恢复|已连接|^(ok|saved|success|online|connected)$/i;
   const recovery=negative&&result&&steps.some((s,index)=>{
     if(s.action==='click'){
       clicks.set(client(s),{index,id:s.testId});
     }else if(state(s)&&clicks.has(client(s))){
       const key=JSON.stringify([client(s),clicks.get(client(s)).id,s.action,s.testId]);
       const previous=seenStates.get(key);
-      if(previous && previous.click!==clicks.get(client(s)).index && previous.value!==s.value)return true;
-      seenStates.set(key,{value:s.value,click:clicks.get(client(s)).index});
+      const click=clicks.get(client(s)).index;
+      if(previous && previous.click<click && previous.value!==s.value && !problem.test(s.value) &&
+          success.test(s.value))return true;
+      if(problem.test(s.value))seenStates.set(key,{value:s.value,click});
     }
     return false;
   });

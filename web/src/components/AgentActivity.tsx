@@ -36,7 +36,7 @@ export function useAgentStream(project:string,id:string,version:number,changed:(
   return {live,feed};
 }
 
-const names:Record<string,string>={command_execution:'终端命令',web_search:'搜索资料',mcp_tool_call:'MCP 工具',file_change:'文件变更',Read:'读取文件'};
+const names:Record<string,string>={read_material:'读取已选资料',command_execution:'终端命令',web_search:'搜索资料',mcp_tool_call:'MCP 工具',file_change:'文件变更',Read:'读取文件'};
 const statuses:Record<string,string>={running:'进行中',done:'已完成',failed:'失败',interrupted:'已中断'};
 export function Activity({tools=[],active=false}:{tools?:PlannerTool[];active?:boolean}){
   const running=tools.some(t=>t.status==='running');

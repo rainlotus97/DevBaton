@@ -145,8 +145,8 @@ test('[public] Persistence requires field evidence after reentry, navigation and
   assert.throws(()=>check([edit,click,go,{...read,value:'Bob'}]),/持久化/);
   assert.throws(()=>check([edit,click,heading,go,heading,{...read,client:'secondary'}]),/持久化/);
   check([edit,click,go,read]);
-  check([go,{action:'text',testId:'current',value:'关闭'},{action:'select',testId:'mode',value:'all'},
-    {action:'click',testId:'save'},{action:'reload'},{action:'text',testId:'current',value:'全部'}]);
+  assert.throws(()=>check([go,{action:'text',testId:'current',value:'关闭'},{action:'select',testId:'mode',value:'all'},
+    {action:'click',testId:'save'},{action:'reload'},{action:'text',testId:'current',value:'全部'}]),/持久化/);
   const toggle={action:'checked',testId:'alarm',value:'false'};
   check([toggle,{action:'click',testId:'alarm'},{action:'relaunch'},{...toggle,value:'true'}]);
 });
@@ -158,4 +158,17 @@ test('[public] Coverage excludes repeated assertions and duplicate scripts but k
   assert.equal(report.assertions,1);
   assert.equal(report.unique,1);
   assert.equal(coverage([{id:'a',steps:[state,{action:'reload'},state]}]).assertions,2);
+});
+
+test('[public] Recovery requires a failure before retry and success, visual QA retains image access',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const {needsImages}=require('../delivery/testing.cjs');
+  const status=value=>[{action:'click',testId:'save'},{action:'text',testId:'state',value}];
+  const check=(...values)=>enforce(coverage([{id:'x',type:'异常',steps:values.flatMap(status)}],[{id:'s',cases:['x'],risks:['recovery']}]));
+  assert.throws(()=>check('ok','saved','offline'),/失败恢复/);
+  assert.throws(()=>check('失败','错误'),/失败恢复/);
+  check('冲突','已保存');
+  assert.equal(needsImages({expected:'文字颜色与设计稿一致'}),true);
+  assert.equal(needsImages({expected:'verify the layout'}),true);
+  assert.equal(needsImages({expected:'显示保存成功'}),false);
 });

@@ -12,6 +12,12 @@ const { journal, blockCase } = require('./verify/steps.cjs');
 const { normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
 const { qaPrompt } = require('./context.cjs');
 
+function needsImages(test) {
+  return !!(test.visual || test.visualBaseline || test.requireScreenshot ||
+    /视觉|像素|颜色|对齐|布局|截图|还原|样式|外观|遮挡|裁切|溢出|重叠|留白|字号|字体|visual|pixel|colou?r|align|layout|screenshot|appearance|clipping|overflow|overlap|font/i
+      .test([test.title,test.expected,test.type,test.category].join(' ')));
+}
+
 function execute(command, context, variables = {}) {
   requireThat(Array.isArray(command) && command.length && command.every(part => typeof part === 'string'), 'Trusted command configuration is missing');
   const [exe, ...args] = command.map(part => part.replace(/\{([a-zA-Z]+)\}/g, (pattern, name) =>
@@ -592,7 +598,14 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
+        const visualCases=cases.filter(needsImages);
+        const visualIds=new Set(visualCases.map(c=>c.id));
         const instructions = [
+          ...functional.filter(row=>visualIds.has(row.id)).map(row=>{
+            const paths=artifacts.root?(row.frames||[]).filter(f=>f.type==='image/png'&&/^[a-f0-9]{64}$/.test(f.sha256))
+              .map(f=>path.join(artifacts.root,f.sha256)):[];
+            return JSON.stringify({caseId:row.id,inspectScreenshots:[...new Set(paths)]})+' View relevant images for visual claims. If unavailable, report missing evidence.';
+          }),
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
@@ -602,7 +615,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
         // External evidence and visual checks can require tools. Never put them
         // into a text-only session or equate a screenshot digest with an image.
-        const packetOnly = perCase && !prompt.includes('"details":') &&
+        const packetOnly = perCase && !visualCases.length && !prompt.includes('"details":') &&
           cases.every(test=>test.check==='functional') &&
           !checks.some(row=>config.checks?.[row.check]?.mode==='visual');
         const qa = await invokeAgent(config, qaAgent, prompt, {
@@ -657,4 +670,4 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   };
 }
 
-module.exports = { testing, webCases, resourceQueue, publicChecks };
+module.exports = { testing, webCases, resourceQueue, publicChecks, needsImages };

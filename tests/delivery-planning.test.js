@@ -354,6 +354,7 @@ test('proposal pins reused checks, shows declared gaps and blocks adoption until
   const {call,plan,db,config}=await setup(t);
   const assets=require('../delivery/verify/assets.cjs');
   const row=structuredClone(plan.cases[0]);
+  row.steps.push({action:'value',testId:'mode',value:'all'});
   const save=(revision,value)=>assets.manage(db,config,{action:'save',revision,replace:true,
     suite:{version:'uiforge/page-cases/v1',cases:[value]}});
   save(0,row);
