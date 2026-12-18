@@ -464,10 +464,12 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <details id="modelsAdvanced"><summary data-testid="models.advanced">角色分工与备用模型</summary>
     <div id="modelsProviders"></div>
     <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
+      <p>DSH 隔离任务使用 DEEPSEEK_API_KEY，限单文件开发和完整文本资料，无法续接。原生 Web 卡片不要求配置此执行器。</p>
       <p>Codex · <code>codex login</code>　 Claude · <code>claude auth login</code>　 AGY · <code>agy</code></p>
       <p data-i18n="dlg.loginDetail">在本机终端完成授权。Codex 和 Claude 可读取对应 CLI 已配置的 API 地址和密钥。AGY 只使用官方 CLI。获取目录不会发起推理，调用结果以任务记录为准。</p>
     </details>
     <small class="modelNote" data-testid="models.scope" data-i18n="dlg.modelsScope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
+    <datalist id="catalog-dsh"></datalist>
     <datalist id="catalog-agy-cli"></datalist>
     <datalist id="catalog-codex"></datalist>
     <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>

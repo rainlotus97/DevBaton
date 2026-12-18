@@ -18,7 +18,7 @@ function initialRoles(config){
     modes[role]=!agent?((role==='planner'||role==='qa')?'cli':'unbound'):require('./model-policy.cjs').providers.includes(agent.provider)?'cli':'custom';
     if(modes[role]==='cli' && agent){
       roles[role].provider=agent.provider;
-      if(agent.provider==='agy-cli')Object.assign(roles[role],{model:agent.model||'',effort:agent.effort||'medium'});
+      if(['agy-cli','dsh'].includes(agent.provider))Object.assign(roles[role],{model:agent.model||'',effort:agent.provider==='dsh'?'off':agent.effort||'medium'});
     }
   }
   // Project defaults need the same effort normalization as saved overrides.
@@ -69,6 +69,11 @@ let cached;
 function installed(){
   if(cached&&cached.until>Date.now())return cached.value;
   const value=Promise.all(require('./model-policy.cjs').providers.map(id=>new Promise(resolve=>{
+    if(id==='dsh'){
+      try{require('./dsh-packet.cjs').binary();resolve({id,installed:true,version:'headless · 0.1.5-rc.2'})}
+      catch{resolve({id,installed:false,version:''})}
+      return;
+    }
     const command=require('./core/executors.json').cli[id].command;
     const done=(error,out)=>resolve({id,installed:!error,version:error?'':out.match(/\b\d+\.\d+\.\d+[\w.-]*/)?.[0]||''});
     // No prompts, API keys, sign-in probes or billable inference.

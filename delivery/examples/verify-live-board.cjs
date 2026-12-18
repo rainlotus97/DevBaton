@@ -21,6 +21,7 @@ async function main() {
   // --pi additionally authorizes sending the synthetic fixture to DeepSeek.
   const usePi=process.argv[3]==='--pi';
   const piDeveloper=usePi&&process.argv.includes('--pi-dev');
+  const dsh=usePi&&process.argv.includes('--dsh-packets');
   const piChecks=usePi&&process.argv.includes('--pi-checks');
   const host = await pilot({port, agent:'codex', board:true,modelCenter:usePi});
   const work = path.dirname(host.config);
@@ -34,7 +35,9 @@ async function main() {
       const store=require('../model-store.cjs');
       const config=JSON.parse(fs.readFileSync(host.config,'utf8'));
       info.modelPolicyFile=store.policyPath(config);
-      await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles:store.snapshot(config),
+      const roles=store.snapshot(config);
+      if(dsh)for(const role of ['developer','qa','review'])roles[role]={provider:'dsh',model:'deepseek-flash',effort:'off'};
+      await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles,
         version:'initial',piDeveloper,piChecks,piLead:{provider:'deepseek',model:'deepseek-flash'}});
       assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
     }
@@ -173,7 +176,7 @@ async function main() {
       assert.equal(rows[0].candidateSha,result.candidateSha);
       assert.equal(rows[0].status,'PASS');
     }
-    for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider===((role==='developer'?piDeveloper:piChecks)?'pi':'codex') && p.tokens?.input>0));
+    for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider===(dsh?'dsh':(role==='developer'?piDeveloper:piChecks)?'pi':'codex') && p.tokens?.input>0));
     const cases=result.evidence.find(e=>e.check==='functional').cases;
     assert.equal(cases.length,4);
     for(const row of cases) assert.ok(row.status==='PASS' && row.trace && row.frames?.length && row.assertions>1);

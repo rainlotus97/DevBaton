@@ -25,6 +25,7 @@ function validateChoice(row, role, primary=false) {
   requireThat(typeof row.model === 'string' && (!row.model.trim() || /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,127}$/.test(row.model.trim())),
     role + ' 模型名无效，请输入模型标识或留空');
   const model = row.model.trim();
+  if(row.provider==='dsh')requireThat(!model||model==='deepseek-flash','DSH 当前仅验证了 deepseek-flash');
   // Some AGY catalogues expose a distinct identifier for each effort.
   const pinned = row.provider === 'agy-cli' && /-(low|medium|high)$/i.exec(model);
   return {provider:row.provider,model,effort:pinned ? pinned[1].toLowerCase() : row.effort};
@@ -59,6 +60,7 @@ function validateRoles(roles) {
 // Reject disabled providers even when a profile uses an absolute CLI path,
 // a Windows command shim, or an interpreter with a packaged CLI entry.
 function assertAllowedAgent(spec) {
+  if(spec.provider==='dsh')requireThat(!spec.command&&!spec.args&&!spec.resumeArgs&&(!spec.model||spec.model==='deepseek-flash'),'DSH 只允许隔离执行');
   if (spec.provider === 'agy-cli') {
     requireThat(!('command' in spec || 'args' in spec || 'resumeArgs' in spec),
       '官方 AGY 执行器不接受自定义命令或参数');
@@ -78,6 +80,7 @@ function resolveAgent(spec, role, roles) {
   if (roles === undefined || (!providers.includes(spec.provider) && roles[role]?.binding !== 'cli' && (role !== 'test-dev' || roles.developer?.binding !== 'cli'))) return spec;
   const effectiveRole = Object.hasOwn(efforts, role) ? role : 'developer';
   const { provider, model, effort, multiFile } = validateRoles(roles)[effectiveRole];
+  if(provider==='dsh')return {provider,model:'deepseek-flash',role:spec.role,readOnly:spec.readOnly};
   if(provider==='pi')return role==='test-dev'?spec:{provider,model,role:spec.role,readOnly:role==='developer'?spec.readOnly:true,...(multiFile&&{multiFile:true})};
   // Never run provider-specific flags or a custom executable as another CLI.
   const result = { ...spec, provider };

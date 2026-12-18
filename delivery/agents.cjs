@@ -50,6 +50,7 @@ function validateAgentRoles(config) {
 }
 
 function supportsResume(spec) {
+  if(spec.provider==='dsh')return false;
   return providers.includes(spec.provider) || !!spec.resumeArgs?.length;
 }
 
@@ -63,6 +64,10 @@ function validAgentReceipt(config, role, agent, row, assignments) {
     if (row.status !== 'PASS' || row.agent !== agent || context.role !== role ||
         !Number.isSafeInteger(context.promptBytes) || context.promptBytes <= 0 ||
         typeof context.resumed !== 'boolean' || typeof context.resumeRequested !== 'boolean') return false;
+    if(spec.provider==='dsh'||context.provider==='dsh'){
+      if(context.provider!=='dsh'||spec.provider!=='dsh'||context.model!=='deepseek-flash'||
+        context.contextMode!==(role==='developer'?'edit':'packet')||row.sessionId||context.sessionId)return false;
+    }
     if (role === 'developer') {
       if(spec.provider==='pi'||context.provider==='pi'){
         return spec.provider==='pi'&&context.provider==='pi'&&context.model===spec.model&&context.mode==='initial'&&

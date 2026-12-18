@@ -131,6 +131,21 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
     return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
   }
+  if(options.provider==='dsh'){
+    const edit=role==='developer'&&packetOnly&&schema===compactEdit.schema;
+    try{
+      requireThat(!sessionId&&(edit||readOnly&&(packetOnly||role==='planner'&&!prompt.includes('"more":'))),
+        'DSH 隔离任务需要完整文本或单文件开发范围，请补齐资料或改用工作区执行器');
+      const response=await require('./dsh-packet.cjs').packet(prompt+(edit?'\nReturn only JSON {"summary":"...","edits":[{"before":"...","after":"..."}]}':''),
+        {signal,timeout:options.timeoutMs});
+      const message=response.answer.replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
+      return {code:0,message,context:{...context,model:response.model,tokens:response.tokens,contextMode:edit?'edit':'packet'},
+        log:JSON.stringify({role,model:response.model,answer:message})};
+    }catch(error){
+      const failure={code:'DSH_PACKET',message:error.message,retryable:false};
+      return {code:1,context,failure,message:'',log:JSON.stringify(failure)};
+    }
+  }
   if(options.provider==='pi'){
     requireThat(packetOnly&&readOnly&&['qa','review'].includes(role)&&mode==='fresh'&&!sessionId&&schema&&
       Buffer.byteLength(prompt)<=131072&&!/-----BEGIN .*PRIVATE KEY|(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*["']?[^\s"']{8}/i.test(prompt),
@@ -350,7 +365,7 @@ function worker(config, stateDir, artifacts) {
           JSON.stringify(fs.readFileSync(report,'utf8').slice(0,1600));
       }
       const embedded=options.provider==='pi';
-      const edit = (embedded||(config.v3?.usage?.compactEdits===true&&options.provider==='codex')) &&
+      const edit = (embedded||options.provider==='dsh'||(config.v3?.usage?.compactEdits===true&&options.provider==='codex')) &&
         !options.command && mode==='initial' && !request.previous &&
         !request.rebase && !request.components?.length &&
         !request.sourceContext?.references?.length && !request.sourceContext?.dependencies?.length &&

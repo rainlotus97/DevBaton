@@ -33,6 +33,13 @@ const registry={
         "high"
       ]
     },
+    "dsh": {
+      "name": "DSH · 隔离任务",
+      "command": "dsh",
+      "efforts": [
+        "off"
+      ]
+    },
     "agy-cli": {
       "name": "AGY CLI",
       "command": "agy",
@@ -61,8 +68,8 @@ const registry={
 // registry:end
 const defaults=registry.defaults;
 const providers=Object.fromEntries(Object.entries(registry.cli).map(([id,p])=>[id,p.name]));
-const levelLabel=key=>({low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
-const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
+const levelLabel=key=>({off:bi('关闭额外推理','Off'),low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
+const levels={off:'关闭额外推理',low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
 
 // Only keep model identifiers and effort options for this project's tab.
 // Never persist account details, endpoints, diagnostics or CLI output.

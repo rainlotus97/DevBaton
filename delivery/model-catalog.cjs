@@ -370,6 +370,10 @@ function probeError(result) {
 const readers = Object.freeze({
   codex:discoverCodex,
   claude:inspectClaude,
+  dsh:async()=>{
+    require('./dsh-packet.cjs').binary();
+    return {models:[{id:'deepseek-flash',efforts:['off']}],source:'settings',loggedIn:null};
+  },
   'agy-cli':deps=>discoverAgy(deps.probeImpl || probe)
 });
 const pending = new Map();
