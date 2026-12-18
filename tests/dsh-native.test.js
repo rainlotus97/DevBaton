@@ -67,3 +67,21 @@ test('card replays one approved case only on the displayed HEAD and library revi
   assert.deepEqual(await service.act('session','cwd',await ticket()),{replay:'test-only'});
   assert.equal(runs,1);
 });
+test('Desktop overlay preserves profile text and other edits, refuses unmanaged names',t=>{
+  const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+  const {configure}=require('../scripts/dsh-desktop.cjs');
+  const home=fs.mkdtempSync(path.join(os.tmpdir(),'baton-setup-'));
+  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
+  const file=path.join(home,'profiles/desktop/cordis.patch.yml');
+  fs.mkdirSync(path.dirname(file),{recursive:true});
+  const before='# existing\r\n- id: abc\r\n  disabled: false';
+  fs.writeFileSync(file,before);
+  configure(home,'install');
+  configure(home,'install');
+  assert.equal(configure(home),'已安装');
+  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('false','true'));
+  configure(home,'remove');
+  assert.equal(fs.readFileSync(file,'utf8'),before.replace('false','true'));
+  fs.writeFileSync(file,'- name: devbaton-dsh');
+  assert.throws(()=>configure(home,'install'),/自定义/);
+});

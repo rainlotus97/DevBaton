@@ -3,8 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {spawn,sync:spawnSync}=require('cross-spawn');
 const plugin=fs.realpathSync(path.resolve(__dirname,'../extensions/dsh'));
-function link(home,remove=false){
-  const modules=path.join(home,'profiles/web/node_modules');
+function link(home,remove=false,profile='web'){
+  const modules=path.join(home,'profiles',profile,'node_modules');
   const target=path.join(modules,'devbaton-dsh');
   const old=fs.lstatSync(target,{throwIfNoEntry:false});
   if(old){

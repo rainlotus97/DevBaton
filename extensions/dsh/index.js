@@ -15,8 +15,15 @@ export function apply(ctx){
       return {summary:text.length>5200?text.slice(0,5150)+'…（仅摘要，请到卡片查看完整内容）':text};
     }
   });
-  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/api/devbaton',handler:async(req,res)=>{
-    const reject=ctx.connection.requestRejection(req);
+  ctx.effect(()=>ctx.webServer.register({kind:'exact',auth:'required',path:'/api/devbaton',handler:async(req,res,peer)=>{
+    // Desktop 0.3 authenticates before calling a handler and forwards no
+    // Origin or Fetch Metadata. Require its authenticated local owner peer.
+    const legacy=typeof ctx.connection.requestRejection==='function';
+    const desktop=!legacy&&peer?.principal?.kind==='owner'&&
+      /(?:^|;\s*)dsh-desktop-session=/.test(req.headers.cookie||'')&&
+      !req.headers.origin&&!req.headers['sec-fetch-site']&&
+      peer.signal?.aborted===false;
+    const reject=legacy?ctx.connection.requestRejection(req):desktop?undefined:403;
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Content-Type','application/json');
     const send=(code,value)=>{res.statusCode=code;res.end(JSON.stringify(value))};
@@ -29,7 +36,7 @@ export function apply(ctx){
       const cwd=items.find(row=>row.sessionId===id)?.cwd;
       if(!cwd)return send(409,{error:'请打开本地项目会话'});
       if(req.method==='POST'){
-        if(req.headers['sec-fetch-site']!=='same-origin')return send(403,{error:'仅限本机卡片'});
+        if(!desktop&&req.headers['sec-fetch-site']!=='same-origin')return send(403,{error:'仅限本机卡片'});
         return send(200,await session.act(id,cwd,req.headers['x-baton-ticket']));
       }
       return send(200,await session.read(id,cwd,{runId:params.get('run')},true));
