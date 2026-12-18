@@ -59,6 +59,10 @@ async function openCenter(page, expected = loaded) {
   await ui(page, 'open').click();
   await ui(page, 'panel').waitFor();
   await status(page, expected);
+  if(expected===loaded){
+    await ui(page,'summary').waitFor();
+    assert.match(await ui(page,'summary').innerText(),/当前主 Agent · |内置 Pi · /);
+  }
   assert.equal(await ui(page,'developer.model').isVisible(),false);
   await ui(page,'advanced').click();
   await ui(page,'roles.title').waitFor();

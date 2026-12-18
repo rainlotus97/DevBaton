@@ -194,3 +194,30 @@ test('Pi task_board returns exact totals and scoped items to the next provider t
   assert.equal(result.message,'3 ready');
   assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','done']);
 });
+
+test('Pi cannot suggest a dispatch before reading the board or invoke lead tools as developer',
+  {skip:!fs.existsSync(path.join(__dirname,'../delivery/pi/node_modules/@earendil-works/pi-agent-core'))},async t=>{
+  const sdk=await import('../delivery/pi/runtime.mjs');
+  const events=[],suggestions=[];
+  const sequence=['propose_dispatch','project_memory','task_board','propose_dispatch'];
+  const options={provider:'deepseek',model:'deepseek-flash',apiKey:'synthetic',signal:AbortSignal.timeout(12000),prompt:'propose'};
+  let turns=0;
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const {tools}=JSON.parse(init?.body||await input.text());
+    if(turns===5)assert.equal(tools?.length||0,0);
+    const name=sequence[turns++];
+    const delta=name?{tool_calls:[{index:0,id:'step-'+turns,type:'function',function:{name,
+      arguments:name==='propose_dispatch'?'{"index":1}':'{}'}}]}:{content:'done'};
+    const body=[{delta,finish_reason:null},{delta:{},finish_reason:name?'tool_calls':'stop'}]
+      .map(row=>'data: '+JSON.stringify({id:'stream',model:options.model,object:'chat.completion.chunk',
+        choices:[{index:0,...row}]})).join('\n\n');
+    return new Response(body+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  });
+  await sdk.run({...options,memory:'remember',board:{total:1,ready:1,items:[{task:'test'}]},
+    propose:index=>{suggestions.push(index);return {pending:true}},onEvent:e=>events.push(e)});
+  assert.deepEqual(suggestions,[1]);
+  assert.deepEqual(events.filter(e=>e.type==='tool'&&e.name==='propose_dispatch').map(e=>e.status),['running','failed','running','done']);
+  const result=await sdk.run({...options,development:true});
+  assert.equal(result.context.role,'developer');
+  assert.equal(turns,6);
+});

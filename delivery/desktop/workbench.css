@@ -691,7 +691,7 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #leadQuick:empty{display:none}
 #leadQuick button{font-size:13px;padding:7px 16px;border-radius:10px}
 #leadQuick [aria-pressed=true]{background:var(--ink);color:var(--paper,#fff);border-color:var(--ink)}
-#leadCopy{justify-self:start;font-size:12px;padding:4px 0}
+#modelCenter #leadCopy{justify-self:start;font-size:13px;color:var(--db-blue-fg,#376bf4);padding:4px 0;font-weight:600}
 #leadSummary{font-size:14px;overflow-wrap:anywhere}
 #modelCenter #leadConnection .binding{grid-column:1/-1;display:flex;align-items:center;gap:8px;font-size:13px}
 #modelCenter #leadConnection .binding[hidden]{display:none}

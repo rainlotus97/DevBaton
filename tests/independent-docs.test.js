@@ -349,9 +349,16 @@ test('[public] Review reuse requires a matching accepted snapshot, original code
     context:{role:'review',mode:'fresh',reviewMode:'full',promptBytes:4000,resumed:false,resumeRequested:false}};
   const old={...current,id:'prior',candidateSha,phase:'complete',requiredChecks:['review'],evidence:[check],revision:'r',
     stageAttempts:[{candidateSha,stage:'review',status:'PASS',result:{check}}]};
-  old.decision={candidateSha,acceptanceKey:acceptanceKey(old)};
+  old.decision={action:'local',candidateSha,acceptanceKey:acceptanceKey(old)};
   const read=(patch,artifacts={get:()=>Buffer.from('log')})=>acceptedRange({...old,...patch},current,config,artifacts);
   assert.equal(read({}).previousCandidateSha,candidateSha);
+  const {reviewHistory}=require('../delivery/review.cjs');
+  const db={prepare:()=>({iterate:()=>[{data:JSON.stringify(old)}]})};
+  const handoff={...current,sessionMode:false,sessionReport:{cases:[]},stageAttempts:[{stage:'test'}]};
+  assert.equal(reviewHistory(db,handoff,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
+  handoff.stageAttempts.push({stage:'review',status:'REVIEW'});
+  assert.deepEqual(reviewHistory(db,handoff,config,{}),{});
+  assert.equal(read({decision:{...old.decision,action:'closed'}}),undefined);
   for(const patch of [{phase:'review'},{settings:'changed'},{project:'b'},{stageAttempts:[]},{decision:{}},
     {contracts:{review:'new'}},{decision:{...old.decision,waiveBlocks:true}}])assert.equal(read(patch),undefined);
   assert.equal(read({},{get(){throw Error('missing')}}),undefined);

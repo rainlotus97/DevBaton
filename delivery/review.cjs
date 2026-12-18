@@ -72,7 +72,7 @@ function acceptedRange(old,run,config,artifacts){
   const agent=run.reviewAgent||config.reviewAgent;
   const check=old.evidence?.find(row=>row.check==='review');
   if(!agent||!check||!SHA.test(old.candidateSha)||old.candidateSha===run.candidateSha||
-    old.phase!=='complete'||old.testOnly||old.decision?.waiveBlocks||
+    old.phase!=='complete'||old.testOnly||!['local','draft_pr'].includes(old.decision?.action)||old.decision?.waiveBlocks||
     old.decision?.candidateSha!==old.candidateSha||old.decision.acceptanceKey!==acceptanceKey(old)||
     !run.settings||old.settings!==run.settings||old.project!==run.project||old.repository!==run.repository||
     old.platform!==run.platform||old.baseline?.baseSha!==run.baseline.baseSha||
@@ -95,7 +95,9 @@ function acceptedRange(old,run,config,artifacts){
 }
 function reviewHistory(db,run,config,artifacts){
   const history=previousReview(run,run.reviewAgent||config.reviewAgent);
-  if(!run.sessionMode||run.stageAttempts?.some(s=>s.stage==='review'))return history;
+  // submit_session_candidate switches sessionMode off before checks start.
+  // Only consult accepted snapshots on the first review of a handoff.
+  if(!(run.sessionReport||run.legacyLocalOnly)||run.stageAttempts?.some(s=>s.stage==='review'))return history;
   const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
   for(const {data} of rows.iterate(run.project)){
     const range=acceptedRange(JSON.parse(data),run,config,artifacts);
