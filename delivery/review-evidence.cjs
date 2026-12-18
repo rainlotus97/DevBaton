@@ -59,6 +59,7 @@ function manage({config,load,save,gaps,store,syncBudget,settingsFor},args){
   const run=load(runId);
   requireThat(candidateSha===run.candidateSha && eligible(run) && run.settings===settingsFor(config),'只允许对当前暂停待核证的本地评审补证');
   const build=(id,key)=>{
+    if(/^local-[a-f0-9]{64}$/.test(id))return require('./local-proof.cjs').readProof(config,run,id,key);
     const source=load(id);
     validateSource(run,source);
     requireThat(!gaps(source,source.requiredChecks).length,'补充测试有未通过的检查');
