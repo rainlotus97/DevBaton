@@ -48,7 +48,7 @@ async function reviewPacket(directory, request, signal) {
     {cwd:directory,signal,maxCapture:limit+1});
   if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout))
     return {mode:'scoped',text:'Patch omitted (large or binary). Read the required range starting at '+start+' in focused batches, without full file dumps. Return REVIEW for uncovered risk.'};
-  return {mode:incremental?'incremental':'full',text:'Complete patch from '+start+'. Review inline in one response. Only use a targeted read if an unresolved dependency affects the verdict. Do not run tests or repeat git diff.\n'+patch.stdout};
+  return {mode:incremental?'incremental':'full',text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout};
 }
 
 function review(config, stateDir, artifacts) {
@@ -73,6 +73,8 @@ function review(config, stateDir, artifacts) {
       if (agent && !findings.length && !evidenceGaps.length) {
         const packet = await reviewPacket(directory,request,signal);
         const input = reviewInput(request,diff,evidenceGaps,undefined,incrementalDiff);
+        const inline=Buffer.byteLength(input)<=32*1024;
+        const packetOnly=inline && packet.mode!=='scoped';
         const instructions = [
           request.deliveryHistory?.supplements?.length
             ? 'Reconcile previousNotes with the supplemental test observations on this unchanged candidate. Preserve any unresolved findings. The supplemental records cannot replace required gates. Read only relevant code and tests.'
@@ -92,16 +94,17 @@ function review(config, stateDir, artifacts) {
           'For re-review (when previousCandidateSha or previousBlockers is present), prioritize verifying previousBlockers and inspecting previousCandidateSha..candidateSha plus any regressions introduced by those changes; do not re-audit untouched files or invent new blocking findings on previously accepted code unless there is a concrete regression, security/credential leak, or data-loss defect. Report ALL blocking defects across all changed files in one single response—never withhold blocking findings for a later round or bounce back one issue at a time. Missing observations alone require REVIEW, not a developer rewrite. Distinguish historical fixtures from live evidence.',
           'Give each blocker a concrete path, line, impact and affected behavior when known. Use REVIEW for unresolved evidence gaps. Never invent measurements.',
           'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.',
-          'When details is present, read that scoped evidence file before deciding.',
+          packetOnly ? 'All review material is inline. Do not call tools. If a dependency is essential and absent, return REVIEW with the precise missing path and reason.'
+            : 'When details is present, read that scoped evidence file before deciding.',
           packet.text,
-          Buffer.byteLength(input)<=32*1024 ? input : reviewInput(request,diff,evidenceGaps,artifacts,incrementalDiff)
+          inline ? input : reviewInput(request,diff,evidenceGaps,artifacts,incrementalDiff)
         ].join('\n');
         const answer = await invokeAgent(config, agent, instructions, {
-          cwd: directory, signal, onTool, role: 'review', readOnly: true, schema: path.join(__dirname, 'review.schema.json')
+          cwd: directory, signal, onTool, packetOnly, role: 'review', readOnly: true, schema: path.join(__dirname, 'review.schema.json')
         });
         requireThat(await git(directory, ['rev-parse', 'HEAD'], signal) === request.candidateSha &&
           !(await git(directory, ['status', '--porcelain'], signal)), 'Review modified the candidate');
-        context = answer.context && {...answer.context,reviewMode:packet.mode,packetBytes:Buffer.byteLength(packet.text)};
+        context = answer.context && {...answer.context,reviewMode:packet.mode,packetOnly,packetBytes:Buffer.byteLength(packet.text)};
         log = artifacts.put('review/log', Buffer.from(answer.log));
         if (answer.failure) return { status: 'UNAVAILABLE', code: answer.limited ? 'QUOTA' : answer.failure.code,
           failure: answer.failure, message: answer.failure.message, agent, evidenceGaps, log, context };

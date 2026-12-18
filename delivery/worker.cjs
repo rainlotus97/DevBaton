@@ -98,7 +98,7 @@ async function invokeAgent(config, profile, prompt, options) {
   return result;
 }
 
-async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema,
+async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false,
   role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
   const options = assertAgentRole(config, profile, role);
   requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
@@ -127,6 +127,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
   let input;
   if (options.provider === 'codex') {
     commandArgs = ['exec', '--json', '--sandbox', readOnly ? 'read-only' : 'workspace-write', ...common,
+      ...(packetOnly && role==='review' ? ['-c','features.shell_tool=false'] : []),
       ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
   } else if (options.provider === 'agy-cli') {

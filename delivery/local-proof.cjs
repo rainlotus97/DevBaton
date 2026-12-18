@@ -19,6 +19,18 @@ function readProof(config,run,sourceId,caseId) {
   return {caseId,sourceId,sha:proof.sha,rows:proof.rows,digest:revisionFor(proof)};
 }
 
+// Older reporters emit a SKIP row for every nonmatching sibling. Accept
+// exactly one executed test, identified by name rather than its TAP number.
+function requirePassingTest(output,name){
+  const lines=output.split(/\r?\n/);
+  const results=lines.filter(line=>/^(not )?ok \d+ - /.test(line));
+  const passed=results.filter(line=>! / # (SKIP|TODO)\b/i.test(line));
+  requireThat(passed.length===1 && passed[0].replace(/^ok \d+ - /,'')===name &&
+    !results.some(line=>line.startsWith('not ok ')) &&
+    ['pass 1','fail 0','cancelled 0','todo 0','skipped '+(results.length-1)].every(s=>lines.includes('# '+s)),
+    '未得到唯一有效通过结果');
+}
+
 function collect(config,runId,caseId,sha,files) {
   requireThat(SHA.test(sha) && files.length && files.length<=8,'请指定完整提交和测试文件及用例名');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-proof-'));
@@ -51,8 +63,7 @@ function collect(config,runId,caseId,sha,files) {
       const pattern='^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$';
       const output=execFileSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+pattern,file],
         {cwd:root,timeout:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
-      requireThat(output.includes('\nok 1 - '+name+'\n') && /^# pass 1$/m.test(output) &&
-        ['fail','cancelled','skipped','todo'].every(k=>output.includes('# '+k+' 0\n')),'未得到唯一有效通过结果');
+      requirePassingTest(output,name);
       const observations=output.split('\n').filter(s=>s.startsWith('# observation ')).map(s=>s.slice(14,514)).slice(0,10);
       return {file,external,observations,id:name,status:'PASS',assertions,report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};
     });
@@ -68,4 +79,4 @@ if(require.main===module){
   const [file,runId,caseId,sha,...files]=process.argv.slice(2);
   console.log(collect(JSON.parse(fs.readFileSync(file,'utf8')),runId,caseId,sha,files));
 }
-module.exports={readProof};
+module.exports={readProof,requirePassingTest};

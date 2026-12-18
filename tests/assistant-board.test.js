@@ -95,3 +95,14 @@ test('board protects frozen settings, session ownership and serial task groups',
   assert.equal(run.units.b.execution.mode,'auto');
   assert.equal(require('../delivery/scheduling.cjs').eligible(run,tasks[1]),false);
 });
+
+test('proof requires the named passing test and accepts only unrelated filtered skips',()=>{
+  const {requirePassingTest}=require('../delivery/local-proof.cjs');
+  const output=['TAP version 13','ok 1 - another # SKIP filtered','ok 2 - live proof','1..2',
+    '# pass 1','# fail 0','# cancelled 0','# skipped 1','# todo 0'].join('\n');
+  requirePassingTest(output,'live proof');
+  assert.throws(()=>requirePassingTest(output,'another'));
+  assert.throws(()=>requirePassingTest(output.replace('ok 2','not ok 2'),'live proof'));
+  assert.throws(()=>requirePassingTest(output.replace('live proof','live proof # SKIP'),'live proof'));
+  assert.throws(()=>requirePassingTest(output.replace('pass 1','pass 0'),'live proof'));
+});
