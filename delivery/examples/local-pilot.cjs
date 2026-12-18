@@ -22,7 +22,7 @@ async function pilot({ port = '4180', agent = 'demo', board = false }) {
   await git(repo, ['add', '.']);
   await git(repo, ['commit', '-m', 'Seed alert settings pilot']);
   const baseSha = await git(repo, ['rev-parse', 'HEAD']);
-  const { evolved } = drafts(baseSha);
+  const { evolved } = drafts(baseSha,{probeConflict:agent==='demo'});
   const controlled = agent === 'demo';
   if (!controlled) {
     evolved.tasks[0].paths = ['host.cjs'];

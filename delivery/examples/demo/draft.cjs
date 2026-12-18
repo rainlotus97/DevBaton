@@ -3,7 +3,7 @@ const { VERSION } = require('../../protocol.cjs');
 const operation = { decision: 'change', operations: ['getSettings', 'saveSettings'], enums: ['AlertMode'] };
 const ui = { kind: 'modify_page', route: '/' };
 
-function drafts(baseSha) {
+function drafts(baseSha, {probeConflict=false}={}) {
   const original = {
     version: VERSION, project: 'alert-settings-demo', platform: 'web', baseSha, title: '告警设置：保存模式',
     openapi: {
@@ -40,13 +40,22 @@ function drafts(baseSha) {
     api: operation, ui, cases: ['stale-save-protected']
   });
   evolved.cases.push({ ...structuredClone(require('./page-cases.json').cases[1]), check: 'functional', owner: 'settings' });
+  if (probeConflict) {
+    // A UI text mismatch alone is disputed, so it must not auto-dispatch a
+    // developer. The intentionally broken simulator also violates the API
+    // contract. Check it independently before the UI and keep both checks.
+    const conflict = evolved.cases.find(row=>row.id==='stale-save-protected');
+    const reject = conflict.steps.find(step=>step.action==='response' && step.status===409);
+    const select = conflict.steps.findIndex(step=>step.action==='select');
+    conflict.steps.splice(select,0,structuredClone(reject));
+  }
   evolved.tasks[0].title = '实现版本校验和页面冲突提示';
   evolved.tasks[0].behaviors.push('reject-stale-save');
   return { original, evolved };
 }
 
 function exampleTasks(baseSha) {
-  const { evolved } = drafts(baseSha);
+  const { evolved } = drafts(baseSha,{probeConflict:true});
   evolved.title = '多任务演练 · 操作指南与保存冲突保护';
   evolved.tasks[0].behaviors = ['reject-stale-save'];
   evolved.tasks[0].execution = { mode: 'manual' };
