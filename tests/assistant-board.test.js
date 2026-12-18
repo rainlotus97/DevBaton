@@ -46,6 +46,52 @@ test('review supplies complete small patches and never presents truncated or unr
   history.supplements=[{sha:candidateSha}];
   history.previousNotes=['proof missing'];
   assert.equal((await reviewPacket(dir,request)).mode,'evidence');
-  request.candidateSha=commit('A'.repeat(60000));
+  request.candidateSha=commit('A'.repeat(70000));
   assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+});
+
+test('assistant requires explicit invocation, snapshots the planner and accounts once without storing the question',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const config={project:'sample',platform:'web',modelRoles:require('../delivery/model-policy.cjs').defaultRoles()};
+  const ask=require('../delivery/workbench.cjs').assistant(config,db);
+  const calls=[];
+  let finish;
+  t.mock.method(require('../delivery/worker.cjs'),'invokeAgent',async (turn,name,prompt,opts)=>{
+    calls.push({turn,name,prompt,opts});
+    await new Promise(resolve=>{finish=resolve});
+    return {code:0,message:'answer',context:{provider:'codex',model:'example',promptBytes:600,tokens:{input:1200,output:50,cacheRead:300}}};
+  });
+  const args={question:'private question',confirmed:true};
+  await assert.rejects(ask({...args,confirmed:false},[]),/确认/);
+  await assert.rejects(ask({...args,question:'x'.repeat(801)},[]),/800/);
+  const pending=ask(args,[{title:'task',reason:'waiting',raw:'never include this'}]);
+  await assert.rejects(ask(args,[]),/正在回答/);
+  finish();
+  const result=await pending;
+  assert.equal(result.usage.total,1250);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].opts.readOnly,true);
+  assert.equal(calls[0].opts.role,'planner');
+  assert.equal(calls[0].name,config.modelRoles.planner.provider);
+  assert.equal(fs.existsSync(calls[0].opts.cwd),false);
+  assert.doesNotMatch(calls[0].prompt,/never include this/);
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM assistant_usage').all()),/private question/);
+});
+
+test('board protects frozen settings, session ownership and serial task groups',()=>{
+  const {cards,release}=require('../delivery/workbench.cjs');
+  const tasks=[{id:'a',title:'first'},{id:'b',title:'second',dependsOn:['a']}];
+  const run={project:'p',id:'r',settings:'s',phase:'develop',baseline:{tasks},jobs:{},
+    units:Object.fromEntries(tasks.map(t=>[t.id,{state:'READY',execution:{mode:'manual'}}])),
+    pool:{groups:[{ids:['a','b']}]}};
+  const [a,b]=cards(run,'s');
+  assert.equal(b.ready,false);
+  const key={revision:a.revision,unitId:'a'};
+  assert.throws(()=>release(run,'different',key));
+  assert.throws(()=>release({...run,sessionMode:true},'s',key));
+  assert.throws(()=>release({...run,id:'other'},'s',key));
+  assert.deepEqual(release(run,'s',key),['a','b']);
+  assert.equal(run.units.b.execution.mode,'auto');
+  assert.equal(require('../delivery/scheduling.cjs').eligible(run,tasks[1]),false);
 });

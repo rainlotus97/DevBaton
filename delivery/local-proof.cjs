@@ -35,6 +35,14 @@ function collect(config,runId,caseId,sha,files) {
       const [file,...parts]=spec.split(':');
       const name=parts.join(':');
       requireThat(/^tests\/[\w.-]+\.test\.js$/.test(file) && name && name.length<200,'请使用 tests/name.test.js:测试名');
+      const external=file.startsWith('tests/proof-');
+      if(external){
+        const dest=path.join(root,file);
+        requireThat(fs.lstatSync(path.dirname(dest)).isDirectory(),'测试目录不能为链接');
+        const src=path.resolve(__dirname,'..',file);
+        if(fs.existsSync(dest))requireThat(fs.lstatSync(dest).isFile() && fs.readFileSync(src).equals(fs.readFileSync(dest)),'候选已包含不同版本的核证脚本');
+        else fs.copyFileSync(src,dest,fs.constants.COPYFILE_EXCL);
+      }
       const content=fs.readFileSync(path.join(root,file),'utf8');
       const block=content.split(/^test\(/m).slice(1).find(s=>s.startsWith("'"+name+"'") || s.startsWith('"'+name+'"'));
       requireThat(block,'未找到指定测试 '+name);
@@ -42,10 +50,11 @@ function collect(config,runId,caseId,sha,files) {
       requireThat(assertions.length,'未找到明确断言');
       const pattern='^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$';
       const output=execFileSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+pattern,file],
-        {cwd:root,timeout:120000,encoding:'utf8',env:{...process.env,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
+        {cwd:root,timeout:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
       requireThat(output.includes('\nok 1 - '+name+'\n') && /^# pass 1$/m.test(output) &&
         ['fail','cancelled','skipped','todo'].every(k=>output.includes('# '+k+' 0\n')),'未得到唯一有效通过结果');
-      return {file,id:name,status:'PASS',assertions,report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};
+      const observations=output.split('\n').filter(s=>s.startsWith('# observation ')).map(s=>s.slice(14,514)).slice(0,10);
+      return {file,external,observations,id:name,status:'PASS',assertions,report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};
     });
     const bytes=Buffer.from(json({project:config.project,platform:config.platform,runId,caseId,sha,rows}));
     const folder=path.join(config.state,'review-receipts');

@@ -146,7 +146,7 @@ class Client {
     if (!notification) packet.id = ++this.seq;
     const response = await fetch(this.endpoint, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(
-        ['create_brief','brief_turn'].includes(params?.name) ? 300000 :
+        ['create_brief','brief_turn','assistant_query'].includes(params?.name) ? 300000 :
         ['start_preview','inbox_add','inbox_preview','search_brief_resources','import_component',
           'validate_draft','approve_and_start'].includes(params?.name) ? 60000 : 10000),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',

@@ -1139,8 +1139,27 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   }
 
   const planning = require('./planning.cjs').planningTools(db, config, artifacts, { importComponent, service, verifyComponents, inbox:local });
+  const workbench = require('./workbench.cjs');
+  const ask = workbench.assistant(config,db);
+  function board() {
+    const settings=settingsFor(config);
+    const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all();
+    return rows.flatMap(row=>workbench.cards(JSON.parse(row.data),settings));
+  }
   const tools = {
     ...planning.tools, ...local.tools,
+    task_board: tool('List approved tasks or explicitly release one ready manual task group.',
+      object({action:{type:'string',enum:['list','start']},runId:string,unitId:string,revision:string},['action']),
+      args=>{
+        if(args.action==='list')return {cards:board()};
+        requireThat(args.action==='start','未知看板操作');
+        const run=load(args.runId);
+        const units=workbench.release(run,settingsFor(config),args);
+        save(run,'TASK_SCHEDULED',{unitId:args.unitId,units,mode:'auto',source:'board'});
+        return {queued:true,units};
+      }),
+    assistant_query: tool('Ask the configured read-only planner once. Requires an explicit user request.',
+      object({question:string,confirmed:{type:'boolean'}},['question','confirmed']),args=>ask(args,board())),
     project_info: tool('Inspect project, HEAD, check modes, agent profiles, budget and destination.', object({identityOnly:{type:'boolean'}}), async ({identityOnly}={}) => {
       const info = projectInfo(config);
       if(identityOnly)return {project:info.project,platform:info.platform,profile:info.profile,workspaceKey:workspaceKey(config)};

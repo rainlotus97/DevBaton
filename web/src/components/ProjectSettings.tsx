@@ -55,9 +55,9 @@ export function ProjectSettings({project,deps,onClose}:Props){
       <button type="button" disabled={busy} onClick={onClose}>{saved?'完成':'取消'}</button>
       {!saved&&<button type="button" className="primary" disabled={busy||!data} onClick={()=>preview(undefined,text,true)}>保存更改</button>}</>}>
     {!v?(message?<p>{message}</p>:<PageLoading/>):<fieldset className="db-settings" disabled={busy||saved}>
-      {deps.openModels&&<div className="db-setting-link"><span>{bi('角色模型 · 下次 CLI 运行生效','Role models · next CLI run')}
+      {deps.openModels&&<div className="db-setting-link"><span>{bi('主 Agent 用于助手问答和需求规划。已启动任务保留原模型。','The lead agent handles questions and planning. Existing runs keep their models.')}
           {(['planner','developer','qa','review'] as const).map((role,i)=>modelLabel(role) &&
-            <small key={role} className="db-model-note">{bi(['规划','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}</span>
+            <small key={role} className="db-model-note">{bi(['主 Agent','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}</span>
         <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">
         <label>工作流预设<select data-testid="workflow.preset" value={v.preset} onChange={e=>preview({preset:e.target.value})}>

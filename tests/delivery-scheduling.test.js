@@ -280,3 +280,26 @@ test('component checks precede integration and proved blocks need a case-bound w
   assert.notEqual(again.acceptance.acceptanceKey,args.acceptanceKey);
   assert.throws(()=>s.call('accept_candidate',{...args,waiveBlocks:true}),/Stale/);
 });
+
+test('board releases approved manual units exactly once and rechecks the graph at click time',async t=>{
+  const draft=request(manual,manual,scheduled('2099-01-01T00:00Z'),skip);
+  draft.tasks[1].dependsOn=['unit0'];
+  const s=await simulate(t,draft);
+  const list=()=>s.call('task_board',{action:'list'}).cards;
+  const start=card=>s.call('task_board',{action:'start',unitId:card.id,revision:card.revision});
+  const [first,next,future]=list();
+  assert.deepEqual(list().map(c=>c.ready),[true,false,false]);
+  for(const card of [next,future,{...first,revision:'stale'}])assert.throws(()=>start(card),/任务状态/);
+  s.call('pause_run');
+  assert.throws(()=>start(first),/任务状态/);
+  s.call('resume_run');
+  assert.deepEqual(start(list()[0]).units,['unit0']);
+  assert.throws(()=>start(first),/任务状态/);
+  s.restart();
+  await s.ticks(4);
+  assert.deepEqual(s.calls.map(c=>c.request.task.id),['unit0']);
+  assert.equal(list()[1].ready,true);
+  start(list()[1]);
+  await s.ticks(4);
+  assert.deepEqual(s.calls.map(c=>c.request.task.id),['unit0','unit1']);
+});

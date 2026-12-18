@@ -24,7 +24,19 @@ async function start(port,selection='ab,cf,e'){
     testChecks:['build','functional'],caseChecks:['functional'],checkModes:{build:'command',functional:'web'},
     defaultAgent:'dev',developmentAgents:['dev','D'],reviewAgent:'review',qaAgent:'qa',qaAgents:['qa'],reviewAgents:['review'],
     policy:{concurrency:2,maxAttempts:32,maxRepairs:3,maxMinutes:90,fallbackAgents:[]}};
+  // Use the production eligibility and release rules, keeping the pilot queue
+  // in memory. No real worker, repository or credentials in a browser fixture.
+  const board=require('../workbench.cjs');
+  const example={project,id:'preview',phase:'develop',settings:'preview',jobs:{},baseline:{
+    title:'示例 · 组件交付',tasks:[{id:'demo',title:'实现告警卡片'},{id:'dependent',title:'接入告警数据',dependsOn:['demo']}]},
+    units:Object.fromEntries(['demo','dependent'].map(id=>[id,{state:'READY',execution:{mode:'manual'}}]))};
   const handlers={
+    task_board:args=>{
+      if(args.action==='list')return {cards:board.cards(example,'preview'),preview:true};
+      if(args.action!=='start'||args.runId!==example.id)throw Error('无效的演示任务');
+      const units=board.release(example,'preview',args);
+      return {queued:true,units,preview:true};
+    },
     project_info:()=>info, list_runs:()=>({runs:Object.values(runs)}),
     run_status:({runId})=>{if(!Object.hasOwn(runs,runId))throw Error('未知场景');return Object.values(loaded).find(f=>Object.hasOwn(f.runs||{},runId))?.runs[runId] || runs[runId]},
     list_components:()=>({bundles:[]}), list_drafts:()=>({drafts:[]}),list_briefs:()=>({briefs:[],planners:[]}),

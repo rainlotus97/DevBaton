@@ -43,7 +43,7 @@ async function reviewPacket(directory, request, signal) {
   const ancestor=async (a,b)=>SHA.test(a) && (await runProcess('git',['merge-base','--is-ancestor',a,b],{cwd:directory,signal})).code===0;
   const incremental=previous!==request.candidateSha && await ancestor(previous,request.candidateSha) && await ancestor(request.baseSha,previous);
   const start=incremental?previous:request.baseSha;
-  const limit=48*1024;
+  const limit=64*1024;
   const patch=await runProcess('git',['diff','--no-color','--no-ext-diff','--no-textconv','--unified=2',start,request.candidateSha],
     {cwd:directory,signal,maxCapture:limit+1});
   if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout))

@@ -1,3 +1,4 @@
+import {WorkbenchActions} from '../components/WorkbenchActions';
 import {useRoleModels} from '../lib/roleModels';
 import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -297,10 +298,13 @@ export const HomeView: React.FC<HomeViewProps> = ({ project, deps, renderNonce, 
           onSaved={() => deps.refresh()}
         />
   );
-  const workflowSettings=!inbox && <>
+  const workflowSettings=<>
+    <WorkbenchActions project={project} deps={deps} settings={()=>setSettings(true)}/>
+    {!inbox && <>
     {isEmpty && !project.preview && <button className="subtle" type="button" onClick={()=>setReleaseModalOpen(true)}>{bi('发布配置','Release settings')}</button>}
     <button className="subtle" type="button" onClick={()=>setSettings(true)}>{bi('项目设置','Project settings')}</button>
     {settings&&<ProjectSettings project={project} deps={deps} onClose={()=>setSettings(false)}/>}
+    </>}
   </>;
   const actions=deps.$('homeConnectRepo')?.parentElement;
   const projectMenu=actions?createPortal(workflowSettings,actions):workflowSettings;

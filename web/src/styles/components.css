@@ -1221,3 +1221,20 @@ dialog.db-replay[open] {
 .db-proof .wb-actions { margin-top:10px; flex-wrap:wrap; }
 .db-proof select { max-width:min(320px,100%); width:auto; text-overflow:ellipsis; }
 .db-proof small { overflow-wrap:anywhere; }
+
+.db-modal-panel:has(.db-task-lanes) {width:min(1020px,100%)}
+.db-task-lanes {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.db-task-lanes section,.db-guide {background:var(--db-surface-subtle);border-radius:12px;padding:14px}
+.db-task-lanes h4 {margin:0 0 12px;font-size:14px}
+.db-task-lanes article,.db-guide,.db-ask {display:grid;gap:10px;overflow-wrap:anywhere}
+.db-task-lanes article {grid-template-columns:minmax(0,1fr);background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:14px;margin-top:10px}
+.db-task-lanes [role=status] {color:var(--db-blue-fg);font-size:13px}
+.db-task-lanes small,.db-guide small,.db-ask small {color:var(--muted);font-size:12px}
+.db-guide-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.db-guide-actions [aria-pressed=true] {background:var(--db-blue-bg);color:var(--db-blue-fg);border-color:var(--db-blue-border)}
+.db-guide,.db-ask {margin-top:16px;padding:18px}
+.db-guide p {margin:0;line-height:1.65;white-space:pre-wrap}
+.db-ask {border-top:1px solid var(--line);padding:16px 0 0}
+.db-ask textarea {width:100%;resize:vertical}
+.db-ask .db-guide-actions {justify-content:space-between}
+@media(max-width:760px){.db-task-lanes {grid-template-columns:1fr}}

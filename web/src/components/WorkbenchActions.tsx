@@ -1,0 +1,137 @@
+import React,{useEffect,useState} from 'react';
+import {createPortal} from 'react-dom';
+import type {Project,WorkbenchViewDeps} from '../types';
+import {DetailModal,PageLoading} from './DetailModal';
+import {useRoleModels} from '../lib/roleModels';
+import {bi} from '../lib/i18n';
+
+type Props={project:Project;deps:WorkbenchViewDeps;settings:()=>void};
+type Card={runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
+  lane:string;base:string;ready:boolean;state:string;reason:string;revision:string};
+type Board={cards:Card[];preview?:boolean};
+type Answer={usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number}};
+const identity=(c:Card)=>c.runId+'/'+c.id;
+const lane=(card:Card)=>card.lane==='ready'?0:card.lane==='waiting'?1:2;
+
+function BoardView({project,deps,close}:Props & {close:()=>void}) {
+  const [data,setData]=useState<Board>();
+  const [busy,setBusy]=useState('');
+  const [message,setMessage]=useState('');
+  const [released,setReleased]=useState<string[]>([]);
+  const [version,refresh]=useState(0);
+  useEffect(()=>{
+    let current=true;
+    deps.wf.invoke(project.id,'task_board',{action:'list'}).then(result=>{
+      if(current)setData(result);
+    }).catch(error=>{if(current)setMessage(error.message)});
+    return ()=>{current=false};
+  },[project.id,deps,version]);
+  async function start(card:Card){
+    if(!card.ready||busy)return;
+    setBusy(identity(card));setMessage('');
+    try{
+      const result=await deps.wf.invoke(project.id,'task_board',{action:'start',unitId:card.id,runId:card.runId,revision:card.revision});
+      if(!result.queued)throw Error('尚未进入执行队列，请刷新看板');
+      setReleased(prev=>prev.concat(result.units.map((id:string)=>card.runId+'/'+id)));
+      refresh(v=>v+1);
+    }catch(e){setMessage((e as Error).message);refresh(v=>v+1)}
+    finally{setBusy('')}
+  }
+  function plan(card?:Card){
+    if(card)deps.store.state.planSelection={kind:'run',id:card.runId};
+    close();deps.go('plan',project.id);
+  }
+  return <DetailModal open onClose={close} title={bi('任务看板','Task board')}
+    subtitle={project.label+' · '+(data?.preview?'演示队列，不会启动真实 Agent':'开发阶段 · 已批准的任务')}
+    footer={<><button type="button" className="subtle" disabled={!!busy} onClick={()=>{setReleased([]);setMessage('');refresh(v=>v+1)}}>刷新看板</button>
+      <button type="button" onClick={()=>plan()}>任务编排 →</button></>}>
+    {message&&<p role="alert">{message}</p>}
+    {!data&&!message&&<PageLoading/>}
+    {data&&!data.cards.length&&<section className="db-guide"><strong>暂无开发中的任务</strong>
+      <p>在任务编排中批准草案，将需要逐项启动的任务选为手动执行。自动任务会按依赖直接排队。</p>
+      <button type="button" onClick={()=>{close();deps.go('brief',project.id)}}>发起需求讨论</button></section>}
+    {!!data?.cards.length&&<>
+      <p className="wb-sub">开始后由执行器按并发上限派发，可能产生模型用量。串行组按依赖顺序执行。</p>
+      <div className="db-task-lanes">{['可以开始','等待条件','已派发与完成'].map((name,i)=>{
+        const cards=data.cards.filter(c=>(released.includes(identity(c))?2:lane(c))===i);
+        return <section key={name}><h4>{name} · {cards.length}</h4>
+          {cards.map(card=>{
+            const key=identity(card),sent=released.includes(key);
+            return <article key={key}>
+              <small>{card.plan}{card.base&&' · '+card.base}</small>
+              <strong>{card.title}</strong>
+              <small>{card.agent||'项目执行器'}{card.units.length>1?' · 同组 '+card.units.join('、'):''}</small>
+              <span role="status" data-testid={'board.result.'+card.id}>{sent?(data.preview?'已派发':'已进入执行队列'):card.reason||'已就绪'}</span>
+              <div className="db-guide-actions">
+                {i!==2&&<button type="button" className="primary" data-testid={'board.start.'+card.id}
+                  disabled={!!busy||!card.ready||sent} onClick={()=>start(card)}>
+                  {busy===key?'派发中…':card.units.length>1?'开始整组 · '+card.units.length:'开始'}</button>}
+                {!data.preview&&<button type="button" className="subtle" onClick={()=>plan(card)}>查看进度</button>}
+              </div>
+            </article>})}
+        </section>
+      })}</div>
+    </>}
+  </DetailModal>
+}
+
+function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;board:()=>void}) {
+  const [topic,setTopic]=useState('start');
+  const [question,setQuestion]=useState('');
+  const [answer,setAnswer]=useState<Answer>();
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const model=useRoleModels(project.id,deps)('planner');
+  const local=project.profile==='inbox';
+  const topics=[
+    {id:'start',name:'如何开始',text:local?'先保存任务和设计稿。接入本地仓库时核对迁移预览，确认后复制资料并保留原件。':'在需求讨论中选择资料，确认范围并采纳草案。到任务编排校验、批准，再从看板启动已就绪的手动任务。'},
+    {id:'setup',name:'接入与配置',text:local?'从目录绑定接入本机 Git 仓库，核对迁移数量和目标项目。': '当前项目已接入执行器。本地开发和验收无需 GitHub 授权。要提交 PR，在发布配置中核对远端和目标分支，预检权限。主 Agent 在项目设置的「Agent 与模型」中选择。'},
+    {id:'tests',name:'测试与复跑',text:'在测试中心选择已保存的自动化用例，核对当前版本和环境后复跑。固定脚本直接操作应用，不调用模型。独立 QA 和评审另计用量。失败时先检查步骤截图、定位和实际断言。'}
+  ];
+  const selected=topics.find(t=>t.id===topic)!;
+  async function ask(){
+    if(busy||!question.trim())return;
+    setError('');setBusy(true);setAnswer(undefined);
+    try{setAnswer(await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true},70000))}
+    catch(e){setError((e as Error).message)}
+    finally{setBusy(false)}
+  }
+  return <DetailModal open onClose={close} title={bi('项目助手','Project assistant')} subtitle={project.label}>
+    <div className="db-guide-actions">{topics.map(t=><button type="button" key={t.id} aria-pressed={topic===t.id}
+      data-testid={'assistant.'+t.id} onClick={()=>setTopic(t.id)}>{t.name}</button>)}</div>
+    <section className="db-guide">
+      <small data-testid="assistant.cost">本地规则 · 不调用模型</small>
+      <strong data-testid="assistant.heading">{selected.name}</strong>
+      <p>{selected.text}</p>
+      <div className="db-guide-actions">
+        {topic==='setup'&&deps.openBindings&&<button type="button" onClick={()=>{close();deps.openBindings?.()}}>目录绑定</button>}
+        {!local&&topic==='setup'&&<button type="button" onClick={()=>{close();settings()}}>项目设置</button>}
+        {!local&&topic==='tests'&&<button type="button" onClick={()=>{close();deps.go('tests',project.id)}}>打开测试中心</button>}
+        {topic==='start'&&<button type="button" onClick={()=>{close();deps.go('brief',project.id)}}>新需求讨论</button>}
+        {!local&&topic==='start'&&<button type="button" onClick={board}>查看任务看板</button>}
+      </div>
+    </section>
+    {!local&&!project.preview&&<section className="db-ask">
+      <label htmlFor="lead-question">询问主 Agent · {model||'项目规划模型'}</label>
+      <textarea id="lead-question" data-testid="assistant.question" rows={3} maxLength={800} disabled={busy}
+        placeholder="例如，哪些任务还在等前置条件？" value={question} onChange={e=>setQuestion(e.target.value)}/>
+      <div className="db-guide-actions"><small>单次只读问答 · 发送问题与当前项目摘要，消耗 Token</small>
+        <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!question.trim()} onClick={ask}>{busy?'回答中…':'发送给主 Agent'}</button></div>
+      {error&&<p role="alert">{error}</p>}
+      {answer&&<div className="db-guide" data-testid="assistant.answer" role="status"><p>{answer.answer}</p>
+        <small>{answer.provider} {answer.model} · {answer.tokens?((answer.tokens.input||0)+(answer.tokens.output||0)).toLocaleString()+' Token':'用量未上报'}</small>
+        {answer.usage&&<small>本项目助手累计 {answer.usage.calls} 次 · 已上报 {(answer.usage.total??0).toLocaleString()} Token · 未上报 {answer.usage.unknown} 次</small>}</div>}
+    </section>}
+  </DetailModal>
+}
+
+export function WorkbenchActions(props:Props){
+  const [panel,setPanel]=useState('');
+  const close=()=>setPanel('');
+  const board=()=>setPanel('board');
+  return <>
+    <button type="button" className="subtle" data-testid="assistant.open" onClick={()=>setPanel('assistant')}>{bi('项目助手','Assistant')}</button>
+    {props.project.profile!=='inbox'&&<button type="button" data-testid="board.open" onClick={board}>{bi('任务看板','Task board')}</button>}
+    {panel&&createPortal(panel==='board'?<BoardView {...props} close={close}/>:<Assistant {...props} board={board} close={close}/>,document.body)}
+  </>;
+}
