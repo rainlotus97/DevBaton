@@ -47,7 +47,7 @@ function documents(draft,dir){
 }
 async function main([cmd,file,...options]){
   switch(cmd){
-    case 'info':return {version,rules:risks.version,commands:['design','plan','inspect','verify','visual','board','run']};
+    case 'info':return {version,rules:risks.version,commands:['design','plan','inspect','verify','visual','board','run','soak']};
     case 'design':{
       const bytes=load(file);
       if(/\.svg$/i.test(file))return {source:hash(bytes),...await require('./design-inspect.cjs').inspect([file,...options])};
@@ -72,6 +72,12 @@ async function main([cmd,file,...options]){
       const {status,summary,metrics}=require('../delivery/verify/visual-gate.cjs').runBuiltinVisualGate({
         ...spec,artifacts:undefined,truthPng:load(file),actualPng:load(actual),outputDir});
       return {status,summary,metrics};
+    }
+    case 'soak':{
+      const config=require('../delivery/server.cjs').parseConfig(file);
+      require('../delivery/jobs.cjs').protectEnvironment(config);
+      const [suite,rounds,dir]=options;
+      return require('../delivery/verify/endurance.cjs').run(config,json(suite),Number(rounds),dir,AbortSignal.timeout(86400000));
     }
     case 'run':return require('../delivery/page-ci.cjs').verify(file);
     case 'board':return require('../delivery/verify/board.cjs').run(file,options[0]==='--run');

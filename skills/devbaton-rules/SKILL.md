@@ -32,3 +32,5 @@ Git 项目有多个任务时，先由主会话选定必要文件及用途，再�
 - `plan plan.json new-directory` 在明确需要两份文档时校验详设、风险和用例，导出 Story、IR/SR 表格与自动化库。用 `verify new-directory/manifest.json` 核对文件完整性。导出不表示已确认。
 - `inspect page-cases.json` 检查步骤。仅用已信任的本地项目配置执行 `run project.json`，不带参数只测内置示例。结果与截图在 reports/page-cases。已有自动化直接复跑。
 - `visual design.png actual.png report [comparison.json]` 比较真实截图。不同状态分别采集，记录条件和结构断言。设备用 `board local.json` 探测，已授权时加 `--run`。
+
+长稳只使用可信测试副本，准备可重复的起始状态和明确的末步断言。执行 `soak project.json page-cases.json 20 new-report-directory`。Web 服务保持运行，每例新建浏览器上下文。按轮查看 samples.ndjson 和首错前后证据，不用长稳结论替代正式验收。

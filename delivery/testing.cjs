@@ -197,7 +197,7 @@ async function webCases(spec, cases, context, artifacts) {
   context.signal.addEventListener('abort', cancel, { once: true });
   let stopped;
   const probe = require('./pilot-evidence.cjs').probe(spec,context);
-  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: 600000 }, { port: origin.port })
+  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: context.endurance?86400000:600000 }, { port: origin.port })
     .then(value => { stopped = brief(value.stderr || 'Web process exited', 400); }).catch(error => { stopped = error.message; });
   let browser;
   function url(relative) {
@@ -221,7 +221,11 @@ async function webCases(spec, cases, context, artifacts) {
     if (!browser) throw failure;
     const reports = [];
     let screenshotAttempts = 0;
-    for (const test of cases.map(normalized)) {
+    const normalizedCases=cases.map(normalized);
+    for(let iteration=1;iteration<=(context.endurance?.rounds??1);iteration++){
+    reports.length=0;
+    for (const test of normalizedCases) {
+      const started=Date.now();
       const timeout = spec.stepTimeoutMs ?? 5000;
       const record = caseRecord(test, 'web/steps', artifacts);
       const clients = new Map(), network = [];
@@ -326,6 +330,10 @@ async function webCases(spec, cases, context, artifacts) {
           } catch {report.observer={failed:true};}
           finally {await observer.close();}
         }
+        if(context.endurance){
+          report.durationMs=Date.now()-started;
+          report.heap=await page.evaluate(()=>performance.memory?.usedJSHeapSize).catch(()=>undefined);
+        }
         reports.push(report);
       } catch (error) {
         if (stopped || !current || !browser.isConnected() || page.isClosed() || context.signal.aborted ||
@@ -339,6 +347,11 @@ async function webCases(spec, cases, context, artifacts) {
         if (screenshotAttempts++ < 2 && row.frame != null) row.screenshot = row.frames[row.frame];
         reports.push(row);
       } finally { await Promise.all([...clients.values()].map(client => client.close())); }
+    }
+    if(context.endurance){
+      await context.endurance.onRound(iteration,reports.slice());
+      if(reports.some(r=>r.status!=='PASS'))break;
+    }
     }
     requireThat(!stopped, stopped);
     const status = ['FAIL','NOT_RUN'].find(status => reports.some(row => row.status === status)) || 'PASS';
