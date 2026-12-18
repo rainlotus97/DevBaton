@@ -42,6 +42,20 @@ function inspectControl(nodes, action) {
   const enabled = !node.matches(':disabled') && !node.closest('[aria-disabled=true],[inert]');
   const control = { unique: true, visible: true, type: node.localName, role: node.getAttribute('role')?.slice(0,50),
     enabled, checked, selected };
+  // Opt-in, static public help text only. Collect in the assertion's DOM
+  // snapshot. Never infer success from associated text or read form values.
+  const ref=node.getAttribute('aria-describedby');
+  if(action==='text' && ref && /^[\w-]{1,96}$/.test(ref)){
+    const matches=document.querySelectorAll('#'+CSS.escape(ref));
+    const help=matches[0];
+    if(matches.length===1 && help.matches('p[data-public-description="true"],span[data-public-description="true"]') &&
+        !help.isContentEditable && !help.children.length && !help.closest('[aria-hidden=true],[aria-busy=true],[inert]') &&
+        help.checkVisibility({checkOpacity:true,checkVisibilityCSS:true,contentVisibilityAuto:true})){
+      const area=help.getBoundingClientRect();
+      if(area.width>0 && area.height>0 && area.bottom>0 && area.right>0 && area.top<innerHeight && area.left<innerWidth)
+        control.publicDescription=help.innerText.trim().slice(0,320);
+    }
+  }
   const detail = { control, path: location.pathname, bounds: [box.left, box.top, box.right, box.bottom] };
   if (action === 'text') return typeof node.innerText === 'string'
     ? { ...detail, value: node.innerText.trim().slice(0, 8193) } : { reason: '控件无可读文字' };

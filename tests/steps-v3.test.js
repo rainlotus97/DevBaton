@@ -135,7 +135,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
   const html = `<!doctype html><input type=checkbox data-testid=switch>
     <button disabled data-testid=disabled>Disabled</button>
     <div role=tab aria-selected=true data-testid=tab>Active</div>
-    <p data-testid=state></p><span data-testid=settled aria-busy=true>old</span><script>
+    <p data-testid=state aria-describedby="help"></p><p data-public-description="true" id="help">Visible public help</p><span data-testid=settled aria-busy=true>old</span><script>
     setTimeout(()=>{const el=document.querySelector('span');el.textContent='ready';el.ariaBusy='false'},400);
     const box = document.querySelector('input');
     box.checked = localStorage.off !== 'true';
@@ -162,6 +162,9 @@ test('Chromium performs real actions, fresh page persistence, second client and 
   assert.ok(row.frames.length >= 2 && row.frames.length < flow.steps.length);
   const trace = checkedTrace(flow, row, 'web', store, sha);
   assert.equal(trace.at(-1).client, 'secondary');
+  assert.equal(trace.at(-1).control.publicDescription,'Visible public help');
+  const prompt=require('../delivery/context.cjs').qaPrompt({platform:'web',cases:[flow]},[{check:'functional',cases:[row]}],store,'',true);
+  assert.match(prompt,/Visible public help/);
   assert.equal(trace.at(-1).frame, row.capture.initial);
   assert.equal(trace[0].control.checked, true);
   assert.equal(trace[1].control.checked, false);

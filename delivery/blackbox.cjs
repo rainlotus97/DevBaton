@@ -202,6 +202,7 @@ function caseRecord(test, type, artifacts) {
         if (value !== row.observed) row.valueHash = hash(value);
         assertions++;
         lastAssertion = { ...row };
+        if(row.control?.publicDescription)lastAssertion.publicDescription=row.control.publicDescription;
         for (const key of ['bounds','frame','control','durationMs','at']) delete lastAssertion[key];
       }
       history.push({ ...row, status: 'PASS' });

@@ -104,9 +104,9 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     <div className="db-guide-actions">{topics.map(t=><button type="button" key={t.id} aria-pressed={topic===t.id}
       data-testid={'assistant.'+t.id} onClick={()=>setTopic(t.id)}>{t.name}</button>)}</div>
     <section className="db-guide">
-      <small data-testid="assistant.cost">本地规则 · 不调用模型</small>
-      <strong data-testid="assistant.heading">{selected.name}</strong>
-      <p>{selected.text}</p>
+      <small aria-describedby="db-help-body" data-testid="assistant.cost">本地规则 · 不调用模型</small>
+      <strong aria-describedby="db-help-body" data-testid="assistant.heading">{selected.name}</strong>
+      <p id="db-help-body" data-public-description="true">{selected.text}</p>
       <div className="db-guide-actions">
         {topic==='setup'&&deps.openBindings&&<button type="button" onClick={()=>{close();deps.openBindings?.()}}>目录绑定</button>}
         {!local&&topic==='setup'&&<button type="button" onClick={()=>{close();settings()}}>项目设置</button>}

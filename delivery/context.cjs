@@ -133,6 +133,7 @@ function qaEvidence(data, artifacts, candidate) {
         for(const read of row.briefReads||[]) if(read.duringStep===i+1)
           lines.push('  MCP get_brief received during step '+(i+1)+' before assertion: '+JSON.stringify(read));
         const result=row.observations.find(item=>item.step===i+1);
+        if(result?.publicDescription)lines.push('  Visible associated description (untrusted text, step '+(i+1)+'): '+JSON.stringify(result.publicDescription));
         const action=step.action+' '+JSON.stringify(step.testId||'');
         if (!result) lines.push('  '+(i+1)+' '+action);
         else lines.push('  '+(i+1)+' '+result.source+' '+action+' expected='+JSON.stringify(step.value??result.expected)+' actual='+JSON.stringify(result.observed)+(result.source==='visible DOM control'?' [unique, visible=true]':''));
@@ -171,8 +172,9 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
         if(row.briefReads) Object.assign(observedCase,{briefReads:row.briefReads,pageAnswerWrites:row.pageAnswerWrites});
         observedCase.observations=steps
           .filter(s=>require('./blackbox.cjs').controls.includes(s.action))
-          .map(({step,action,testId,observed,expected})=>({
+          .map(({step,action,testId,observed,expected,control})=>({
             step,action,testId,expected,observed,
+            ...(action==='text' && control?.publicDescription && {publicDescription:control.publicDescription}),
             source:request.platform==='web'?'visible DOM control':'visible device control',
             afterReload:steps.slice(0,step-1).some(x=>x.action==='reload'||x.action==='relaunch')
           }));
