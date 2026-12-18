@@ -1,4 +1,5 @@
 const path = require('node:path');
+const { normalized, controls } = require('./blackbox.cjs');
 
 const clip = (value, size = 400) => typeof value === 'string' && value.length > size ? value.slice(0, size) + '…' : value;
 
@@ -34,8 +35,11 @@ function scopedAPI(api, behaviors = []) {
   return { openapi: api.openapi, paths, ...(Object.keys(components).length ? { components } : {}) };
 }
 
-function caseInfo({ id, expected, check, steps }) {
-  return { id, expected, check, steps };
+function caseContract({ id, expected, check, title, precondition, sr, type, priority, category }) {
+  return { id, expected, check, title, precondition, sr, type, priority, category };
+}
+function caseInfo(test) {
+  return { ...caseContract(test), steps: test.steps, stepsText: test.stepsText };
 }
 function behaviorInfo({ id, requirement, flow, edgeCases, cases, api, ui, architecture, codeDesign, flows }) {
   return {
@@ -127,7 +131,7 @@ function qaEvidence(data, artifacts, candidate) {
     for(const spec of functional) {
       const row=rows.find(r=>r.id===spec.id);
       if(!row || !spec.steps) return compact(data, artifacts, 'qa/input',{candidate});
-      lines.push(JSON.stringify(spec.id)+' '+JSON.stringify(spec.expected));
+      lines.push(JSON.stringify(caseContract(spec)));
       if(row.briefReads) lines.push('  brief_turn writes by this page: '+row.pageAnswerWrites);
       for(const [i,step] of spec.steps.entries()){
         for(const read of row.briefReads||[]) if(read.duringStep===i+1)
@@ -139,7 +143,7 @@ function qaEvidence(data, artifacts, candidate) {
           (step.client?' client='+JSON.stringify(step.client):'')+
           (http?' '+(step.method||'GET')+' expected='+JSON.stringify(http.expected)+' actual='+JSON.stringify(http.observed)+(http.fieldMatched?' fieldMatched=true':''):'');
         if (!result) lines.push('  '+(i+1)+' '+action);
-        else lines.push('  '+(i+1)+' '+result.source+' '+action+' expected='+JSON.stringify(step.value??result.expected)+' actual='+JSON.stringify(result.observed)+(result.source==='visible DOM control'?' [unique, visible=true]':''));
+        else lines.push('  '+(i+1)+' '+result.source+' '+action+' expected='+JSON.stringify(step.value??result.expected)+' actual='+JSON.stringify(result.observed)+(result.fullValueHashMatched?' [preview, fullValueHashMatched=true]':'')+(result.source==='visible DOM control'?' [unique, visible=true]':''));
       }
       if(row.supplement) lines.push('  Additional visible controls and isolated service telemetry: '+JSON.stringify(row.supplement));
       if(row.disclosure) lines.push('  After final toggle: '+JSON.stringify(row.disclosure));
@@ -153,10 +157,10 @@ function qaEvidence(data, artifacts, candidate) {
 }
 
 function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
-  const data = { cases: (request.cases || []).map(({ id, expected, check, steps }) => ({
-    id, expected, check,
-    steps: steps?.map(({ action, testId, value, method, client }) => ({
-      action, testId, method, client, value: require('./blackbox.cjs').controls.includes(action) && action!=='visible' ? clip(value, 160) : undefined
+  const data = { cases: (request.cases || []).map(test => ({
+    ...caseContract(test),
+    steps: test.steps && normalized(test).steps.map(({ action, testId, value, method, client }) => ({
+      action, testId, method, client, value: controls.includes(action) && action!=='visible' ? value : undefined
     }))
   })), checks: checks.map(checkInfo) };
   // Retain only checked UI assertions. Earlier visible results can be lost
@@ -169,6 +173,12 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
         const test=request.cases.find(t=>t.id===row.id);
         const steps=require('./blackbox.cjs').checkedTrace(test,row,request.platform,artifacts);
         const observedCase=summary.cases.find(c=>c.id===row.id);
+        const approved=data.cases.find(c=>c.id===row.id).steps;
+        const firstReload=new Map();
+        for(const [i,s] of approved.entries()) {
+          const client=s.client||'main';
+          if(['reload','relaunch'].includes(s.action) && !firstReload.has(client)) firstReload.set(client,i+1);
+        }
         if(row.supplement) observedCase.supplement=row.supplement;
         if(row.disclosure) observedCase.disclosure=row.disclosure;
         if(row.observer) observedCase.observer=row.observer;
@@ -182,12 +192,13 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
           }));
         if(responses.length) observedCase.responses=responses;
         observedCase.observations=steps
-          .filter(s=>require('./blackbox.cjs').controls.includes(s.action))
-          .map(({step,action,testId,observed,expected,control})=>({
+          .filter(s=>controls.includes(s.action))
+          .map(({step,action,testId,observed,expected,control,valueHash,client})=>({
             step,action,testId,expected,observed,
+            ...(valueHash && approved[step-1].value!==observed && {fullValueHashMatched:true}),
             ...(request.platform==='web' && control?.publicDescription && {publicDescription:control.publicDescription}),
             source:request.platform==='web'?'visible DOM control':'visible device control',
-            afterReload:steps.slice(0,step-1).some(x=>x.action==='reload'||x.action==='relaunch')
+            afterReload:(firstReload.get(client||'main')??Infinity)<step
           }));
       }
     }
@@ -220,8 +231,12 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
           panels:row.supplement.stageInspection.observations?.map(({clicked,rows})=>({clicked,rows}))}})
       }))}),
     required: request.behaviors?.map(behaviorInfo),
-    cases: request.cases?.map(({ id, expected, check, steps }) => ({ id, expected, check,
-      actions: steps?.slice(0,30).map(s=>[s.action,s.testId||s.target].filter(Boolean).join(' ')) })),
+    cases: request.cases?.map(test => ({ ...caseContract(test),
+      // Keep the final assertion even on long runs. Exclude inputs, URLs and request bodies.
+      actions: test.steps && normalized(test).steps.map(s => [
+        s.client, s.action, s.testId, s.action==='response' ? [s.method||'GET',s.status,s.field].filter(Boolean).join(' ') :
+          controls.includes(s.action) && s.action!=='visible' ? JSON.stringify(s.value) : undefined
+      ].filter(Boolean).join(' ')) })),
     baselineEvidence: (request.baselineEvidence || []).map(checkInfo), evidence: (request.evidence || []).map(checkInfo)
   }, artifacts, 'review/input', summary);
 }

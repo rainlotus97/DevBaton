@@ -993,14 +993,12 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       queue(run, 'test', null, { checks: expectedChecks(run), includeQA: run.requiredChecks.includes('qa'),
         qaAgent: run.qaAgent, cases: run.baseline.cases });
     } else if (run.phase === 'review') {
-      const lastFailedReview = run.stageAttempts?.findLast(s=>s.stage==='review' && s.status==='FAIL');
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
-          previousCandidateSha: lastFailedReview?.candidateSha,
+          ...require('./review.cjs').previousReview(run,run.reviewAgent || config.reviewAgent),
           ...(run.reviewSupplements?.length && {supplements:run.reviewSupplements.filter(r=>r.sha===run.candidateSha),
             previousNotes:run.previousReviewNotes}),
-          previousBlockers:feedback(lastFailedReview?.result)?.findings?.slice(0,20),
           observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
             .reverse().map(({seq,at,data})=>({seq,at,...JSON.parse(data)})),
           stages:run.stageAttempts.map(s=>({stage:s.stage,round:s.round,status:s.status,candidate:s.candidateSha})),

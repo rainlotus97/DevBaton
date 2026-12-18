@@ -28,7 +28,13 @@ function audit(row) {
     const onClient = s => (s.client || 'main') === client;
     const mutation = steps.findLastIndex(s => onClient(s) &&
       (['click','select','fill'].includes(s.action) || s.method === 'PATCH'));
-    if (mutation < 0) continue;
+    if (mutation < 0) {
+      const observed = steps.filter(s => onClient(s) && controls.includes(s.action));
+      if (observed.length && observed.every(s => s.action === 'visible')) {
+        add('VISIBILITY_ONLY','仅检查了控件可见性。若预期包含业务结果，请核对文字、值或选中状态。',steps.findIndex(s=>s===observed[0])+1);
+      }
+      continue;
+    }
     const after = steps.slice(mutation+1).filter(onClient);
     if (!after.some(s => controls.includes(s.action) && s.action !== 'visible')) {
       add('VISIBILITY_ONLY','操作后只验证可见性，无法证明业务状态变化。建议核对实际文字、值或选中状态。',mutation+1);
@@ -39,8 +45,15 @@ function audit(row) {
       add('PERSISTENCE','预期包含持久化，请在操作后刷新或重启，再核对保存的值。',mutation+1);
     }
   }
+  // A successful response on a different request cannot prove the expected failure.
+  for (const match of String(row.expected).matchAll(/\bHTTP\s*([1-5]\d\d)\b/gi)) {
+    if (!steps.some(s => s.action === 'response' && s.status === Number(match[1])) &&
+        !warnings.some(w => w.code==='HTTP_STATUS' && w.message.includes(match[1]))) {
+      add('HTTP_STATUS','预期中的 HTTP '+match[1]+' 缺少对应的响应状态断言。');
+    }
+  }
   for (const code of new Set(String(row.expected).match(/\b[A-Z][A-Z0-9]*_[A-Z0-9_]{1,63}\b/g)?.slice(0,10))) {
-    if (!steps.some(s => (s.action === 'text' || s.action === 'response') && String(s.value).includes(code))) {
+    if (!steps.some(s => (s.action === 'text' || s.action === 'response') && String(s.value).split(/[^A-Za-z0-9_]+/).includes(code))) {
       add('ERROR_CODE','预期中的 ' + code + ' 没有对应的文字或响应值断言。');
     }
   }

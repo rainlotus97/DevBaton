@@ -84,3 +84,14 @@ test('an independent regression is never labelled delivered',async t=>{
   assert.equal(runDisplayStatus({profile:'delivery',phase:'complete'}),'已交付');
   assert.equal(runDisplayStatus({testOnly:true,phase:'complete',closed:true}),'已终止归档');
 });
+
+test('script audit notices a visible-only navigation and missing HTTP result even without a click',()=>{
+  const steps=[{action:'go',path:'/account'},{action:'assertVisible',target:'form'}];
+  const row={id:'conflict',expected:'提交冲突返回 HTTP 409 和 STALE_VALUE',steps};
+  assert.deepEqual(audit(row).warnings.map(w=>w.code),['VISIBILITY_ONLY','HTTP_STATUS','ERROR_CODE']);
+  steps.push({action:'response',status:409,field:'code',value:'STALE_VALUE_OTHER'},
+    {action:'assertText',target:'status',expected:'未保存'});
+  assert.deepEqual(audit(row).warnings.map(w=>w.code),['ERROR_CODE']);
+  steps[2].value='STALE_VALUE';
+  assert.deepEqual(audit(row).warnings,[]);
+});

@@ -261,6 +261,22 @@ test('reviewInput and review pass incrementalDiff and re-review guidance when pr
   assert.match(prompt, /previousCandidateSha\.\.candidateSha/);
   assert.match(prompt, /Report ALL blocking defects across all changed files in one single response/);
   assert.match(prompt, /incrementalDiff/);
+
+  // A stale reviewer hint may name another branch. It must not narrow the scope.
+  await g('checkout','-b','unrelated',baseSha);
+  fs.writeFileSync(path.join(repo,'app.js'),'const v = 4;\n');
+  await g('commit','-am','other branch');
+  const unrelated = await g('rev-parse','HEAD');
+  await runReview({
+    version: VERSION, runId: 'run-1', project: 'proj', platform: 'web', revision: 'a'.repeat(64),
+    baseSha, candidateSha: currSha, requiredChecks: [], evidence: [], baselineEvidence: [],
+    behaviors: [], cases: [], deliveryHistory: { previousCandidateSha: unrelated,
+      previousBlockers:[{summary:'check the failure path'}] }, agent: 'reviewer'
+  }, { key: 'rev-2', signal: new AbortController().signal });
+  const full = fs.readFileSync(promptFile,'utf8');
+  assert.match(full,/Complete patch from/);
+  assert.match(full,/check the failure path/);
+  assert.doesNotMatch(full,/incrementalDiff|previousCandidateSha/);
 });
 
 test('worker preserves normal session resume across 3+ repairs without cutting off context', async t => {
@@ -385,4 +401,27 @@ test('testing and qa-report batch all failed QA cases in one pass', async t => {
   assert.equal(qa.status, 'FAIL');
   assert.deepEqual(qa.cases.map(c => c.id), ['c1', 'c3']);
   assert.match(qa.summary, /c1、c3/);
+});
+
+test('failed lint, missing receipt, incomplete review or changed plan cannot advance the review range',()=>{
+  const {previousReview}=require('../delivery/review.cjs');
+  const candidateSha='d'.repeat(40),revision='1'.repeat(64),platform='web';
+  const findings=Array.from({length:21},(_,i)=>({severity:'blocking',summary:'defect '+i}));
+  const result={status:'FAIL',findings};
+  const run={revision,platform,stageAttempts:[{stage:'review',status:'FAIL',candidateSha,result}]};
+  const read=()=>previousReview(run,'r');
+  assert.equal(read().previousCandidateSha,undefined);
+  result.check=evidence({revision,platform,candidateSha},'review','FAIL',{
+    agent:'r',findings,evidenceGaps:[],log:{type:'review/log',version:VERSION,sha256:'2'.repeat(64)},
+    context:{role:'review',mode:'fresh',resumed:false,resumeRequested:false,promptBytes:100,reviewMode:'full'}});
+  assert.equal(read().previousCandidateSha,candidateSha);
+  assert.deepEqual(read().previousBlockers,findings);
+  assert.equal(previousReview(run,'another').previousCandidateSha,undefined);
+  for(const patch of [{revision:'3'.repeat(64)},{candidateSha:'a'.repeat(40)},{log:undefined},
+    {evidenceGaps:['qa']},{context:{...result.check.context,reviewMode:'scoped'}}]){
+    const old=result.check;
+    result.check={...old,...patch};
+    assert.equal(read().previousCandidateSha,undefined);
+    result.check=old;
+  }
 });
