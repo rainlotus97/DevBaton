@@ -49,7 +49,11 @@ async function verify(){
       assert.match(await status.innerText(),/任务/);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton').then(r=>r.status)),403);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton?session=invalid',{headers:{'X-DevBaton':'1'}}).then(r=>r.status)),409);
-      console.log(i?'Reload':'Open',await status.innerText());
+      await status.getByText('运行记录与核验').click();
+      await status.getByTestId('baton.run').first().click();
+      await status.getByTestId('baton.detail').waitFor();
+      assert.equal(await p.evaluate(()=>fetch('/api/devbaton'+location.search,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':'fake'}}).then(r=>r.status)),409);
+      console.log(i?'Reload':'Open',(await status.innerText()).slice(0,32));
     }
     if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'native.png')});
     const target=link(home,true);
