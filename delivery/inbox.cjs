@@ -14,6 +14,8 @@ function inbox(db, config, blobs) {
     owner TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, collection TEXT NOT NULL, name TEXT NOT NULL,
     ref TEXT NOT NULL, root TEXT NOT NULL, created TEXT NOT NULL, PRIMARY KEY(owner,id));
     CREATE INDEX IF NOT EXISTS svg_inbox_label ON svg_inbox(owner,collection,name);
+    CREATE TABLE IF NOT EXISTS svg_catalog (
+      owner TEXT NOT NULL, id TEXT NOT NULL, metadata TEXT NOT NULL, PRIMARY KEY(owner,id));
     CREATE TABLE IF NOT EXISTS svg_compiled (
       owner TEXT NOT NULL, source TEXT NOT NULL, lease TEXT, expires INTEGER, ref TEXT, root TEXT,
       PRIMARY KEY(owner,source))`);
@@ -58,7 +60,7 @@ function inbox(db, config, blobs) {
   function add(input) {
     const { name, collection } = labels(input.name, input.collection);
     const { svg } = input;
-    require('./svg-capture.cjs').validateSvg(svg);
+    const { catalog } = require('./svg-capture.cjs').validateSvg(svg);
     const digest = hash(svg.trim());
     return transaction(() => {
       const existing = duplicateOf(name, collection, { digest });
@@ -71,6 +73,7 @@ function inbox(db, config, blobs) {
       const created = new Date().toISOString();
       db.prepare('INSERT INTO svg_inbox (owner,id,digest,collection,name,ref,root,created) VALUES (?,?,?,?,?,?,?,?)')
         .run(owner, id, digest, collection, name, json(ref), '', created);
+      db.prepare('INSERT INTO svg_catalog VALUES (?,?,?)').run(owner, id, json(catalog));
       return { id, name, collection, created, duplicate: false };
     });
   }
@@ -87,6 +90,7 @@ function inbox(db, config, blobs) {
         const current = find(key);
         if (remove) {
           // Snapshots referenced by existing conversations and runs stay pinned.
+          db.prepare('DELETE FROM svg_catalog WHERE owner=? AND id=?').run(owner, key);
           db.prepare('DELETE FROM svg_inbox WHERE owner=? AND id=?').run(owner, key);
           continue;
         }
@@ -109,7 +113,10 @@ function inbox(db, config, blobs) {
   const pending = new Map();
   let queue = Promise.resolve();
   async function compile(source, name) {
-    const key = source.sha256;
+    // Keep historical pinned manifests readable, but never silently reuse
+    // an IR compiled by an older pipeline or under other project settings.
+    const design = require('./workflow-config.cjs').current(config).design;
+    const key = revisionFor(['design/3.3', source.sha256, config.platform, design]);
     const lease = randomUUID();
     // Serialize identical requests across processes, without holding a write
     // transaction while Chromium is running. A crashed compiler expires.
@@ -125,7 +132,7 @@ function inbox(db, config, blobs) {
       }
       try {
         const svg = blobs.get(source).toString();
-        const { ref, rootId } = await require('./svg-capture.cjs').captureSvg({ svg, name, platform: config.platform }, blobs);
+        const { ref, rootId } = await require('./svg-capture.cjs').captureSvg({ svg, name, platform: config.platform, design }, blobs);
         const saved = db.prepare(`UPDATE svg_compiled SET ref=?,root=?,lease=NULL,expires=NULL
           WHERE owner=? AND source=? AND lease=?`).run(json(ref), rootId, owner, key, lease);
         if (saved.changes) return { ref, rootId };
@@ -161,7 +168,11 @@ function inbox(db, config, blobs) {
     const all = db.prepare('SELECT id,name,collection,created FROM svg_inbox WHERE owner=? ORDER BY rowid DESC').all(owner);
     const matches = all.filter(r => (!collection || collection === r.collection) &&
       [r.name, r.collection, r.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
-    return { total: matches.length, items: matches.slice(offset, offset + limit), collections: [...new Set(all.map(r => r.collection))] };
+    const queryMetadata = db.prepare('SELECT metadata FROM svg_catalog WHERE owner=? AND id=?');
+    const items = matches.slice(offset, offset + limit).map(row => ({
+      ...row, ...JSON.parse(queryMetadata.get(owner, row.id)?.metadata || '{}')
+    }));
+    return { total: matches.length, items, collections: [...new Set(all.map(r => r.collection))] };
   }
   function bundles() {
     const groups = new Map();

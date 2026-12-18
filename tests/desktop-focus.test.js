@@ -84,7 +84,7 @@ test('a directory opens exactly one design project, persisted across MCP session
   const schema = name => tools.find(tool => tool.name === name).inputSchema;
   assert.equal(schema('open_workspace').properties.directory.type, 'string');
   assert.ok(!schema('design_catalog').required?.includes('projectId'));
-  assert.equal((await mcp.call('open_workspace')).projectId, projectId);
+  assert.equal((await mcp.call('open_workspace')).needsDirectory, true);
   assert.equal((await mcp.call('open_workspace', { directory: alpha })).projectId, projectId);
   assert.equal((await client().call('open_workspace', { directory: alpha })).projectId, projectId);
   const reopened = projects(file);
@@ -125,13 +125,13 @@ test('parallel conversations keep their own directory and cannot switch project 
   }
   const design = await capture(first.projectId);
   const other = { projectId: second.projectId };
-  await assert.rejects(a.call('open_workspace', { directory: beta }));
+  await assert.rejects(a.call('open_workspace', { directory: beta, projectId:first.projectId }));
   await assert.rejects(a.call('open_workspace', other));
   await assert.rejects(a.call('design_catalog', other));
   await assert.rejects(a.call('compose_brief', {
-    targetProjectId: second.projectId, designs: [{ id: design.id }]
+    projectId:first.projectId, targetProjectId: second.projectId, designs: [{ id: design.id }]
   }), /仅限当前目录绑定的项目/);
-  const [orders, library] = await Promise.all([a.call('design_catalog'), b.call('design_catalog')]);
+  const [orders, library] = await Promise.all([a.call('design_catalog',{projectId:first.projectId}), b.call('design_catalog')]);
   assert.equal(orders.projectId, first.projectId);
   assert.deepEqual(orders.items.map(d => d.id), [design.id]);
   assert.equal(library.projectId, second.projectId);
@@ -354,8 +354,8 @@ test('folder lookup is read-only and saved brief tasks retain dependencies acros
   await assert.rejects(other.call('task',create),/需求/);
 });
 
-test('MCP App open_workspace({}) auto-resolves single shared binding, lists multi-bound projects, and respects initialize rootUri',async t=>{
-  const {alpha,beta,origin,client}=await fixture(t);
+test('MCP App open_workspace({}) requires intentional selection and isolates shared hosts and per-call directories',async t=>{
+  const {alpha,beta,origin,client,capture}=await fixture(t);
   const {mimeType}=require('../delivery/desktop.cjs');
   const {pathToFileURL}=require('node:url');
   async function rawMcp(initParams){
@@ -367,9 +367,9 @@ test('MCP App open_workspace({}) auto-resolves single shared binding, lists mult
     const sid=init.headers.get('mcp-session-id');
     assert.ok(sid);
     await init.json();
-    return async (name,args={})=>{
+    return async (name,args={},_meta)=>{
       const res=await fetch(origin+'/mcp',{method:'POST',headers:{...headers,'Mcp-Session-Id':sid},body:JSON.stringify({
-        jsonrpc:'2.0',id:2,method:'tools/call',params:{name,arguments:args}
+        jsonrpc:'2.0',id:2,method:'tools/call',params:{name,arguments:args,_meta}
       })});
       const j=await res.json();
       if(j.error||j.result?.isError)throw new Error(j.error?.message||j.result?.content?.[0]?.text||'MCP error');
@@ -383,19 +383,49 @@ test('MCP App open_workspace({}) auto-resolves single shared binding, lists mult
   const plainEmpty=await plain('open_workspace',{});
   assert.equal(plainEmpty.needsDirectory,true);
 
-  // 2. Bind alpha once; an MCP App session calling open_workspace({}) auto-binds to alpha
+  // 2. Bind alpha once; an MCP App session calling open_workspace({}) offers alpha without opening it
   const binder=client();
   const boundAlpha=await binder.call('open_workspace',{directory:alpha});
   const appSingle=await rawMcp(uiCaps);
   const auto=await appSingle('open_workspace',{});
-  assert.equal(auto.focused,true);
-  assert.equal(auto.needsDirectory,undefined);
+  assert.equal(auto.chooseBound,true);
+  assert.equal(auto.projectId,undefined);
   assert.equal(auto.projects[0].id,boundAlpha.projectId);
-  // Explicit same directory locks cleanly, and switching from autoFocused to beta works
+  // Explicit directory opens work repeatedly on one transport.
   const switched=await appSingle('open_workspace',{directory:beta});
   assert.notEqual(switched.projects[0].id,boundAlpha.projectId);
-  // Once explicitly bound to beta, switching again in same session is rejected
-  await assert.rejects(appSingle('open_workspace',{directory:alpha}),/一个 MCP 会话只对应一个工作目录/);
+  const back=await appSingle('open_workspace',{directory:alpha});
+  assert.equal(back.projectId,boundAlpha.projectId);
+  await assert.rejects(appSingle('design_catalog'));
+  assert.equal((await appSingle('design_catalog',{workspaceId:switched.workspaceId})).projectId,switched.projectId);
+  await assert.rejects(appSingle('design_catalog',{workspaceId:switched.workspaceId,projectId:back.projectId}));
+  assert.equal((await appSingle('read_selection',{selectionId:back.selectionId})).pending,true);
+  assert.equal((await appSingle('open_workspace',{})).chooseBound,true);
+  const agy=await rawMcp({...uiCaps,clientInfo:{name:'Antigravity',version:'1'},rootUri:pathToFileURL(alpha).href});
+  assert.equal((await agy('open_workspace')).chooseBound,true);
+  const pair=await Promise.all([alpha,beta].map(cwd=>agy('open_workspace',{},{cwd})));
+  assert.deepEqual(pair.map(p=>p.projectId),[back.projectId,switched.projectId]);
+  assert.equal((await agy('design_catalog',{},{cwd:beta})).projectId,switched.projectId);
+  await assert.rejects(agy('design_catalog',{projectId:back.projectId},{cwd:beta}));
+  await assert.rejects(agy('design_catalog',{workspaceId:back.workspaceId}));
+  await assert.rejects(agy('open_workspace',{projectId:back.projectId},{cwd:beta}));
+  const manual=await agy('open_workspace',{chooseProject:true,projectId:back.projectId},{cwd:beta});
+  assert.equal(manual.projectId,back.projectId);
+  const source=await capture(back.projectId);
+  await Promise.all(pair.map(({workspaceId},i)=>agy('compose_brief',{workspaceId,local:true,note:'private-'+i})));
+  const results=await Promise.all(pair.map(({workspaceId})=>agy('design_catalog',{workspaceId})));
+  assert.deepEqual(results.map(row=>row.items.map(item=>item.id)),[[source.id],[]]);
+  assert.deepEqual(results.map(row=>row.briefs.map(item=>item.title)),[['private-0'],['private-1']]);
+  const newDir=path.join(path.dirname(beta),'new-folder');
+  fs.mkdirSync(newDir);
+  const unbound=await agy('open_workspace',{},{cwd:newDir});
+  assert.equal(unbound.chooseBound,true);
+  assert.equal(new URL(unbound.settingsUrl).searchParams.get('directory'),newDir);
+  assert.equal((await agy('open_workspace',{directory:newDir,lookupOnly:true})).projectId,null);
+  assert.equal((await agy('open_workspace',{},{cwd:'relative'})).chooseBound,true);
+  assert.equal((await agy('open_workspace')).chooseBound,true);
+  const multiRoot=await rawMcp({capabilities:{},workspaceFolders:[alpha,beta].map(p=>({uri:pathToFileURL(p).href}))});
+  assert.equal((await multiRoot('open_workspace')).needsDirectory,true);
 
   // 3. With 2 bound projects, MCP App open_workspace({}) returns chooseBound:true and projectId picks one
   const appMulti=await rawMcp(uiCaps);
@@ -412,4 +442,100 @@ test('MCP App open_workspace({}) auto-resolves single shared binding, lists mult
   const fromRoot=await rootClient('open_workspace',{});
   assert.equal(fromRoot.focused,true);
   assert.equal(fromRoot.projects[0].id,switched.projects[0].id);
+});
+
+test('Antigravity-style reused MCP App switches projects, clears previous drafts and refreshes a re-bound directory',async t=>{
+  const {alpha,beta,origin,registry,client,capture}=await fixture(t);
+  const binder=client();
+  const a=await binder.call('open_workspace',{directory:alpha});
+  const b=await binder.call('open_workspace',{directory:beta});
+  const design=await capture(a.projectId);
+  const {mimeType,uri}=require('../delivery/desktop.cjs');
+  const headers={'Content-Type':'application/json',Accept:'application/json'};
+  let id=0;
+  async function rpc(method,params){
+    const response=await fetch(origin+'/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params})});
+    if(method==='initialize')headers['Mcp-Session-Id']=response.headers.get('mcp-session-id');
+    const data=await response.json();
+    assert.ok(data.result,JSON.stringify(data.error));
+    return data.result;
+  }
+  await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'Antigravity',version:'1'},
+    capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:[mimeType]}}}});
+  const {contents}=await rpc('resources/read',{uri});
+  const {launchBrowser}=require('../packages/verifier/playwright-collector');
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:420,height:820}});
+  page.setDefaultTimeout(6500);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.exposeFunction('__mcpCall',(name,args)=>rpc('tools/call',{name,arguments:args}));
+  await page.goto(origin+'/');
+  await page.evaluate(html=>{
+    const frame=document.createElement('iframe');
+    frame.id='mcpHost';
+    frame.style='position:fixed;inset:0;background:white;border:none;width:100%;height:100%;z-index:999999';
+    document.body.append(frame);
+    const post=msg=>frame.contentWindow.postMessage({jsonrpc:'2.0',...msg},'*');
+    window.publish=async args=>post({method:'ui/notifications/tool-result',params:await window.__mcpCall('open_workspace',args)});
+    window.addEventListener('message',async event=>{
+      if(event.source!==frame.contentWindow)return;
+      const {id,method,params}=event.data;
+      if(method==='ui/initialize')post({id,result:{protocolVersion:'2026-01-26',hostInfo:{name:'Antigravity',version:'1'},
+        hostCapabilities:{serverTools:{},openLinks:{},message:{}},hostContext:{theme:'light'}}});
+      if(method==='ui/notifications/initialized')await window.publish({});
+      if(method==='tools/call'){
+        const result=await window.__mcpCall(params.name,params.arguments);
+        if(window.delayRefresh&&params.name==='open_workspace'&&params.arguments.workspaceId){
+          window.deliverOld=()=>post({id,result});
+        }else post({id,result});
+      }
+    });
+    frame.srcdoc=html;
+  },contents[0].text);
+  const frame=page.frameLocator('#mcpHost');
+  const pick=p=>frame.locator('[data-bound-project="'+p.projectId+'"]');
+  const showing=dir=>frame.locator('#currentProject').filter({hasText:path.basename(dir)}).waitFor();
+  const save=async name=>{
+    if(process.env.DEVBATON_TEST_SCREENSHOTS)await page.screenshot({path:path.join(process.env.DEVBATON_TEST_SCREENSHOTS,name+'.png')});
+  };
+  await pick(a).waitFor();
+  await save('picker');
+  await pick(a).click();
+  await showing(alpha);
+  await frame.locator('[data-mode=task]').click();
+  await frame.locator('#note').fill('only-alpha');
+  await frame.locator('#switchBound').click();
+  await pick(b).click();
+  await showing(beta);
+  assert.equal(await frame.locator('#note').inputValue(),'');
+  await frame.locator('#refresh').click();
+  await showing(beta);
+  await page.evaluate(dir=>window.publish({directory:dir,mode:'task'}),alpha);
+  await showing(alpha);
+  await frame.locator('#note').fill('keep-this-on-refresh');
+  await frame.locator('#refresh').click();
+  await frame.locator('#switchBound').waitFor();
+  await save('alpha');
+  await page.evaluate(()=>{window.delayRefresh=true;});
+  await frame.locator('#refresh').click();
+  await page.waitForFunction(()=>!!window.deliverOld);
+  await page.evaluate(dir=>window.publish({directory:dir,mode:'task'}),beta);
+  await showing(beta);
+  await page.evaluate(()=>{window.delayRefresh=false;window.deliverOld();});
+  await frame.locator('#note').fill('only-beta');
+  await showing(beta);
+  assert.ok(!(await frame.locator('body').innerText()).includes(design.id));
+  await save('beta');
+  registry.bindings.set({directory:beta,projectId:a.projectId});
+  await frame.locator('#refresh').click();
+  await pick(a).waitFor();
+  assert.equal(await pick(b).count(),0);
+  assert.equal(await frame.locator('#note').inputValue(),'');
+  await page.evaluate(dir=>window.publish({directory:dir}),beta);
+  await showing(alpha);
+  await page.evaluate(()=>window.publish({}));
+  await pick(a).waitFor();
+  assert.deepEqual(errors,[]);
 });

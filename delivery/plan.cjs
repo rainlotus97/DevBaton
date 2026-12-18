@@ -1,3 +1,4 @@
+const {deviceProfile}=require('./verify/arkui-device.cjs');
 const fs = require('node:fs');
 const { requireThat, revisionFor, id, SHA, isRecord } = require('./protocol.cjs');
 const { validateBaseline } = require('./requirements.cjs');
@@ -18,6 +19,7 @@ function relativeFile(value, label) {
 function validateArkUI(config, needsDevice) {
   const spec = config.arkui;
   requireThat(config.platform === 'arkui' && isRecord(spec), 'Configure the ArkUI project and build');
+  deviceProfile(spec);
   command(spec.build, 'ArkUI build');
   relativeFile(spec.hap, 'ArkUI HAP');
   if (spec.buildReport !== undefined) {
@@ -33,17 +35,18 @@ function validateArkUI(config, needsDevice) {
 }
 
 async function deviceWarning(spec, signal) {
-  if (spec.device === 'unconfigured') return '尚未选择 OpenHarmony 设备。请指定 arkui.device，设备验收暂不可用。';
+  const {name}=deviceProfile(spec);
+  if (spec.device === 'unconfigured') return '尚未选择 ' + name + ' 设备。请指定 arkui.device，设备验收暂不可用。';
   let listed;
   try {
     listed = await require('./jobs.cjs').runProcess('hdc', ['list', 'targets'], { signal, timeout: 6000 });
     requireThat(listed.code === 0, listed.stderr || listed.stdout || 'hdc list targets failed');
   } catch (error) {
     if (signal?.aborted) throw error;
-    return '无法通过 hdc 查询 OpenHarmony 设备，请检查工具和连接。' + error.message;
+    return '无法通过 hdc 查询 ' + name + ' 设备，请检查工具和连接。' + error.message;
   }
   if (!listed.stdout.split(/\r?\n/).some(line => line.trim() === spec.device)) {
-    return '指定的 OpenHarmony 设备 ' + spec.device + ' 未连接。连接该设备后请重新测试。';
+    return '指定的 ' + name + ' 设备 ' + spec.device + ' 未连接。连接该设备后请重新测试。';
   }
 }
 
@@ -65,7 +68,7 @@ function validateAgent(config, name, readOnly) {
   id(name, 'agent');
   const options = config.agents?.[name];
   requireThat(isRecord(options), 'Missing agent profile ' + name);
-  const builtIn = ['codex', 'claude'].includes(options.provider);
+  const builtIn = require('./model-policy.cjs').providers.includes(options.provider);
   const exe = options.command || options.provider;
   requireThat(typeof exe === 'string' && exe.trim(), 'Missing agent command ' + name);
   requireThat(!readOnly || builtIn || options.readOnly === true, name + ': read-only profile required');
@@ -95,10 +98,10 @@ function validateWeb(test) {
 }
 
 function projectInfo(config) {
-  const profile = config.profile || (config.github ? 'delivery' : 'local');
+  const profile = config.profile || (config.github || config.release?.repository ? 'delivery' : 'local');
   return { project: config.project, platform: config.platform, profile,
     target: profile === 'delivery' ? config.target : undefined,
-    repository: profile === 'delivery' ? config.github?.repository : undefined,
+    repository: profile === 'delivery' ? config.release?.repository ?? config.github?.repository : undefined,
     requiredChecks: config.requiredChecks || [], policy: policy(config),
     qualityChecks: (config.requiredChecks || []).filter(name => config.checks?.[name]?.mode === 'quality'),
     allowAutoDraftPR: profile === 'delivery' && config.github?.autoDraftPR === true,
@@ -109,7 +112,7 @@ function projectInfo(config) {
 
 function settingsFor(config) {
   return revisionFor([projectInfo(config), config.repo, config.checks, config.arkui, config.agents, config.preview,
-    config.reviewNeeds, config.github, config.stages, config.services, config.caseLibrary]);
+    config.reviewNeeds, config.github, config.release, config.v3, config.projectRules, config.stages, config.services, config.caseLibrary]);
 }
 
 async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR = false) {
@@ -129,6 +132,27 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   requireThat(Array.isArray(checks) && checks.length && new Set(checks).size === checks.length, 'Configure unique required checks');
   checks.forEach(key => id(key, 'check'));
   const development = profile !== 'candidate';
+  if(config.v3?.workflow.componentFirst){
+    const map=new Map(draft.tasks.map(t=>[t.id,t]));
+    function parents(task){
+      const result=new Set(task.dependsOn||[]);
+      for(const dep of result) for(const p of map.get(dep)?.dependsOn||[])result.add(p);
+      return result;
+    }
+    for(const task of draft.tasks) {
+      if(task.stage==='component'){
+        const checks=draft.cases.filter(c=>c.owner===task.id);
+        if(config.v3.testing.visual.enabled)requireThat(checks.some(c=>config.checks[c.check]?.mode==='visual'),task.id+' 需要独立组件视觉用例');
+        if(config.v3.testing.functional.enabled)requireThat(checks.some(c=>c.check==='functional'),task.id+' 需要组件交互用例');
+      }
+      if(task.stage==='integration' && draft.tasks.some(t=>t.stage==='component')){
+        requireThat(Array.isArray(task.componentsFrom) && task.componentsFrom.length,task.id+' 请声明 componentsFrom 组件任务');
+      }
+      if(task.stage==='integration') for(const dep of task.componentsFrom||[]){
+        requireThat(map.get(dep)?.stage==='component' && parents(task).has(dep),task.id+' 缺少组件前置依赖 '+dep);
+      }
+    }
+  }
   require('./agents.cjs').validateAgentRoles(config);
   if (config.testIds) require('./test-ids.cjs').validateTestIds(config.testIds);
   requireThat(typeof autoDraftPR === 'boolean' && (!autoDraftPR || info.allowAutoDraftPR),
@@ -139,14 +163,14 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
       !config.checks.functional.installOnly, 'OpenHarmony 自动创建 Draft PR 需要在指定设备执行功能验收');
     if (platform === 'web') requireThat(config.checks.functional?.mode === 'web' &&
       draft.cases.some(test => test.check === 'functional' &&
-        test.steps?.some(step => ['visible', 'text', 'value'].includes(step.action))), '自动创建 Draft PR 至少需要一个真实页面断言');
+        require('./blackbox.cjs').normalized(test).steps?.some(step => require('./blackbox.cjs').controls.includes(step.action))), '自动创建 Draft PR 至少需要一个真实页面断言');
   }
   if (development) {
-    requireThat(!candidateSha && checks.includes('review') && checks.some(key => !['qa','review'].includes(key)),
+    requireThat(!candidateSha && (checks.includes('review') || profile==='local' && config.v3?.review.enabled===false) && checks.some(key => !['qa','review'].includes(key)),
       'Development requires test gates and independent review');
     requireThat(info.agents.includes(info.defaultAgent), 'Configure a development agent');
   } else requireThat(SHA.test(candidateSha || ''), 'Candidate profile needs a full SHA');
-  if (profile === 'delivery') requireThat(info.repository && info.target && config.github.target === info.target,
+  if (profile === 'delivery') requireThat(info.repository && info.target && (config.release?.target ?? config.github?.target) === info.target,
     'Configure a GitHub repository and matching target or choose profile local');
   if (checks.includes('review')) {
     requireThat(info.agents.includes(info.reviewAgent), 'Configure a review agent');
@@ -224,8 +248,9 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
       requireThat(platform === 'web' && url && !url.username && !url.password && url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname) &&
         url.port && spec.start?.length && draft.cases.some(test => test.check === check), 'Invalid Web check ' + check);
     } else if (spec.mode === 'visual') {
-      requireThat(typeof spec.verifier === 'string' && fs.statSync(spec.verifier, { throwIfNoEntry: false })?.isFile(),
+      if (spec.verifier) requireThat(typeof spec.verifier === 'string' && fs.statSync(spec.verifier, { throwIfNoEntry: false })?.isFile(),
         'Visual verifier is unavailable');
+      else require('./verify/visual-capture.cjs').validateVisualSpec(spec, platform, draft.cases.filter(c=>c.check===check));
       if (platform === 'web') relativeFile(spec.html, 'visual.html');
       const protectedPaths = [spec.truth, spec.ir].map(file => relativeFile(file, 'visual').normalize('NFC').toLowerCase());
       for (const task of draft.tasks) for (const scope of task.paths) {

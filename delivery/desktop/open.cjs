@@ -74,8 +74,8 @@ async function destination(argv,base=origin){
   if(views.includes(page))url.searchParams.set('view',page==='test'?'tests':page);
   if(['full','assets','plan','test','testui'].includes(page)){
     const {projectId}=await online('open_workspace',{directory,lookupOnly:true},endpoint);
+    if(page==='full')url.searchParams.set('view','home');
     if(projectId){
-      if(page==='full')url.searchParams.set('view','home');
       url.searchParams.set('projectId',projectId);
     }
   }
@@ -85,7 +85,7 @@ async function destination(argv,base=origin){
     url.searchParams.set('directory',directory);
   }
   if(page==='workflow'&&alias){
-    url.pathname='/workflows/'+alias+'/';
+    url=new URL(require('./endpoint.cjs').workspacePath(alias),base);
   }else if(focused||page==='tasks'||tab||page==='workflow'){
     if(values.link)requireThat(values.link.startsWith('http://'),'Expected a local DevBaton collection URL');
     const args={...parseTarget(values.link),directory};
@@ -109,7 +109,7 @@ async function destination(argv,base=origin){
 function launch(url,platform=process.platform){
   const program=platform==='darwin'?'open':platform==='win32'?'explorer.exe':'xdg-open';
   return new Promise((resolve,reject)=>{
-    const child=spawn(program,[url],{stdio:'ignore',windowsHide:true,detached:true});
+    const child=spawn(program,[url],{stdio:'ignore',windowsHide:true,detached:platform!=='win32'});
     child.once('error',reject);
     child.once('spawn',()=>{child.unref();resolve();});
   });
@@ -120,4 +120,4 @@ if(require.main===module)destination(process.argv.slice(2)).then(async result=>{
   console.log(result.url);
   if(!result.print)await launch(result.url);
 }).catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={destination};
+module.exports={destination,launch};

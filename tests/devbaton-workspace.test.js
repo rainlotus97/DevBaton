@@ -39,9 +39,23 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
+  page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
   await page.click('#createLocal');
+  await page.fill('#newName','  ');
+  await page.click('#newLocal .primary');
+  assert.equal(await page.getAttribute('#newName','aria-invalid'),'true');
+  assert.equal((await registry.list()).length,0);
   await page.fill('#newName','Inbox');
   await page.click('#newLocal .primary');
+  await page.getByTestId('home.empty').waitFor();
+  await page.click('#moreMenu summary');
+  await page.click('#storageOpen');
+  await page.waitForSelector('.storage-metrics strong');
+  await page.keyboard.press('Escape');
+  await page.click('#moreMenu summary');
+  await page.click('#newProjectEntry');
+  await page.keyboard.press('Escape');
+  assert.equal((await registry.list()).length,1);
   await page.click('#newAction summary');
   await page.click('#startTask');
   await page.fill('#note','One change');
@@ -106,11 +120,20 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   await page.click('#recycle [data-close]');
   await page.click('.chooseProject');
   await page.locator('#homeContent .wb-list-item').nth(1).waitFor();
-  await page.goto(url+'?view=help');
+  const scope='&projectId='+new URL(page.url()).searchParams.get('projectId');
+  await page.goto(url+'?view=new-project'+scope);
+  await page.locator('#newProject[open]').waitFor();
+  await page.keyboard.press('Escape');
+  await page.goto(url+'?view=storage'+scope);
+  await page.locator('.storage-metrics').waitFor();
+  await page.keyboard.press('Escape');
+  await page.goto(url+'?view=help'+scope);
   await page.fill('#commandSearch','导出');
   assert.match(await page.locator('#commandRows').innerText(),/testui/);
   await page.fill('#commandSearch','technical');
   assert.match(await page.locator('#commandRows').innerText(),/devbaton-task/);
+  await page.fill('#commandSearch','$devbaton-mobile');
+  assert.match(await page.locator('#commandRows').innerText(),/\$devbaton-mobile/);
   await page.keyboard.press('Escape');
   await page.click('#planNav');
   await page.locator('#planContent .wb-list-item').filter({hasText:'Plan a change'}).click();
@@ -190,10 +213,14 @@ test('business plans, test cases and explicit sandbox links stay separate', {tim
   const origin='http://127.0.0.1:'+server.address().port;
   const browser=await launchBrowser(require('playwright-core').chromium);
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:350,height:800}});
+  const context=await browser.newContext({viewport:{width:350,height:800}});
+  const page=await context.newPage();
   page.setDefaultTimeout(6000);
   await page.goto(origin);
   await page.waitForSelector('[data-project-id=web]');
+  items.push({id:'another',label:'Added from CLI',profile:'inbox',online:true});
+  await page.click('#refreshProjects');
+  await page.waitForSelector('[data-project-id=another]');
   assert.equal(await page.locator('[data-project-id=training]').count(),0);
   await page.click('[data-select-project=web]');
   await page.getByTestId('workspace.home').waitFor();
@@ -212,6 +239,18 @@ test('business plans, test cases and explicit sandbox links stay separate', {tim
   await page.locator('#deliveryContent').filter({hasText:'Build plan'}).waitFor();
   await page.click('#home');
   await page.getByTestId('workspace.home').waitFor();
+  const tab=await page.context().newPage();
+  tab.setDefaultTimeout(6000);
+  await tab.goto(origin+'/?view=home&projectId=web');
+  await tab.getByTestId('workspace.home').waitFor();
+  await page.reload();
+  await page.getByTestId('workspace.home').waitFor();
+  assert.equal(await page.innerText('#projectName'),'Build');
+  assert.equal(await tab.innerText('#projectName'),'Shop');
+  await tab.goto(origin+'/?view=home');
+  await tab.locator('.chooseProject').first().waitFor();
+  assert.equal(await tab.locator('#projectHome').isVisible(),false);
+  await tab.close();
   await page.goto(origin+'/?view=plan&projectId=verify');
   await page.locator('#planContent').filter({hasText:'Build plan'}).waitFor();
   assert.doesNotMatch(await page.innerText('#planContent'),/后台 CLI 开工|builder/);
@@ -222,6 +261,9 @@ test('business plans, test cases and explicit sandbox links stay separate', {tim
   await page.locator('#deliveryContent').filter({hasText:'Hidden sample plan'}).waitFor();
   assert.match(await page.innerText('#connection'),/演练/);
   await page.goto(origin);
+  await page.waitForSelector('.chooseProject');
+  assert.equal(await page.locator('#projectHome').isVisible(),false);
+  await page.goto(origin+'/?view=home&projectId=verify');
   await page.waitForSelector('#projectHome');
   assert.equal(await page.innerText('#projectName'),'Build');
   assert.doesNotMatch(await page.innerText('body'),/Hidden sample/);
@@ -269,7 +311,7 @@ test('More and New stay clickable across rail breakpoints, including before proj
   await page.click('.chooseProject');
   await page.waitForSelector('#newAction');
   for(const width of [320,602,920,921,1220]){
-    await checkMenu('moreMenu',menu,width);
+    await checkMenu('moreMenu',['newProjectEntry','storageOpen',...menu,'langPicker'],width);
     await checkMenu('newAction',['startTask','startBrief'],width);
   }
   for(const colorScheme of ['dark','light','dark']){
@@ -357,10 +399,93 @@ test('plan loads a pinned run graph, checks, returns and PR without exposing raw
   const planText=await page.innerText('#planContent');
   assert.match(planText,/Favorites/);
   for(const word of ['已创建 PR #42','自动打回 1 次','验收打回 save','功能验证 · save · 通过','依赖 Card v2、Save'])assert.ok(planText.includes(word),planText);
-  assert.equal(await page.getAttribute('#planContent a','href'),'/workflows/shop/?run=r#status');
+  const originalUrl=page.url();
+  assert.equal(await page.locator('#planContent a[href*="/workflows/"]').count(),0);
+  await page.getByTestId('pool.viewRun').click();
+  await page.getByTestId('run.history').waitFor();
+  const history=await page.getByTestId('run.history').innerText();
+  assert.match(history,/CHANGES_REQUESTED.*save/);
+  assert.doesNotMatch(history,/private/);
+  assert.equal(page.url(),originalUrl);
+  await page.keyboard.press('Escape');
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.getByRole('button',{name:'查看草案 v3'}).click();
   await page.locator('#planContent .wb-list-item b').filter({hasText:'Card v3'}).waitFor();
   assert.doesNotMatch(await page.innerText('#planContent .wb-col'),/已创建 PR|自动打回/);
   assert.ok(calls.every(name=>['list_drafts','list_briefs','list_runs','get_draft','run_status'].includes(name)));
+});
+
+test('connect from a temporary project previews that project, upgrades and reopens the copied task',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'db-connect-'));
+  const file=path.join(root,'registry.json');
+  const directory=path.join(root,'new-repo');
+  const child=require('node:child_process');
+  const git=args=>child.execFileSync('git',args,{cwd:directory,stdio:'pipe'});
+  fs.mkdirSync(directory);
+  fs.writeFileSync(file,'{"projects":[]}');
+  const registry=projects(file);
+  const old=await registry.resolve(registry.manage({action:'create',label:'临时订单'}).project.id);
+  registry.bindings.set({directory,projectId:old.id});
+  git(['init','-b','main']);
+  git(['-c','user.name=test','-c','user.email=test@example.org','commit','--allow-empty','-m','initialize']);
+  assert.throws(()=>registry.bindings.match(directory),/失效/);
+  registry.tasks.call(old,{action:'create',note:'订单号必填'});
+  const server=bridge(registry,0);
+  await once(server,'listening');
+  t.after(()=>{
+    server.closeAllConnections();server.close();
+    const config=path.join(registry.managedDir,'new-repo','project.json');
+    if(fs.existsSync(config))child.execFileSync(process.execPath,['delivery/cli.cjs','down','-c',config],{stdio:'pipe',timeout:20000});
+    fs.rmSync(root,{recursive:true,force:true});
+  });
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1260,height:850}});
+  page.setDefaultTimeout(9000);
+  await page.goto('http://127.0.0.1:'+server.address().port+'/?view=home&projectId='+old.id);
+  await page.click('#homeConnectRepo');
+  await page.waitForSelector('#onboardRepo');
+  assert.equal(await page.inputValue('#sourceProject'),old.id);
+  await page.fill('#directory',directory);
+  await page.click('#onboardRepo');
+  await page.locator('#migrationPreview').filter({hasText:'1 项任务'}).waitFor();
+  assert.match(await page.innerText('#migrationPreview'),/Git 身份已变化/);
+  assert.equal(registry.registeredConfigs().length,0);
+  await page.click('#onboardRepo');
+  await page.waitForURL(/projectId=new-repo/,{timeout:30000});
+  await page.locator('#homeContent').filter({hasText:'订单号必填'}).waitFor();
+  const current=await registry.resolve('new-repo');
+  assert.deepEqual(registry.tasks.exportSnapshot(current),registry.tasks.exportSnapshot(old));
+  assert.equal(current.info.requiredChecks.includes('build'),false);
+  assert.equal(current.info.requiredChecks.includes('review'),true);
+});
+
+test('stage selection shows frozen inputs, scoped findings and reported usage without crediting self checks',async t=>{
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:900,height:650}});
+  page.setDefaultTimeout(4000);
+  const code=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {PipelineGraph,buildPipelineStages} from './web/src/components/PipelineGraph';
+    const run={id:'r',draftId:'d',phase:'complete',sessionMode:true,
+      planBehaviors:[{id:'buy',requirement:'检查订单号'}],
+      tasks:[{id:'t',title:'保存订单'}],units:{t:{state:'PASS'}},
+      tokenSummary:{byStage:{developer:{total:1250,hasUsage:true}}},
+      requiredChecks:['build','functional','review'],evidence:[{check:'review',status:'PASS',summary:'仅自检'}],
+      caseExpectations:[{check:'functional',id:'c',expected:'订单已保存'}]};
+    function Graph(){
+      const [selectedStage,onSelectStage]=React.useState();
+      return <PipelineGraph run={run} title="test" stages={buildPipelineStages(run)} selectedStage={selectedStage} onSelectStage={onSelectStage}/>;
+    }
+    createRoot(document.body).render(<Graph/>);`},bundle:true,write:false,jsx:'automatic',platform:'browser',define:{'process.env.NODE_ENV':'"production"'}});
+  await page.addScriptTag({content:code.outputFiles[0].text});
+  for(const [name,pattern] of Object.entries({plan:/检查订单号/,develop:/1,?250 Token/,quality:/构建与测试|Build & Test/,test:/订单已保存/,review:/仅自检|仅自报/})){
+    await page.locator('[data-stage="'+name+'"]').click();
+    const detail=page.getByTestId('stage.detail.'+name);
+    assert.match(await detail.innerText(),pattern);
+    assert.equal(await page.locator('.db-stage-details').count(),1);
+    if(name==='quality')assert.doesNotMatch(await detail.innerText(),/订单已保存/);
+  }
 });

@@ -14,10 +14,24 @@ const { receipt } = require('./delivery-agent-fixture.cjs');
 
 test('unified workbench embeds panel cleanly, hides duplicate nav/brand and active execution buttons, opens modals and fits 320px width', { timeout: 60000 }, async t => {
   const workspaceKey = 'a'.repeat(64);
+  const fs = require('node:fs'), path = require('node:path');
+  const modelsDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'db-role-sync-'));
+  t.after(() => fs.rmSync(modelsDir, {recursive:true, force:true}));
+  const modelPolicyFile = path.join(modelsDir,'roles.json');
+  const frozen = {developer:{provider:'codex',model:'frozen-dev',effort:'high'}};
   const { original: sampleDraft } = drafts('b'.repeat(40));
   const poolDraft = { ...sampleDraft, origin: { briefId: 'brief-active' } };
   const activeRunId = 'run-' + 'c'.repeat(24);
   let runPhase = 'develop';
+  const decisions=[];
+  let previewStops=0;
+  let draftVersion=1;
+  let checks=['build','functional','qa','review'];
+  const preview=bridge({previewProject:'sample',list:async()=>[
+    {id:'sample',label:'Isolated candidate',profile:'inbox',online:true,preview:true}
+  ],tasks:{call:()=>({items:[]})},resolve:async()=>({info:{profile:'inbox'}})},0);
+  await once(preview,'listening');
+  t.after(()=>{preview.closeAllConnections();preview.close()});
   const config = {
     project: 'devbaton', platform: 'web', profile: 'local',
     agents: { dev: {}, qa: {}, review: {} },
@@ -31,11 +45,15 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     policy: { concurrency: 2, maxAttempts: 32, maxRepairs: 3, maxMinutes: 90, fallbackAgents: [] }
   };
   const handlers = {
+    start_preview: ({candidateSha})=>({url:'http://127.0.0.1:'+preview.address().port+'/?projectId=sample',candidateSha,simulation:true}),
+    stop_preview: ()=>{previewStops++; return {stopped:true}},
+    accept_candidate: input=>{decisions.push(input);return {ok:true};},
     project_info: () => info,
     list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
-    run_status: ({ runId }) => ({ id: runId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: ['build', 'functional', 'qa', 'review'], qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [] }),
-    list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: 1, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
-    get_draft: () => ({ draftId: 'draft-active', draftVersion: 1, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
+    run_status: ({ runId }) => ({ id: runId, modelRoles:frozen, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: checks, qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
+      ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{previewAvailable:true,acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
+    list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: draftVersion, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
+    get_draft: () => ({ draftId: 'draft-active', draftVersion, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
     validate_draft: () => ({ revision: revisionFor(poolDraft), planHash: 'p'.repeat(64), order: poolDraft.tasks.map(t => t.id), policy: info.policy, requiredChecks: info.requiredChecks, qualityChecks: [], defaultAgent: 'dev', reviewAgent: 'review', dispatch: [] }),
     list_briefs: () => ({ briefs: [{ id: 'brief-active', title: poolDraft.title, version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], planners: [] }),
     list_components: () => ({ bundles: [] })
@@ -50,7 +68,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     list: async () => projectList,
     resolve: async id => {
       assert.equal(id, 'devbaton');
-      return { ...projectList[0], base: wfBase, info, call: (name, args) => handlers[name](args || {}) };
+      return { ...projectList[0], base: wfBase, info:{...info,modelPolicyFile}, call: (name, args) => handlers[name](args || {}) };
     },
     tasks: { call: () => ({ items: [{ taskId: 'T-1234567890', title: '统一工作台验证', kind: 'task', status: 'open', version: 1, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }], total: 1 }) }
   }, 0);
@@ -62,7 +80,8 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
 
   const browser = await launchBrowser(require('playwright-core').chromium);
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 820 } });
+  const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
@@ -76,6 +95,34 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   assert.equal(await page.locator('#planNav').isVisible(), true);
   assert.equal(await page.locator('#testsNav').isVisible(), true);
   assert.equal(await page.locator('#archiveNav').isVisible(), true);
+
+  // Saving edits in one tab refreshes the project across tabs, without
+  // relabelling an already approved run or persisting settings in the browser.
+  const other = await page.context().newPage();
+  other.setDefaultTimeout(8000);
+  await other.goto(origin + '/');
+  await other.getByTestId('roster.planner').filter({hasText:'Codex'}).waitFor();
+  await other.getByTestId('workspace.more').click();
+  await other.getByTestId('models.open').click();
+  await other.getByTestId('models.planner.model').waitFor();
+  await page.getByTestId('workspace.more').click();
+  await page.getByTestId('models.open').click();
+  for(const role of ['planner','developer']){
+    await page.getByTestId('models.'+role+'.provider.trigger').click();
+    await page.locator('.uf-options [data-value="agy-cli"]').click();
+    await page.getByTestId('models.'+role+'.model').fill('example-low');
+  }
+  await page.getByTestId('models.save').click();
+  await page.getByTestId('models.status').filter({hasText:'已保存'}).waitFor();
+  await page.getByTestId('models.cancel').click();
+  await other.getByTestId('models.planner.provider.trigger').filter({hasText:'AGY CLI'}).waitFor();
+  assert.equal(await other.getByTestId('models.planner.model').inputValue(),'example-low');
+  await other.getByTestId('models.cancel').click();
+  for(const tab of [page,other]){
+    await tab.getByTestId('roster.planner').filter({hasText:'AGY CLI · example-low · low'}).waitFor();
+    assert.match(await tab.getByTestId('roster.developer').innerText(), /frozen-dev/);
+  }
+  await other.close();
 
   // Bilingual switch & Dark theme work natively on the unified workbench
   await page.click('#moreMenu summary');
@@ -105,6 +152,46 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.click('#archiveNav');
   await page.getByTestId('workspace.archive').waitFor();
 
+  // The fixture has no storage API. Its read-only status must not leak exceptions.
+  await page.click('#moreMenu summary');
+  await page.click('#storageOpen');
+  await page.waitForSelector('#storageBody .storage-empty');
+  assert.equal(await page.locator('#storageBody button').count(),0);
+  await page.keyboard.press('Escape');
+
+  // An app-level confirmation must be cancellable without spending an acceptance key.
+  checks=['api','visual','review'];
+  runPhase='awaiting_acceptance';
+  await page.click('#planNav');
+  await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
+  await page.getByTestId('accept.preview').waitFor();
+  assert.equal(await page.getByTestId('pool.viewRun').count(),0);
+  const accept=page.getByRole('button',{name:'验收通过，保留本地'});
+  page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+  await page.getByTestId('accept.preview').click();
+  await page.frameLocator('iframe[data-testid="preview.candidate"]').locator('#home').waitFor();
+  assert.equal(page.context().pages().length,1);
+  assert.equal(await page.locator('#planContent [data-stage="test"]').count(),0);
+  for(const kind of ['api','visual'])assert.equal(await page.locator('#planContent [data-stage="'+kind+'"]').count(),1);
+  await page.getByRole('button',{name:'返回验收'}).click();
+  await page.getByTestId('preview.candidate').waitFor({state:'detached'});
+  await page.getByRole('button',{name:'预览候选版本'}).waitFor();
+  assert.equal(previewStops,1);
+  assert.equal(decisions.length,0);
+  await accept.click();
+  await page.getByTestId('run.confirm').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(decisions.length,0);
+  await accept.click();
+  const accepted=page.waitForResponse(r=>r.url().endsWith('/mcp')&&r.request().postDataJSON()?.params?.name==='accept_candidate');
+  await page.getByTestId('run.approve').click();
+  await accepted;
+  await page.getByTestId('run.confirm').waitFor({state:'hidden'});
+  assert.equal(decisions.length,1);
+  assert.equal(decisions[0].action,'local');
+  assert.equal(decisions[0].candidateSha,'e'.repeat(40));
+  await page.click('#archiveNav');
+
   // Completed drafts automatically fold into 已归档 · 1 and lock pool execution controls
   runPhase = 'complete';
   await page.click('#planNav');
@@ -115,6 +202,20 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.getByTestId('pool.viewRun').waitFor();
   assert.equal(await page.getByTestId('pool.state').innerText(), '已交付归档');
   assert.equal(await page.getByTestId('pool.viewRun').innerText(), '查看运行 →');
+
+  // A settled draft must never be resurrected by the home page. A new version still needs planning.
+  const home = await browser.newPage();
+  await home.goto(origin);
+  await home.locator('#homeContent .db-home-columns').waitFor();
+  assert.doesNotMatch(await home.locator('#homeContent').innerText(),/待排期|进入编排|编辑计划|验收用例 ·/);
+  assert.equal(await home.locator('#homeContent #pipeline').count(),0);
+  draftVersion=2;
+  await home.reload();
+  await home.locator('#homeContent #pipeline').waitFor();
+  assert.match(await home.locator('#homeContent').innerText(),/待排期/);
+  assert.equal(await home.locator('#homeContent [data-stage]').count(),1);
+  draftVersion=1;
+  await home.close();
 
   // Dark / light theme applies cleanly to the unified workbench with no nested white iframe
   await page.click('#moreMenu summary');
@@ -134,7 +235,9 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await once(emptyDesk, 'listening');
   t.after(() => { emptyDesk.closeAllConnections(); emptyDesk.close(); });
   const emptyPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });
-  await emptyPage.goto('http://127.0.0.1:' + emptyDesk.address().port + '/');
+  await emptyPage.goto('http://127.0.0.1:' + emptyDesk.address().port + '/?view=home&projectId=emptyproj&setup=release');
+  await emptyPage.getByText(/Git 与发布策略配置|Git & Release Policy/).first().waitFor();
+  await emptyPage.keyboard.press('Escape');
   await emptyPage.getByTestId('home.empty').waitFor();
   assert.equal(await emptyPage.locator('#pipeline').count(), 0);
   await emptyPage.click('#planNav');

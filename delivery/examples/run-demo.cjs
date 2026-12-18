@@ -266,7 +266,7 @@ async function main() {
       grantEnv: 'IR2_DEMO_RELEASE_GRANT', tokenEnv: 'IR2_DEMO_API_TOKEN'
     }
   };
-  const { original, evolved } = drafts(baseSha);
+  const { original, evolved } = drafts(baseSha,{probeConflict:true});
   if (persistent) {
     config.port = port;
     environment.IR2_DEMO_RELEASE_GRANT = demoGrant();

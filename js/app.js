@@ -415,14 +415,17 @@
         const texts = data && data.texts ? data.texts : {};
         const recognizedKeys = Object.keys(texts);
         if (recognizedKeys.length > 0) {
-          const calibrated = await calibrateOutlinedTextTypography(state.hydratedIrDoc, texts);
+          const suggestions = Object.fromEntries(Object.entries(texts).map(([id, content]) => [id, {
+            content, source: data.engine || 'local-ocr', version: data.version || 'local-ocr/1', automatic: true
+          }]));
+          const calibrated = await calibrateOutlinedTextTypography(state.hydratedIrDoc, suggestions);
           if (runToken !== state.parseToken) return;
           const { doc, updatedCount } = applyVlmPatch(state.hydratedIrDoc, calibrated);
           state.hydratedIrDoc = doc;
           recomputeAndRender();
           saveDraft();
           const st2 = validateIR2(state.irDoc).stats;
-          setStatus(`IR2 v2.2 构建完成（来源：${platform}）：已自动识别 ${updatedCount}/${crops.length} 处转曲文案并精确拟合字号/字重，${st2.gridNodes} Grid、${st2.assetCount} 资产、${st2.tokenCount} Tokens。`);
+          setStatus(`IR2 v2.2 构建完成（来源：${platform}）：已回填 ${updatedCount}/${crops.length} 处转曲文案，未确认的数值请对照原稿，${st2.gridNodes} Grid、${st2.assetCount} 资产、${st2.tokenCount} Tokens。`);
         }
         return;
       } catch (_) { }

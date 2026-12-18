@@ -4,7 +4,7 @@
 
 DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、一项技术改动或一份需求文档开始，在当前 Agent 对话里确定范围、任务和验收标准。工作流负责执行与检查，最后由你查看证据、体验候选版本、决定是否交付。
 
-[快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
+[3.0 工作流与验证](docs/devbaton-v3.zh-CN.md) · [快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/devbaton-dark.png">
@@ -18,10 +18,10 @@ DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、�
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git
 cd DevBaton
-npm ci
-npm run desktop
-npm run open -- -full
+npm run setup
 ```
+
+Windows 双击 `DevBaton.vbs`，macOS 双击 `DevBaton.command`，也可使用上面的命令。安装器准备依赖、启动工作台，并尝试注册 Codex MCP 与安装随附技能。保留客户端配置请用 `npm run setup -- --no-codex`。在 **更多 → 安装与接入** 完成目录绑定和可选的 GitHub 授权。详见[首次安装与 SVG 规则](docs/first-run.zh-CN.md)。
 
 日常使用可运行 `npm run open -- -full` 打开[完整工作台](http://127.0.0.1:47653/)。
 
@@ -69,6 +69,12 @@ npm run mcp:doctor
 
 [浏览器扩展](extensions/svg-inbox)收集 SVG，[完整工作台](http://127.0.0.1:47653/)管理设计与项目，MCP 供 Agent 调用。三者共用本机 **47653** 服务。各后台的作用见[入口说明](docs/guide.zh-CN.md#入口说明)。
 
+## 控制模型消耗
+
+工作台的项目助手会先显示本地参考。只有主动发送给主 Agent 才会发起问答。任务编排中点开开发、测试或评审节点，展开“查看每次调用”，可以核对输入、缓存读取和输出。缓存读取已计入输入。工作台提示词以字节计量，CLI 自带上下文和工具往返还会产生额外用量。
+
+在“项目设置”中可开启“Codex 单文件精简开发”，对应项目配置 `usage.compactEdits: true`。默认关闭。开启后，符合条件的首次开发会把获批的单个源码文件（最多 12 KiB）交给模型一次生成修改。请先确认代码可以发送给所选模型。找不到唯一原文、改动重叠或文件发生变化时暂停核对。多文件、组件、返修和需要额外材料的任务走常规开发会话。检查、独立评审和人工验收仍按项目配置执行。
+
 ## 开发与验证
 
 ```sh
@@ -76,6 +82,8 @@ npm test
 npm run verify:desktop
 npm run verify:workspace
 ```
+
+如需验证真实 CLI，可在已登录 Codex 的环境运行 `node delivery/examples/verify-live-board.cjs --codex`。该命令会产生模型用量，在临时 Git 仓库中校验需求草案、从看板启动开发、执行双客户端测试及独立 QA 和评审。结果停在人工验收。控制台打印临时目录，包含截图和运行记录，不会推送远端。
 
 - [完整使用指南](docs/guide.zh-CN.md)覆盖安装、单任务、需求规划、分工、测试、接管和草稿 PR。
 - [Web 配置](delivery/examples/web.local.yaml)和 [OpenHarmony 配置](delivery/examples/project.example.yaml)需要替换为业务仓库的路径和命令。

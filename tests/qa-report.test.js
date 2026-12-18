@@ -14,3 +14,14 @@ test('an independent QA receipt accounts for all measured controls and the first
   cases[0].lastControl='other';
   assert.ok(!accounted({...report,status:'FAIL',caseId:'a'},rows));
 });
+test('a QA evidence dispute cannot manufacture a waivable environment block or trigger an unavailable retry',()=>{
+  const {gateStatus}=require('../delivery/qa-report.cjs');
+  const rows=[{id:'bin',status:'PASS',lastAssertion:{testId:'confirm'}}];
+  const report={cases:[{id:'bin',status:'BLOCK',reason:'missing negative control',lastControl:'confirm'}],
+    status:'FAIL',caseId:'bin'};
+  assert.equal(accounted(report,rows),true);
+  assert.equal(gateStatus(report,rows),'FAIL');
+  assert.equal(accounted({...report,caseId:'other'},rows),false);
+  assert.equal(gateStatus({...report,status:'PASS',caseId:null},rows),'FAIL');
+  assert.equal(gateStatus({...report,status:'PASS',caseId:null},[{id:'bin',status:'BLOCK'}]),'PASS');
+});

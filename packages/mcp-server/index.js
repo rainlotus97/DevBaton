@@ -150,7 +150,7 @@ const TOOLS = [
   },
   {
     name: 'get_requirement_bundle',
-    description: 'Retrieve a complete UI requirement bundle by index (#1), shortId, ID, or title keyword (defaults to latest pending bundle). Returns the requirement metadata, external requirement link (for cross-referencing another Requirement MCP), and full IR2 blueprints + generated code + ground-truth image paths for every UI component in the bundle so the agent can decompose and implement them automatically.',
+    description: 'Read a UI requirement and component summaries. Explicit detail_level=full or a target language requests generated code.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -170,7 +170,7 @@ const TOOLS = [
         detail_level: {
           type: 'string',
           enum: ['full', 'blueprint_only', 'summary'],
-          description: 'Token optimization level: "full" (default, minified blueprint + code), "blueprint_only" (no code), or "summary" (semantic intent + paths only; fetch individual code via get_ui_item).'
+          description: 'Token optimization level: "full" (minified blueprint + code), "blueprint_only" (no code), or "summary" (default, semantic intent + paths only; fetch individual code via get_ui_item).'
         }
       }
     }
@@ -260,6 +260,15 @@ function formatItemSection(item, idx, langFilter, detailLevel = 'full') {
   if (item.assetsDir) lines.push(`- **SVG 图标资产目录**: \`${item.assetsDir}\``);
   if (item.irPath) lines.push(`- **完整 IR2 JSON**: \`${item.irPath}\``);
 
+  if (detailLevel === 'summary' && item.irPath) {
+    try {
+      const ir = JSON.parse(fs.readFileSync(item.irPath, 'utf8'));
+      const data = require('../ir2-core/design-context').summary(ir);
+      lines.push(JSON.stringify(data));
+      lines.push('按需读取组件 get_ui_item(query=' + JSON.stringify(item.id) + ')');
+      return lines.join('\n');
+    } catch { /* Older bundles may only have a lightweight blueprint. */ }
+  }
   const bpRaw = safeReadText(item.blueprintPath, 30000);
   let bpMinified = bpRaw;
   if (bpRaw) {
@@ -454,17 +463,9 @@ function handleToolCall(name, args = {}) {
       ''
     ].filter(v => v !== null).join('\n');
 
-    const detailLevel = args.detail_level || 'full';
+    const detailLevel = args.detail_level || (args.target_lang ? 'full' : 'summary');
     const itemSections = (bundle.items || []).map((it, idx) => formatItemSection(it, idx, langFilter, detailLevel)).join('\n\n---\n\n');
-    const footer = [
-      '',
-      '---',
-      '## 🤖 Agent 自动拆解与实现指引',
-      '1. 结合上方「外部需求链接/说明」与每个组件的「名称、备注、文案清单、IR2 蓝图」理解业务关系与交互边界；',
-      '2. 若组件嵌入到现有宿主工程（已有全局 `uiScale` / 缩放体系），请剥离生成代码外层的独立 `designScale` / `@Entry` 壳，直接复用宿主缩放体系；',
-      '3. 视觉真值图 (PNG) 仅作可选核对，核心结构与文案/风格约束已包含在语义摘要与蓝图中；',
-      `4. 全部实现并验证通过后，可调用 \`update_requirement_status\` 将 \`${bundle.shortId}\` 标记为 \`completed\`。`
-    ].join('\n');
+    const footer = '\n\n布局和控件意图均为推断。按需读取组件，核对原稿与需求，确认后独立派发任务。验收以运行证据为准。';
 
     return {
       content: [{ type: 'text', text: header + itemSections + footer }]
@@ -526,7 +527,7 @@ function processJsonRpcRequest(msg) {
         protocolVersion: negotiatedVersion,
         capabilities: { tools: {}, resources: {} },
         serverInfo: SERVER_INFO,
-        instructions: 'Use ui-forge to inspect and implement UI requirement bundles created in the DevBaton workbench. Call list_requirements to see available requirement IDs (e.g. R-xxxxxx), get_requirement_bundle to retrieve all decomposed UI components, blueprints, ground-truth PNGs, and external requirement links (reqLink), and update_requirement_status when implementation finishes.'
+        instructions: 'Use ui-forge to inspect and implement UI requirement bundles created in the DevBaton workbench. Call list_requirements to see available requirement IDs (e.g. R-xxxxxx), get_requirement_bundle for design summaries, get_ui_item for explicit full details. Confirm requirements and design with the user before dispatching tasks. Verify against original images before marking work complete.'
       }
     };
   }

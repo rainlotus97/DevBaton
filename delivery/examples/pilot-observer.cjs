@@ -1,7 +1,13 @@
 'use strict';
 // Test-only probe. No request headers or response bodies are persisted.
-// Only the isolated loopback GitHub fixture is in scope.
+// Only the isolated pilot process is in scope.
 const observe = event => process.stdout.write('DB_OBS '+JSON.stringify(event)+'\n');
+const {channel}=require('node:diagnostics_channel');
+let calls=0;
+channel('devbaton.agent.start').subscribe(()=>calls++);
+channel('devbaton.pilot.evidence').subscribe(({phase,action,links,queued})=>{
+  observe({evidenceAction:action,phase,links,queued,agentInvocations:calls});
+});
 const original = global.fetch;
 global.fetch = async (...args) => {
   const response = await original(...args);

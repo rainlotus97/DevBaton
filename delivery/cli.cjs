@@ -21,11 +21,12 @@ function location(config) {
 }
 
 // Use the existing stage tools in-process. Only the workflow MCP listens on a socket.
-async function launch(config, marker) {
+async function launch(config, marker, filename) {
   const address = location(config);
   const fingerprint = revisionFor(config);
   const info = projectInfo(config);
   protectEnvironment(config);
+  require('./github-auth.cjs').prepareLocal(config);
   const clients = new Map(), cleanup = [], databases = [];
   const root = config.artifacts || path.join(config.state, 'artifacts');
   const blobs = { ...artifacts(root), root };
@@ -55,7 +56,7 @@ async function launch(config, marker) {
   clients.set('local:ui', require('./components.cjs').localComponents);
   const runner = require('./runner.cjs').createRunner(db, config, blobs, clients);
   const instance = randomUUID();
-  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief) });
+  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief, filename) });
   await once(server, 'listening');
   const stopFile = path.join(config.state, instance + '.stop');
   writeAtomic(marker, JSON.stringify({ ...address, pid: process.pid, fingerprint, instance }));
@@ -124,14 +125,18 @@ async function doctor(config) {
     for(const name of new Set(names)){
       try{
         const agent=require('./agents.cjs').assertAgentRole(config,name,role);
-        if(!executable(agent.command||agent.provider))errors.push('Unavailable agent: '+name);
+        if(!executable(agent.provider==='agy-cli'?'agy':agent.command||agent.provider)){
+          // A hybrid workspace must stay reachable to configure a different CLI.
+          const editable=config.v3 && config.modelCenter && config.v3.workflow.execution!=='cli';
+          (editable?warnings:errors).push('Unavailable agent: '+name);
+        }
       }catch(error){if(!errors.includes(error.message))errors.push(error.message);}
     }
   }
   for (const key of checks.filter(key => !['review', 'qa'].includes(key))) {
     const spec = config.checks?.[key];
     if (!spec) { errors.push('Missing check: ' + key); continue; }
-    if (spec.mode === 'visual' && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
+    if (spec.mode === 'visual' && spec.verifier && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
     if (spec.mode === 'web') {
       const { chromium } = require('playwright-core');
       const locations = spec.browserExecutable ? [spec.browserExecutable] : [chromium.executablePath(),
@@ -177,7 +182,7 @@ async function main() {
     if (!result.ready) process.exitCode = 1;
     return print(result);
   }
-  if (command === 'serve') return launch(config, marker);
+  if (command === 'serve') return launch(config, marker, filename);
   const existing = active(marker);
   if (command === 'down') {
     if (!existing) return print({ stopped: true });
@@ -197,7 +202,7 @@ async function main() {
     const logfile = path.join(config.state, 'manager.log');
     const log = fs.openSync(logfile, 'a', 0o600);
     const child = fork(__filename, ['serve', '-c', filename], {
-      detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
+      windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log, 'ipc'], execArgv: []
     });
     fs.closeSync(log);
     await new Promise((resolve, reject) => {

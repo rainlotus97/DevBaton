@@ -55,7 +55,7 @@ async function scenario(t, options = {}, respond = () => null, base = 'a'.repeat
     }
     assert.fail('did not settle');
   }
-  return { runId, calls, call, settle, status, config, restart() { runner = init(); } };
+  return { db, runId, calls, call, settle, status, config, restart() { runner = init(); } };
 }
 
 function decision(state) {
@@ -386,7 +386,7 @@ test('saved drafts can be tested on HEAD under a delivery project without develo
         platform: draft.platform, checks: ['build', 'functional', 'qa'], contract: 'test' };
       calls.push(request);
       return { state: 'FINISHED', result: { status: 'PASS', checks: [evidence(request, 'build', 'PASS'),
-        evidence(request, 'functional', 'PASS', { cases: draft.cases.map(test => passingCase(test, store)) })] } };
+        evidence(request, 'functional', 'PASS', { cases: draft.cases.map(test => passingCase(test, store, request.checks.length===1 ? '/settings' : '/')) })] } };
     } }]
   ]);
   const runner = createRunner(db, config, store, clients);
@@ -439,6 +439,47 @@ test('saved drafts can be tested on HEAD under a delivery project without develo
   assert.equal(calls.length, 2);
   assert.equal(calls[1].includeQA, false);
   assert.notEqual(calls[1].jobKey, calls[0].jobKey);
+
+  const suite = {version:'uiforge/page-cases/v1',platform:'web',cases:draft.cases};
+  const data = call('test_assets',{action:'save',revision:0,suite});
+  const isolated = {action:'run',revision:data.revision,ids:suite.cases.map(row=>row.id),baseSha:info.baseSha};
+  await assert.rejects(call('test_assets',{...isolated,baseSha}),/提交已变化/);
+  const check = await call('test_assets',isolated);
+  assert.equal(check.testOnly,true);
+  assert.equal(check.draftId,null);
+  assert.deepEqual(check.requiredChecks,['functional']);
+  assert.equal((await call('list_drafts')).drafts.length,1);
+  await runner.tick();
+  await runner.tick();
+  assert.equal(calls.length,3);
+  assert.equal(calls[2].includeQA,false);
+  assert.deepEqual(calls[2].checks,['functional']);
+  assert.equal(call('run_status',{runId:check.id}).phase,'complete');
+  const again = await call('test_assets',isolated);
+  assert.equal(again.round,2);
+  // A paused diagnostic can be rerun days later. Its prior time and attempt
+  // budget must not turn a new machine-only execution into an instant hold.
+  const key = {runId:check.id};
+  const row = JSON.parse(db.prepare('SELECT data FROM runs WHERE id=?').get(key.runId).data);
+  Object.assign(row,{paused:true,hold:{stage:'test',code:'FAIL'},deadline:Date.now()-86400000,
+    budgetPausedAt:Date.now()-86400000,attempts:row.policy.maxAttempts});
+  db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(row),key.runId);
+  await call('test_assets',isolated);
+  await runner.tick(); await runner.tick();
+  assert.equal(call('run_status',key).phase,'complete');
+  assert.equal(calls.length,4);
+  assert.equal(calls[3].includeQA,false);
+
+  await call('test_assets',isolated);
+  call('pause_run',key);
+  call('close_run',{...key,confirmed:true,reason:'cancelled',note:'测试已过期'});
+  const [newRun,concurrent] = await Promise.all([call('test_assets',isolated),call('test_assets',isolated)]);
+  assert.notEqual(newRun.id,check.id);
+  assert.equal(concurrent.id,newRun.id);
+  assert.equal(call('run_status',key).decision.action,'closed');
+  await runner.tick(); await runner.tick();
+  assert.equal(calls.length,5);
+  assert.equal(call('run_status',{runId:newRun.id}).phase,'complete');
 });
 
 test('a paused run can resume a stopped task once, while preserving an explicit handoff', async t => {
@@ -648,4 +689,32 @@ test('a reused intermediate contribution still waits for its upstream repair',()
   assert.equal(eligible(run,tasks[2]),false);
   run.units.up.state='PASS';
   assert.equal(eligible(run,tasks[2]),true);
+});
+
+test('local-only handoff skips remote preflight and only recovers a matching independent receipt',async t=>{
+  const s=await scenario(t,{profile:'delivery',target:'main',
+    github:{repository:'example/app',target:'main',autoMerge:true},
+    stages:{requirements:'req',implement:'impl',review:'review',test:'test',publish:'pub'}});
+  const read=()=>JSON.parse(s.db.prepare('SELECT data FROM runs WHERE id=?').get(s.runId).data);
+  const save=state=>s.db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(state),s.runId);
+  save({...read(),legacyLocalOnly:true,sessionMode:false});
+  const before=await s.settle();
+  assert.equal(before.phase,'awaiting_acceptance');
+  assert.deepEqual(before.acceptance.actions,['local']);
+  assert.equal(before.acceptance.releasePreview,undefined);
+  const stuck={...read(),paused:true,phase:'review',hold:{stage:'review',code:'PICK_TAKEOVER'}};
+  const count=s.calls.length;
+  for(const patch of [{legacyLocalOnly:false},{autoDraftPR:true},{prAuthorization:{}},{round:stuck.round+1},
+      {evidence:stuck.evidence.filter(e=>e.check!=='functional')},{evidence:stuck.evidence.filter(e=>e.check!=='review')}]){
+    save({...stuck,...patch});
+    assert.throws(()=>s.call('resume_run'));
+  }
+  save(stuck);
+  const restored=s.call('resume_run');
+  assert.equal(restored.phase,'awaiting_acceptance');
+  assert.equal(restored.paused,false);
+  assert.deepEqual(restored.acceptance.actions,['local']);
+  assert.equal(restored.candidateSha,before.candidateSha);
+  assert.equal(s.calls.length,count);
+  assert.throws(()=>s.call('accept_candidate',{...decision(restored),action:'draft_pr'}));
 });

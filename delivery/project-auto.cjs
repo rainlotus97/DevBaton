@@ -96,7 +96,11 @@ function detectStack(dir) {
   } else if (exists('Cargo.toml')) {
     standards = { mode: 'quality', kind: 'standards', command: ['cargo', 'check'] };
   } else {
-    standards = { mode: 'quality', kind: 'standards', command: ['git', 'diff', '--check'] };
+    // Preflight has no range. Check the baseline commit against its first
+    // parent (or the empty tree for a root), then measure the full candidate diff.
+    standards = { mode: 'quality', kind: 'standards',
+      baselineCommand: ['git', 'show', '--check', '--format=short', '--first-parent', '-m', 'HEAD', '--'],
+      command: ['git', 'diff', '--check', '{baseSha}', 'HEAD', '--'] };
   }
 
   let build;
@@ -110,8 +114,6 @@ function detectStack(dir) {
     build = { command: ['cargo', 'test'] };
   } else if (exists('pyproject.toml') || exists('pytest.ini')) {
     build = { command: ['pytest'] };
-  } else {
-    build = { command: ['git', 'status', '--short'] };
   }
 
   const stacks = [
@@ -127,9 +129,9 @@ function detectStack(dir) {
     platform,
     stacks: stacks.length ? stacks : ['git'],
     packageName: typeof pkg?.name === 'string' ? pkg.name : undefined,
-    checks: { standards, build },
-    requiredChecks: ['standards', 'build', 'review'],
-    reviewNeeds: ['standards', 'build']
+    checks: { standards, ...(build && {build}) },
+    requiredChecks: ['standards', ...(build ? ['build'] : []), 'review'],
+    reviewNeeds: ['standards', ...(build ? ['build'] : [])]
   };
 }
 
@@ -153,20 +155,14 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const originIdentity = readOriginIdentitySync(dir)
     || (gitInfo.repository ? normalizeRemoteUrl(gitInfo.repository) : null);
 
-  let matchedByOrigin = false;
-  let existing = existingProjects.find(p => {
+  // Identical remotes can have independent working trees and delivery state.
+  const matches = existingProjects.filter(p => {
     if (!p?.repo) return false;
     try { return fs.realpathSync.native(p.repo) === dir; } catch { return false; }
   });
-  if (!existing && originIdentity) {
-    existing = existingProjects.find(p => {
-      const candidateOrigin = (p?.repo && readOriginIdentitySync(p.repo, p.github?.remote || 'origin'))
-        || (p?.github?.repository && normalizeRemoteUrl(p.github.repository))
-        || null;
-      return candidateOrigin === originIdentity;
-    });
-    if (existing) matchedByOrigin = true;
-  }
+  requireThat(matches.length <= 1, '同一仓库对应多个工作流，请先在目录绑定中明确选择');
+  const existing = matches[0];
+  requireThat(existing || !takenIds.has(id), '项目代号已用于其他目录，请更换代号');
 
   let parsedRepo = gitInfo.repository;
   if (options.prUrl) parsedRepo = parseGitRemote(options.prUrl).repository;
@@ -179,6 +175,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const config = {
     project: id,
     platform: stack.platform,
+    workflowVersion: 3,
     profile,
     repo: dir,
     port,
@@ -206,7 +203,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
     label,
     originIdentity,
     alreadyRegistered: existing ? existing.id : undefined,
-    matchedByOrigin,
+    matchedByOrigin: false,
     git: gitInfo,
     stack: { platform: stack.platform, stacks: stack.stacks },
     config
@@ -216,7 +213,15 @@ async function detectProject(directory, existingProjects = [], options = {}) {
 async function onboardProject(registry, args = {}) {
   const existing = typeof registry.registeredConfigs === 'function' ? registry.registeredConfigs() : [];
   const detected = await detectProject(args.directory, existing, args);
+  if(args.githubOrigin && args.profile==='delivery'){
+    requireThat(!detected.alreadyRegistered, '项目已接入，原交付方式已保留。请在原项目中核对发布配置。');
+    requireThat(detected.git.remotes.some(r=>r.name==='origin'&&r.host==='github.com'&&r.repository===detected.config.github?.repository),
+      '未检测到 github.com 的 origin。取消勾选即可使用本地交付。');
+  }
   if (detected.alreadyRegistered) {
+    requireThat(!args.sourceProjectId && !args.migrationDigest,'该仓库已接入，未重复迁移。请打开已有项目核对，原件仍保留。');
+    const prior = registry.bindings?.match(detected.directory);
+    requireThat(!prior || prior.projectId === detected.alreadyRegistered, '该目录已手动绑定到其他项目，请先在目录绑定中核对');
     return {
       applied: false,
       alreadyRegistered: true,
@@ -224,10 +229,14 @@ async function onboardProject(registry, args = {}) {
       detected
     };
   }
+  const upgrade = require('./project-upgrade.cjs');
+  const data = upgrade.snapshot(registry,detected,args.sourceProjectId);
+  const migration = data?.preview;
   if (args.apply !== true) {
     return {
       applied: false,
       alreadyRegistered: false,
+      migration,
       detected
     };
   }
@@ -238,39 +247,53 @@ async function onboardProject(registry, args = {}) {
   const configFile = path.join(dir, 'project.json');
   const stateDir = path.join(dir, 'state');
   const config = { ...detected.config, state: stateDir };
-  let previousInboxProjectId;
-  if (registry.bindings && typeof registry.isInbox === 'function') {
-    try {
-      const prior = registry.bindings.match(detected.directory);
-      if (prior?.projectId && registry.isInbox(prior.projectId)) previousInboxProjectId = prior.projectId;
-    } catch {}
+  if (migration || args.migrationDigest) {
+    requireThat(migration && args.migrationDigest===migration.digest, '请先预览并确认迁移范围。资料或绑定改变后需要重新预览');
   }
-  writeAtomic(configFile, JSON.stringify(config, null, 2) + '\n');
-  const registered = registry.registerManaged({ id: detected.id, label: detected.label, file: configFile });
-  if (registry.bindings) {
-    try { registry.bindings.set({ directory: detected.directory, projectId: registered.id }); } catch {}
+  // Reserve the directory before writing. A concurrent onboarding or an
+  // inactive project's original config must never be overwritten.
+  fs.mkdirSync(registry.managedDir, { recursive: true, mode: 0o700 });
+  try { fs.mkdirSync(dir, { mode: 0o700 }); }
+  catch (error) {
+    if (error.code === 'EEXIST') throw Error('项目代号已被占用，请刷新或更换代号');
+    throw error;
   }
-
-  let retiredEmptyInbox = false;
-  if (args.retireEmptyInbox === true && previousInboxProjectId && typeof registry.resolve === 'function' && typeof registry.recycle === 'function') {
+  let registered;
+  try {
+    writeAtomic(configFile, JSON.stringify(config, null, 2) + '\n');
+    const parsed = require('./server.cjs').parseConfig(configFile);
+    if (data) {
+      await upgrade.copyAssets(registry.root,parsed,data,detected.git.baseSha);
+      requireThat(await git(detected.directory,['rev-parse','HEAD'])===detected.git.baseSha,'仓库提交已变化，请重新预览');
+    }
+    // Serialize only publication across desktop and MCP processes. Compilation
+    // and Git inspection happen before acquiring the cross-process lock.
+    const lock = new (require('node:sqlite').DatabaseSync)(path.join(registry.managedDir,'registration.sqlite'));
     try {
-      const oldProj = await registry.resolve(previousInboxProjectId);
-      const [designs, briefs] = await Promise.all([
-        oldProj.call('inbox_list', { limit: 1 }),
-        oldProj.call('list_briefs')
-      ]);
-      const tasks = registry.tasks?.call ? registry.tasks.call(oldProj, { action: 'list', limit: 1 }) : { total: 0 };
-      if ((designs?.total || 0) === 0 && (briefs?.briefs?.length || 0) === 0 && (tasks?.total || 0) === 0) {
-        registry.recycle({ action: 'remove', projectId: previousInboxProjectId, confirm: oldProj.label });
-        retiredEmptyInbox = true;
+      lock.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+      const current=registry.registeredConfigs();
+      requireThat(!current.some(row=>row.repo===detected.directory || row.port===parsed.port),
+        '仓库或端口刚被其他会话接入，请刷新后重新预览');
+      const publish=()=>registry.registerManaged({id:detected.id,label:detected.label,file:configFile});
+      if (data) registered=upgrade.finish(registry,detected,parsed,data,publish);
+      else {
+        requireThat(!registry.bindings?.match(detected.directory),'目录绑定已变化，请重新预览');
+        registered=publish();
       }
-    } catch {}
+    } finally { lock.close(); }
+  } catch (error) {
+    if (!registry.registeredConfigs().some(row=>row.project===detected.id && row.state===stateDir))
+      fs.rmSync(dir,{recursive:true,force:true});
+    throw error;
   }
-
   let started = false;
   if (args.start === true) {
     const cli = path.resolve(__dirname, 'cli.cjs');
-    await execFileAsync(process.execPath, [cli, 'up', '-c', configFile], { timeout: 20000 });
+    try {
+      await execFileAsync(process.execPath, [cli, 'up', '-c', configFile], { timeout: 20000, windowsHide:true });
+    } catch {
+      throw Error('项目「'+registered.label+'」已保存并绑定，但执行服务未启动。请刷新项目列表并检查端口，无需再次迁移。');
+    }
     started = true;
   }
   return {
@@ -280,7 +303,7 @@ async function onboardProject(registry, args = {}) {
     projectId: registered.id,
     label: registered.label,
     port: config.port,
-    ...(previousInboxProjectId && { previousInboxProjectId, retiredEmptyInbox }),
+    ...(migration && { migration, previousInboxProjectId:migration.sourceId, retiredEmptyInbox:false }),
     configFile: path.basename(configFile),
     detected: { ...detected, config }
   };

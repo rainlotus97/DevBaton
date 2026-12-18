@@ -138,7 +138,8 @@ function renderProjects(previous, initial) {
     message($('target-note'), '原项目已变化，请重新选择。');
     return;
   }
-  const expected = rule || (!pageSource && remembered);
+  // A clipboard capture without a page has no reliable project identity.
+  const expected = rule;
   const matched = same(find(expected?.id), expected);
   const suggest = !expected && pageSource?.stable;
   selectTarget(matched ? expected.id : suggest ? NEW : '');
@@ -468,6 +469,7 @@ $('organize').onclick = () => {
     url.searchParams.set('projectId', target.id);
     if (group.value.trim()) url.searchParams.set('collection', group.value.trim());
   }
+  if(!target)url.searchParams.set('view','home');
   window.open(url.href, '_blank', 'noopener,noreferrer');
 };
 

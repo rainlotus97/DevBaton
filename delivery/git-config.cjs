@@ -109,6 +109,9 @@ async function inspectGit(config, signal) {
       ...(localPath ? { local: true } : {})
     })),
     ...(upstreamRemote ? { upstreamRepository: upstreamRemote.repository, upstreamPrBaseUrl: upstreamRemote.prBaseUrl } : {}),
+    ...(upstreamRemote?.host === 'github.com' && upstreamRemote.repository === repository &&
+      /^(?:git@github\.com:|ssh:\/\/github\.com\/)/.test(upstreamRemote.sanitizedUrl)
+      ? { preferredPushProtocol: 'ssh' } : {}),
     repository,
     provider: config.release?.provider || config.github?.provider || activeRemote?.provider || upstreamRemote?.provider || 'github',
     target,
@@ -118,6 +121,9 @@ async function inspectGit(config, signal) {
     prConfigured: !!(config.github?.repository && config.github?.target),
     profile: config.profile || (config.github ? 'delivery' : 'local'),
     autoDraftPR: config.github?.autoDraftPR === true,
+    prMode: config.release?.prMode || config.github?.prMode || 'draft_pr',
+    mergeMethod: config.release?.mergeMethod || config.github?.mergeMethod || 'merge',
+    branchTemplate: config.release?.branchTemplate || config.github?.branchTemplate || 'codex/{runId}',
     autoMerge: config.release?.autoMerge === true || config.github?.autoMerge === true,
     commit: config.release?.commit || config.github?.commit,
     cherryPick: config.release?.cherryPick?.targets || config.github?.cherryPick?.targets || []
@@ -142,6 +148,18 @@ async function configureGitPR(config, args = {}) {
   const autoDraftPR = args.autoDraftPR ?? (config.github?.autoDraftPR === true);
 
   const provider = args.provider || parsed?.provider || config.release?.provider || config.github?.provider || inspected.provider || 'github';
+  requireThat(['github', 'gitlab', 'gitea', 'gerrit', 'gitee'].includes(provider), '不支持的 Git 平台: ' + provider);
+  const prMode = args.prMode ?? config.release?.prMode ?? config.github?.prMode ?? 'draft_pr';
+  requireThat(['draft_pr', 'ready_pr', 'local_branch', 'push'].includes(prMode), 'prMode 仅支持 draft_pr、ready_pr、push 或 local_branch');
+  const mergeMethod = args.mergeMethod ?? config.release?.mergeMethod ?? config.github?.mergeMethod ?? 'merge';
+  requireThat(['merge', 'squash', 'rebase'].includes(mergeMethod), 'mergeMethod 仅支持 merge、squash 或 rebase');
+  const branchTemplate = args.branchTemplate !== undefined
+    ? args.branchTemplate
+    : (config.release?.branchTemplate ?? config.github?.branchTemplate);
+  if (branchTemplate !== undefined) {
+    requireThat(typeof branchTemplate === 'string' && branchTemplate.trim() && !branchTemplate.startsWith('-'),
+      'branchTemplate 必须为有效分支模板字符串');
+  }
   const github = {
     ...(config.github || {}),
     provider,
@@ -149,6 +167,9 @@ async function configureGitPR(config, args = {}) {
     target,
     remote,
     autoDraftPR: autoDraftPR === true,
+    prMode,
+    mergeMethod,
+    ...(branchTemplate !== undefined ? { branchTemplate: branchTemplate.trim() } : {}),
     ...(args.api !== undefined ? { api: args.api } : {}),
     ...(args.tokenEnv !== undefined ? { tokenEnv: args.tokenEnv } : {}),
     ...(args.autoMerge !== undefined ? { autoMerge: args.autoMerge === true } : {}),

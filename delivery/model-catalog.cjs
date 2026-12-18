@@ -25,6 +25,7 @@ function modelEndpointCandidates(baseUrl) {
 
 async function fetchModelList(baseUrl, headers, fetchImpl) {
   const urls = modelEndpointCandidates(baseUrl);
+  const budget = AbortSignal.timeout(12000);
   if (!urls.length) return { ok: false, status: 0, text: 'invalid base url' };
   let host;
   try { host = new URL(baseUrl).host; } catch { host = undefined; }
@@ -32,7 +33,7 @@ async function fetchModelList(baseUrl, headers, fetchImpl) {
     const res = await fetchImpl(url, {
       method: 'GET',
       redirect: 'error',
-      signal: AbortSignal.timeout(5000),
+      signal: budget,
       headers
     });
     const text = await res.text();
@@ -61,7 +62,7 @@ function probe(command, args, onLine, timeout = 6500) {
       done = true;
       clearTimeout(timer);
       child.stdin?.end();
-      if (child.exitCode === null) child.kill();
+      if (child.exitCode === null) child.kill(code === undefined ? 'SIGKILL' : 'SIGTERM');
       resolve({ code, stdout: outText, stderr: errText });
     }
     child.once('error', err => { errText = err.message; finish(undefined); });
@@ -225,11 +226,23 @@ async function discoverClaude({ env, settingsPath, fetchImpl, claudeAuth }) {
   };
 }
 
-async function discover(deps = {}) {
+async function discoverAgy(run = probe) {
+  try {
+    const result = await run('agy',['models'],undefined,25000);
+    if (result.code !== 0) return { models:[], diagnostic:probeError(result) };
+    const ids = new Set(result.stdout.split(/\r?\n/).filter(s=>s.includes('\t'))
+      .map(s=>s.split('\t')[0].trim()).filter(validModel));
+    return {models:[...ids].map(id=>{
+      const effort=id.match(/-(low|medium|high)$/i)?.[1]?.toLowerCase();
+      return effort?{id,efforts:[effort]}:{id};
+    }), source:'cli', ...(ids.size?{}:{diagnostic:{code:'EMPTY',message:'CLI 未返回可用模型，请在终端核对 agy models'}})};
+  } catch (error) { return { models:[], diagnostic:probeError({code:1,stderr:error.message}) }; }
+}
+
+async function discoverCodex(deps = {}) {
   const probeImpl = deps.probeImpl || probe;
   const fetchImpl = deps.fetchImpl || fetch;
   const env = deps.env || process.env;
-  const settingsPath = deps.settingsPath;
   const codexCfgPath = deps.codexConfigPath !== undefined
     ? deps.codexConfigPath
     : (deps.probeImpl ? null : path.join(os.homedir(), '.codex', 'config.toml'));
@@ -239,7 +252,7 @@ async function discover(deps = {}) {
   const models = new Map();
   let rpcError;
 
-  const [codexApp, codexLogin, claudeProbe] = await Promise.all([
+  const [codexApp, codexLogin] = await Promise.all([
     probeImpl('codex', ['app-server'], (line, send, finish) => {
       let data;
       try { data = JSON.parse(line); } catch { return; }
@@ -264,13 +277,7 @@ async function discover(deps = {}) {
       }
     }),
     probeImpl('codex', ['login', 'status']),
-    probeImpl('claude', ['auth', 'status', '--json'])
   ]);
-
-  let claudeAuth;
-  try { claudeAuth = JSON.parse(claudeProbe.stdout || '{}'); } catch { claudeAuth = null; }
-  const claude = await discoverClaude({ env, settingsPath, fetchImpl, claudeAuth });
-
   const loginText = `${codexLogin.stdout || ''}\n${codexLogin.stderr || ''}`;
   let codexLoggedIn = codexLogin.code === 0 ? true : codexLogin.code === 1 ? false : null;
   let codexAuthSource = codexLoggedIn === true
@@ -326,20 +333,62 @@ async function discover(deps = {}) {
   }
 
   return {
-    codex: {
       models: [...models.values()],
       loggedIn: codexLoggedIn,
       ...(codexAuthSource ? { authSource: codexAuthSource } : {}),
       ...(codexEndpointHost ? { endpointHost: codexEndpointHost } : {}),
       ...(codexDiagnostic ? { diagnostic: codexDiagnostic } : {})
-    },
-    claude
   };
 }
 
-let pending;
-function catalog() {
-  return pending ??= discover().finally(() => { pending = undefined; });
+async function inspectClaude(deps) {
+  const env = deps.env || process.env;
+  const settingsPath = deps.settingsPath;
+  const { configuredModels, token } = parseClaudeEnv(env,settingsPath);
+  const cli = token ? null : await (deps.probeImpl || probe)('claude',['auth','status','--json'],undefined,12000);
+  let auth;
+  try { auth = JSON.parse(cli?.stdout || '{}'); } catch { auth = {}; }
+  const result = await discoverClaude({env, settingsPath, fetchImpl:deps.fetchImpl || fetch, claudeAuth:auth});
+  if (cli && cli.code == null) result.diagnostic=probeError(cli);
+  if (result.diagnostic && result.diagnostic.code !== 'AUTH' && !result.models.length) {
+    result.loggedIn = null;
+    result.source = 'settings';
+    result.models = configuredModels.map(id=>({id}));
+  }
+  return result;
 }
 
-module.exports = { catalog, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };
+function probeError(result) {
+  if (/ENOENT|not found/i.test(result?.stderr || '')) return {code:'NOT_INSTALLED',message:'未找到 CLI，请检查工作台的 PATH'};
+  if (result?.code === undefined) return {code:'TIMEOUT',message:'检测超时，请检查 CLI 网络和代理'};
+  const {code,message}=classifyModelError(result.stderr || result.stdout || 'CLI unavailable');
+  return {code,message};
+}
+
+// A provider probe must be independent of role dispatch and other logins.
+// Only these built-in readers may run. No client-provided command or URL.
+const readers = Object.freeze({
+  codex:discoverCodex,
+  claude:inspectClaude,
+  'agy-cli':deps=>discoverAgy(deps.probeImpl || probe)
+});
+const pending = new Map();
+async function discover(deps = {}, only) {
+  if (only !== undefined && (typeof only!=='string'||!Object.hasOwn(readers,only))) throw Error('未知模型来源');
+  const ids=only?[only]:Object.keys(readers);
+  const rows=await Promise.all(ids.map(async id=>{
+    try { return [id,await readers[id](deps)]; }
+    catch (error) {
+      const {code,message}=classifyModelError(error);
+      return [id,{models:[],loggedIn:null,diagnostic:{code,message}}];
+    }
+  }));
+  return Object.fromEntries(rows);
+}
+function catalog(provider) {
+  if (provider === undefined) return Promise.all(Object.keys(readers).map(catalog)).then(rows=>Object.assign({},...rows));
+  if (typeof provider!=='string'||!Object.hasOwn(readers,provider)) throw Error('未知模型来源');
+  if (!pending.has(provider)) pending.set(provider,discover({},provider).finally(()=>pending.delete(provider)));
+  return pending.get(provider);
+}
+module.exports = { catalog, discoverAgy, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };

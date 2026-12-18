@@ -15,21 +15,32 @@ export async function requestJson(path, data, timeoutMs = 15000) {
 
 export function createWorkflowClient({ standalone, call }) {
   const infoCache = new Map();
+  const pending = new Map();
 
   async function projectInfo(projectId, force = false) {
     if (!projectId) return null;
     if (!force && infoCache.has(projectId)) return infoCache.get(projectId);
-    if (!standalone) {
-      const info = await call('workflow', { projectId, action: 'project_info' });
-      infoCache.set(projectId, info);
-      return info;
+    if (!force && pending.has(projectId)) return pending.get(projectId);
+    // The roster, home page and project settings can mount together. An old
+    // response must never repopulate the cache after a policy change.
+    const request = loadInfo(projectId);
+    pending.set(projectId,request);
+    try {
+      const data = await request;
+      if (pending.get(projectId) === request) infoCache.set(projectId,data);
+      return data;
+    } finally {
+      if (pending.get(projectId) === request) pending.delete(projectId);
     }
+  }
+
+  async function loadInfo(projectId) {
+    if (!standalone) return call('workflow', { projectId, action: 'project_info' });
     const res = await fetch('/workflows/' + encodeURIComponent(projectId) + '/project', {
       signal: AbortSignal.timeout(15000)
     });
     const data = await res.json();
     if (!res.ok) throw Error(data.error || '无法连接工作流服务');
-    infoCache.set(projectId, data);
     return data;
   }
 
@@ -38,7 +49,7 @@ export function createWorkflowClient({ standalone, call }) {
     if (!standalone) {
       return call('workflow', { projectId, action, input });
     }
-    const info = infoCache.get(projectId);
+    const info = infoCache.get(projectId) || await projectInfo(projectId);
     const ms = timeoutMs || (['create_brief', 'brief_turn', 'answer_brief'].includes(action) ? 120000 : 30000);
     const res = await fetch('/workflows/' + encodeURIComponent(projectId) + '/mcp', {
       method: 'POST',
@@ -62,17 +73,20 @@ export function createWorkflowClient({ standalone, call }) {
   }
 
   function clearCache(projectId) {
-    if (projectId) infoCache.delete(projectId);
-    else infoCache.clear();
+    for (const cache of [infoCache,pending]) {
+      if (projectId) cache.delete(projectId);
+      else cache.clear();
+    }
   }
 
   async function snapshot(projectId, { includeBriefs = true } = {}) {
     try {
+      const binding=await projectInfo(projectId);
       const [info, briefRes, draftRes, runRes] = await Promise.all([
-        projectInfo(projectId),
+        standalone?invoke(projectId,'project_info').then(details=>({...binding,...details})).catch(()=>binding):binding,
         includeBriefs ? invoke(projectId, 'list_briefs').catch(() => ({ briefs: [] })) : Promise.resolve({ briefs: [] }),
-        invoke(projectId, 'list_drafts').catch(() => ({ drafts: [] })),
-        invoke(projectId, 'list_runs').catch(() => ({ runs: [] }))
+        invoke(projectId, 'list_drafts'),
+        invoke(projectId, 'list_runs')
       ]);
       return {
         direct: true,
@@ -83,6 +97,7 @@ export function createWorkflowClient({ standalone, call }) {
       };
     } catch {
       const idx = await requestJson('/delivery-index', { projectId });
+      if (!Array.isArray(idx.runs) || !Array.isArray(idx.drafts)) throw Error('暂时无法核对草案与运行记录，请刷新重试。');
       return {
         direct: false,
         info: idx,

@@ -172,3 +172,21 @@ test('a replaced folder cannot silently redirect a binding into a different chec
   db.set({ directory, projectId: null });
   assert.equal(db.match(directory).projectId, 'flow');
 });
+
+test('two clones of the same remote stay separate, and A → B → A cannot revive old panels',t=>{
+  const f=fixture(t);
+  for(const name of ['checkout','clone']){
+    fs.writeFileSync(path.join(f.folder(name+'/.git'),'config'),'[remote "origin"]\n  url = https://github.com/example/shared.git\n');
+  }
+  f.addWorkflow('app',f.folder('checkout'));
+  const db=f.open(),directory=f.folder('clone');
+  assert.equal(db.match(directory),null);
+  const other=f.create('另一个项目').id;
+  db.set({directory,projectId:'app'});
+  const first=db.match(directory);
+  db.set({directory,projectId:'app'});
+  assert.equal(db.match(directory).identity,first.identity);
+  db.set({directory,projectId:other});
+  db.set({directory,projectId:'app'});
+  assert.notEqual(db.match(directory).identity,first.identity);
+});

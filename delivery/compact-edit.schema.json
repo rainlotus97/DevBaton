@@ -1,0 +1,11 @@
+{
+  "type":"object","additionalProperties":false,
+  "required":["summary","edits"],
+  "properties":{
+    "summary":{"type":"string"},
+    "edits":{"type":"array","items":{
+      "type":"object","additionalProperties":false,"required":["before","after"],
+      "properties":{"before":{"type":"string"},"after":{"type":"string"}}
+    }}
+  }
+}

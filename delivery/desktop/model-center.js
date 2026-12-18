@@ -3,9 +3,30 @@ const bi=(zh,en)=>typeof document!=='undefined'&&document.documentElement?.lang=
 // Role preferences are scoped to the project and snapshotted by a new run.
 // Only the desktop service may discover CLIs or persist the configuration.
 const defaults={planner:'high',developer:'medium',qa:'high',review:'high'};
-const providers={codex:'Codex',claude:'Claude'};
+const providers={codex:'Codex',claude:'Claude','agy-cli':'AGY CLI'};
 const levelLabel=key=>({low:bi('低','Low'),medium:bi('中','Medium'),high:bi('高','High'),xhigh:bi('超高','Extra High'),max:'Max',ultra:'Ultra'})[key]||key;
 const levels={low:'低',medium:'中',high:'高',xhigh:'超高',max:'Max',ultra:'Ultra'};
+
+// Only keep model identifiers and effort options for this project's tab.
+// Never persist account details, endpoints, diagnostics or CLI output.
+const cacheKey=(project,id)=>'devbaton.catalog.'+encodeURIComponent(project)+'/'+id;
+function remember(project,id,row){
+  if(!row.models.length||row.diagnostic||row.source==='settings')return;
+  const models=row.models.slice(0,256).map(({id,efforts})=>({id,efforts}));
+  try{sessionStorage.setItem(cacheKey(project,id),JSON.stringify({models,at:Date.now()}));}catch{}
+}
+function recall(project,id){
+  try{
+    const key=cacheKey(project,id);
+    const saved=JSON.parse(sessionStorage.getItem(key));
+    if(saved?.at<=Date.now() && saved.at>Date.now()-1800000 && Array.isArray(saved.models) &&
+      saved.models.length && saved.models.every(m=>typeof m.id==='string' &&
+        (!m.efforts||Array.isArray(m.efforts)&&m.efforts.every(v=>Object.hasOwn(levels,v))))) {
+      return {models:saved.models,source:'cached'};
+    }
+    sessionStorage.removeItem(key);
+  }catch{}
+}
 
 export function createCatalogState(){
   let projectId, value={};
@@ -16,6 +37,8 @@ export function createCatalogState(){
   };
 }
 export function allowedEfforts(catalog,provider,model){
+  const pinned=provider==='agy-cli' && model.match(/-(low|medium|high)$/i)?.[1].toLowerCase();
+  if(pinned)return [pinned];
   const efforts=catalog[provider]?.models.find(row=>row.id===model)?.efforts;
   return efforts?.length?efforts:provider==='codex'?Object.keys(levels):['low','medium','high'];
 }
@@ -27,16 +50,13 @@ export function modelCenter({$,element,request}){
   const controls=Object.keys(defaults).map(role=>({
     role,provider:$(role+'Provider'),model:$(role+'Model'),effort:$(role+'Effort')
   }));
-  for(const {provider,effort} of controls){
+  for(const {provider,effort,role} of controls){
     for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
     for(const [id,name] of Object.entries(levels))effort.add(new Option(name,id));
   }
-  // Put each stable selector on the interactive combobox, not its hidden select.
+  // The shared picker derives the interactive .trigger ID on every refresh.
+  // Removing the source ID would also remove the visible selector.
   window.UIForgeSelect.refresh();
-  for(const field of body.querySelectorAll('select')){
-    field.nextElementSibling.dataset.testid=field.dataset.testid;
-    delete field.dataset.testid;
-  }
 
   let project,snapshot,serial=0,saving=false;
   function show(text,error=false){
@@ -46,11 +66,22 @@ export function modelCenter({$,element,request}){
   const catalogState=createCatalogState();
   function choices(field,selected){
     const {provider,model,effort}=field;
-    const current=selected||effort.value;
+    // Each row owns its choices. Switching providers must not send another
+    // provider's model id or unsupported effort to a CLI.
+    if(selected!==undefined)field.byProvider=new Map();
+    const remembered=field.byProvider.get(provider.value);
+    if(selected===undefined && field.lastProvider!==provider.value){
+      model.value=remembered?.model||'';
+      selected=remembered?.effort||defaults[field.role];
+    }
+    field.lastProvider=provider.value;
+    let current=selected||effort.value;
     const catalog=catalogState.get();
     const info=catalog[provider.value]?.models.find(row=>row.id===model.value);
     const allowed=allowedEfforts(catalog,provider.value,model.value);
-    const values=allowed.includes(current)?allowed:[...allowed,current];
+    if(!allowed.includes(current))current=allowed.includes(defaults[field.role])?defaults[field.role]:allowed[0];
+    const values=allowed;
+    field.byProvider.set(provider.value,{model:model.value,effort:current});
     if([...effort.options].map(o=>o.value).join()!==values.join()){
       effort.replaceChildren(...values.map(key=>new Option(levelLabel(key),key)));
     }else{
@@ -58,7 +89,7 @@ export function modelCenter({$,element,request}){
     }
     effort.value=current;
     if(model.dataset.ufList!=='catalog-'+provider.value)model.setAttribute('list','catalog-'+provider.value);
-    field.invalid=!allowed.includes(current);
+
     if(field.hint){
       const example=!model.value && catalog[provider.value]?.models.find(row=>row.efforts?.length);
       const strengths=values=>values.map(k=>levelLabel(k)).join(' / ');
@@ -81,11 +112,13 @@ export function modelCenter({$,element,request}){
     field.entries=items.map((item,i)=>{
       const line=element('div','','modelRow');
       const provider=element('select',''),model=element('input',''),effort=element('select','');
-      const entry={provider,model,effort};
+      const entry={role,provider,model,effort};
       for(const [id,name] of Object.entries(providers))provider.add(new Option(name,id));
       provider.value=item.provider;model.value=item.model;model.placeholder='备用模型';
       const prefix='models.'+role+'.backup.'+i;
+      provider.dataset.testid=prefix+'.provider';
       model.dataset.testid=prefix+'.model';
+      effort.dataset.testid=prefix+'.effort';
       model.setAttribute('aria-label','备用模型 '+(i+1));
       provider.setAttribute('aria-label','备用执行器 '+(i+1));
       effort.setAttribute('aria-label','备用推理强度 '+(i+1));
@@ -164,7 +197,7 @@ export function modelCenter({$,element,request}){
     reload.disabled=busy;
     cancel.disabled=saving;
     reset.disabled=disabled;
-    $('modelsDiscover').disabled=disabled;
+    for(const button of $('modelsProviders').querySelectorAll('button')) button.disabled=disabled||button.getAttribute('aria-busy')==='true';
     save.disabled=disabled||!dirty();
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
@@ -180,6 +213,7 @@ export function modelCenter({$,element,request}){
     }
   }
   function change(){
+    if(saving)return;
     for(const field of controls){
       choices(field);
       for(const entry of field.entries)choices(entry);
@@ -190,6 +224,7 @@ export function modelCenter({$,element,request}){
     show(save.disabled?bi('适用于下次新运行。','Applies to future runs.'):bi('有未保存的更改。','Unsaved changes.'));
   }
   body.oninput=change;
+  body.onchange=change;
   reset.onclick=()=>{populate();change();};
   panel.oncancel=e=>{if(saving)e.preventDefault();};
   panel.onclose=()=>{
@@ -210,14 +245,28 @@ export function modelCenter({$,element,request}){
       const result=await request('/model-center',payload);
       if(ticket!==serial||!panel.open)return;
       snapshot=result;
+      if(write){
+        window.dispatchEvent(new CustomEvent('devbaton-models-saved',{detail:{projectId:project.id}}));
+        try{localStorage.setItem('devbaton.models.'+project.id,result.version);}catch{}
+      }
       populate(result.roles);
       const list=$('modelsProviders');
       list.replaceChildren();
       for(const item of result.providers){
         if(!Object.hasOwn(providers,item.id))continue;
-        const chip=element('span','',item.installed?'installed':'');
-        chip.append(element('b',providers[item.id]),element('small',item.installed?bi('已安装 ','Installed ')+(item.version||''):bi('未安装','Not installed')));
-        chip.lastElementChild.dataset.cli=item.id;
+        const chip=element('article','','provider-card');
+        const title=element('div','','provider-title');
+        title.append(element('b',providers[item.id]),element('small',item.installed?(item.version||bi('已安装','Installed')):bi('未找到 CLI','CLI unavailable')));
+        const status=element('small','','provider-result');
+        status.dataset.cli=item.id;
+        status.setAttribute('aria-live','polite');
+        const button=element('button',bi('获取模型','Discover'));
+        button.type='button';
+        button.dataset.testid=item.id==='codex'?'models.discover':'models.discover.'+item.id;
+        button.setAttribute('aria-label',providers[item.id]+' · '+button.textContent);
+        button.onclick=()=>inspect(item.id,button,status);
+        chip.append(title,button,status);
+        describe(item.id,status);
         list.append(chip);
       }
       body.hidden=false;
@@ -236,52 +285,67 @@ export function modelCenter({$,element,request}){
       if(ticket===serial){saving=false;lock(false);}
     }
   }
-  $('modelsDiscover').onclick=async()=>{
-    const ticket=serial;
-    const output=$('modelsCatalog');
-    const button=$('modelsDiscover');
+  function describe(id,output){
+    const row=catalogState.get()[id];
+    if(!row){output.textContent=bi('尚未获取','Not checked');return;}
+    const source=row.source==='cached'?bi('上次获取，未重新验证','Cached, unverified'):
+      row.source==='settings'?bi('本地配置，未验证','Local settings, unverified'):
+      row.aliases?bi('登录账号别名','Account aliases'):
+      row.authSource==='api'?'API':row.authSource==='chatgpt'?'ChatGPT':'CLI';
+    const count=!row.models.length && row.diagnostic?bi('获取失败','Discovery failed'):row.models.length+bi(' 个模型',' models');
+    output.textContent=[count,source,row.endpointHost,row.diagnostic?.message].filter(Boolean).join(' · ');
+    output.classList.toggle('danger',!!row.diagnostic);
+  }
+  async function inspect(id,button,output){
+    const ticket=serial,projectId=project.id;
     button.disabled=true;
-    output.textContent=bi('检测中…','Inspecting…');
+    button.setAttribute('aria-busy','true');
+    output.textContent=bi('正在检测…','Checking…');
     try{
-      const data=await request('/model-center',{projectId:project.id,catalog:true});
-      if(ticket!==serial||!panel.open)return;
-      catalogState.set(data);
-      for(const id of Object.keys(providers)){
-        const provider=data[id];
-        const list=$('catalog-'+id);
-        list.replaceChildren(...provider.models.map(row=>new Option(row.id,row.id)));
-        const chip=$('modelsProviders').querySelector('[data-cli="'+id+'"]');
-        if(chip){
-          const diag=provider.diagnostic?.code;
-          chip.textContent=diag==='AUTH'?(provider.authSource==='none'?bi('未登录','Signed out'):bi('凭据失效','Invalid auth'))
-            :diag==='QUOTA'?bi('额度不足','Quota exceeded')
-            :diag==='RATE_LIMIT'?bi('限流中','Rate limited')
-            :diag==='NETWORK'?bi('连接失败','Network error')
-            :provider.loggedIn===true?(bi('已登录','Signed in')+(provider.endpointHost?' · '+provider.endpointHost:provider.authSource==='api'?' · API':provider.authSource==='chatgpt'?' · ChatGPT':''))
-            :provider.loggedIn===false?bi('未登录','Signed out'):bi('状态未知','Unknown');
-        }
+      const data=await request('/model-center',{projectId,catalog:true,provider:id});
+      if(ticket!==serial||!panel.open||projectId!==project?.id)return;
+      const row=data[id];
+      if(!Array.isArray(row?.models))throw Error('Missing catalog');
+      const previous=catalogState.get()[id];
+      if(!row.models.length && row.diagnostic && previous?.models.length){
+        catalogState.set({...catalogState.get(),[id]:{models:previous.models,source:'cached',diagnostic:row.diagnostic}});
+        describe(id,output);
+        return;
       }
-      const summary=(name,row)=>name+' '+row.models.length+bi(' 个模型',' models')+(row.diagnostic?.message?' ('+row.diagnostic.message+')':'');
-      output.textContent=summary('Codex',data.codex)+' · '+summary('Claude',data.claude);
+      remember(projectId,id,row);
+      catalogState.set({...catalogState.get(),[id]:row});
+      $('catalog-'+id).replaceChildren(...row.models.map(m=>new Option(m.id,m.id)));
+      describe(id,output);
       window.UIForgeSelect.refresh();
       change();
-    }catch(e){if(ticket===serial)output.textContent=bi('检测失败，可手动填写','Inspection failed; type a model ID');}
-    finally{if(ticket===serial)button.disabled=false;}
-  };
+    }catch{
+      if(ticket===serial)output.textContent=bi('连接失败，保留当前选项，可手动填写','Could not connect. Existing options retained.');
+    }finally{
+      button.removeAttribute('aria-busy');
+      button.disabled=!snapshot?.editable||saving;
+    }
+  }
   reload.onclick=()=>sync();
-  save.onclick=()=>{
-    if(controls.some(field=>!field.detail.hidden&&[field,...field.entries].some(item=>item.invalid)))
-      return show(bi('当前模型不支持所选推理强度，请重新选择。','Selected effort is not supported by this model.'),true);
-    sync(true);
-  };
+  save.onclick=()=>sync(true);
+  window.addEventListener('storage',event=>{
+    if(!panel.open || !snapshot || saving || event.key!=='devbaton.models.'+project?.id ||
+      !event.newValue || event.newValue===snapshot.version)return;
+    if(dirty()){
+      show(bi('其他窗口已更新配置，已保留本页修改。重新加载后可继续编辑。',
+        'Settings changed in another tab. Your edits are preserved. Reload to use the new settings.'),true);
+      return;
+    }
+    void sync();
+  });
   open.onclick=()=>{
     if(!project)return;
     snapshot=null;
     if(catalogState.open(project.id))
       for(const id of Object.keys(providers)){
-        $('catalog-'+id).replaceChildren();
+        const row=recall(project.id,id);
+        if(row)catalogState.set({...catalogState.get(),[id]:row});
+        $('catalog-'+id).replaceChildren(...(row?.models||[]).map(m=>new Option(m.id,m.id)));
       }
-    $('modelsCatalog').textContent=bi('点击「一键获取模型」读取当前环境可用模型','Click "Discover Models" to inspect locally available CLI models');
     body.hidden=true;
     $('modelsProject').textContent=project.label||project.id;
     panel.showModal();

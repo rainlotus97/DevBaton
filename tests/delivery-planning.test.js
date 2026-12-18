@@ -35,7 +35,7 @@ async function setup(t) {
   }});
   t.after(()=>{planning.close();db.close();fs.rmSync(dir,{force:true,recursive:true});});
   const call = async (name,args={}) => (planning.tools[name] || drafts[name]).call(args);
-  return {call,dir,plan:exampleTasks(sha)};
+  return {call,dir,db,config,plan:exampleTasks(sha)};
 }
 
 test('pin multiple designs and original DOCX bytes, preview selectively, reject unknown sources and stale turns',async t=>{
@@ -233,4 +233,119 @@ test('large fan-in graphs are indexed by byte budget and prioritize the selected
   assert.ok(page.next);
   const row=await call('read_brief_section',{...key(turn),name:'tasks',rowId:'unit109'});
   assert.equal(JSON.parse(row.text).dependsOn.length,111);
+});
+
+test('mandatory Story and IR/SR cases are reviewed as one revision, with immutable acceptance criteria',async t=>{
+  const {call,db,config}=await setup(t);
+  const {verify}=require('../delivery/document-policy.cjs');
+  config.v3=require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required',storyTemplate:'说明目录绑定的职责'}});
+  const plan=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const item=await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'请核对',plan}});
+  const b=plan.behaviors[0],architecture=b.architecture;
+  b.architecture='待补充';
+  await assert.rejects(propose,/architecture/);
+  b.architecture=architecture;
+  const steps=plan.cases[0].steps,assertion=steps.pop();
+  steps.push({action:'visible',testId:assertion.testId});
+  await assert.rejects(propose,/实际状态断言/);
+  steps[steps.length-1]=assertion;
+  const proposal=await propose();
+  assert.throws(()=>verify(db,config,proposal.plan,''),/未确认/);
+  const {draftId}=await call('adopt_plan',key(proposal));
+  const {draft}=await call('get_draft',{draftId,version:1});
+  verify(db,config,draft,draftId);
+  draft.cases[0].expected='篡改预期';
+  assert.throws(()=>verify(db,config,draft,draftId),/已修改/);
+});
+
+test('off adds no prompt, optional generation requires an explicit decision for each active document',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  assert.equal(docs.instructions({}),'');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'auto',cases:'auto'}})};
+  const story={generate:false,reason:'单处文案修改'};
+  assert.throws(()=>docs.compile(config,{}, {story}),/documents.cases/);
+  assert.equal(docs.compile(config,{}, {story,cases:story}).cases.generate,false);
+});
+
+test('approved sample exports one Story and a blank IR/SR suite with the same stable case ids',()=>{
+  const plan=require('../docs/examples/first-run-plan.json');
+  const {briefDocument}=require('../delivery/panel/documents.js');
+  const {exportXlsx}=require('../delivery/export-xlsx.cjs');
+  const {unzipSync,strFromU8}=require('fflate');
+  const story=briefDocument({plan,version:1},'Story');
+  assert.doesNotMatch(story,/待补充/);
+  const file=exportXlsx({draft:plan,mode:'blank'});
+  const xml=strFromU8(unzipSync(Buffer.from(file.base64,'base64'))['xl/worksheets/sheet1.xml']);
+  assert.equal(file.count,2);
+  for(const c of plan.cases){
+    assert.ok(story.includes(c.id)&&xml.includes(c.id)&&xml.includes(c.sr));
+    assert.ok(xml.includes(c.precondition)&&xml.includes(c.expected));
+  }
+  assert.match(xml,/mergeCell ref="D2:D3"/);
+  assert.match(xml,/Pass,Failed,Block/);
+});
+
+test('required IR/SR metadata survives library hydration without replacing approved steps or expected values', async t => {
+  const {call,config} = await setup(t);
+  config.v3 = require('../delivery/workflow-config.cjs').resolve({documents:{cases:'required'}});
+  const plan = structuredClone(require('../docs/examples/first-run-plan.json'));
+  const original = plan.cases[0];
+  const library = {version:'uiforge/page-cases/v1',cases:[original]};
+  fs.writeFileSync(path.join(config.repo,'cases.json'),JSON.stringify(library));
+  await git(config.repo,['add','cases.json']);
+  await git(config.repo,['commit','-m','approved cases']);
+  config.caseLibrary={path:'cases.json'};
+  const item = await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const {steps,expected,...metadata}=original;
+  plan.cases[0]={...metadata,libraryId:original.id,steps:[],expected:'不得覆盖库中的预期',status:'PASS'};
+  const context=await call('brief_context',key(item));
+  assert.match(context.rules,/复用 libraryId/);
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'复用已核对步骤',plan}});
+  const result=await propose();
+  const hydrated=result.plan.cases[0];
+  assert.equal(hydrated.pageSource.caseId,original.id);
+  assert.equal(hydrated.status,undefined);
+  for (const [key,value] of Object.entries(original)) assert.deepEqual(hydrated[key],value);
+  await require('../delivery/page-cases.cjs').verifySources({...config,checks:{functional:{mode:'web'}}},result.plan);
+  const {draft}=await call('get_draft',{draftId:(await call('adopt_plan',key(result))).draftId});
+  assert.equal(draft.cases[0].sr,original.sr);
+  assert.deepEqual(draft.cases[0].steps,steps);
+  assert.equal(draft.cases[0].expected,expected);
+});
+
+test('PNG is opt-in and metered, unstyled HTML and CSS remain inert sources',async t=>{
+  const {call}=await setup(t);
+  const {encodePng}=require('../packages/verifier/png-diff.js');
+  const png=encodePng(4,3,Buffer.alloc(48,255)).toString('base64');
+  const files=[{name:'screen.PNG',base64:png},{name:'widget.html',text:'<button>打开</button><script>alert(1)</script>'},
+    {name:'widget.css',text:'button{color:red}'}];
+  const item=await call('create_brief',{input:{files}});
+  const context=await call('brief_context',key(item));
+  assert.match(context.sources[0].preview,/4 × 3/);
+  assert.match(context.sources[1].preview,/不设像素基准/);
+  assert.match(context.sources[2].preview,/选择器/);
+  assert.ok(!JSON.stringify(context).includes(png));
+  const result=await call('read_brief_source',{...key(item),sourceId:'doc1',detail:'image'});
+  assert.equal(result.base64,png);
+  const updated=await call('brief_context',key(item));
+  assert.equal(updated.designUsage.imageBytes,Buffer.from(png,'base64').length);
+  await assert.rejects(async()=>call('read_brief_source',{...key(item),sourceId:'doc2',detail:'image'}),/PNG/);
+  await assert.rejects(call('create_brief',{input:{files:[{name:'fake.png',text:'no'}]}}),/PNG/);
+});
+
+test('required documents reject nested placeholders, pasted sections and duplicate automation',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required'}})};
+  const draft=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const b=draft.behaviors[0], design=b.codeDesign;
+  b.codeDesign={...design,missing:'TODO'};
+  assert.throws(()=>docs.compile(config,draft),/codeDesign/);
+  b.codeDesign=[b.architecture+' '];
+  assert.throws(()=>docs.compile(config,draft),/重复/);
+  b.codeDesign=design;
+  const [first,second]=draft.cases;
+  second.steps=first.steps;
+  second.precondition=first.precondition;
+  assert.throws(()=>docs.compile(config,draft),/自动化步骤重复/);
 });

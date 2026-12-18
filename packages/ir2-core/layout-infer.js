@@ -244,6 +244,9 @@
     absorbMatchingBackgrounds(root);
 
     if (
+      // A full-size singleton still needs its own bindable layer below
+      // the artboard. All callers, including browser preview, share this rule.
+      flatIRNodes.length > 1 &&
       root.children.length === 1 &&
       root.children[0].type === 'Box' &&
       boxesMatch(root.children[0].layout.boundingBox, viewport, 4)
@@ -1748,7 +1751,10 @@
       if (rowBuilt.layout.justifyContent !== 'space-between' && rowBuilt.children.length >= 3) {
         for (const ch of rowBuilt.children) {
           if (ch.type === 'Column' && ch.layout.width?.mode === 'hug' && ch.layout.boundingBox.width <= 160) {
-            ch.layout.minWidth = { mode: 'fixed', value: ch.layout.boundingBox.width };
+            // L1 boxes are rounded to integer pixels. A CJK run that was
+            // rounded down (e.g. 53.047 → 53) otherwise wraps its last glyph.
+            const rounding = ch.children?.every(c => c.type === 'Text') ? 0.5 : 0;
+            ch.layout.minWidth = { mode: 'fixed', value: ch.layout.boundingBox.width + rounding };
           }
         }
       }
@@ -2042,7 +2048,9 @@
     let normResult = { baseUnit: 4, diagnostics: [] };
     if (LayoutNormalizer && metaOverrides.normalizeLayout !== false) {
       normResult = LayoutNormalizer.normalizeContainerBudgets(root, {
-        snapToGrid: metaOverrides.snapToGrid !== false
+        // Opt-in: rounding every measured gap compounds the error in tall
+        // columns. Keep inferred design units separate from measured spacing.
+        snapToGrid: metaOverrides.snapToGrid === true
       });
     }
 
@@ -2073,11 +2081,12 @@
       schemaVersion: '2.2.0',
       meta: {
         sourcePlatform: metaOverrides.sourcePlatform || 'svg',
-        exportedAt: new Date().toISOString(),
+        pipeline: 'design/3',
+        ...(l1Scene.occluded?.length ? { occluded: l1Scene.occluded } : {}),
         viewport: {
           width: l1Scene.viewport.width,
           height: l1Scene.viewport.height,
-          devicePixelRatio: 2
+          devicePixelRatio: metaOverrides.devicePixelRatio || 1
         },
         baseUnit: 'px',
         designBaseUnitPx: normResult.baseUnit,

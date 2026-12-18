@@ -74,7 +74,10 @@
       const stops = (paint.stops || []).map(s => `${normalizeColor(s.color.value, op) || s.color.value} ${Math.round(s.position * 100)}%`);
       const cx = Math.round((paint.center?.x ?? 0.5) * 100);
       const cy = Math.round((paint.center?.y ?? 0.5) * 100);
-      return `radial-gradient(${paint.shape || 'circle'} at ${cx}% ${cy}%, ${stops.join(', ')})`;
+      const shape = paint.radiusX > 0 && paint.radiusY > 0
+        ? `ellipse ${Math.round(paint.radiusX*1000)/10}% ${Math.round(paint.radiusY*1000)/10}%`
+        : paint.shape || 'circle';
+      return `radial-gradient(${shape} at ${cx}% ${cy}%, ${stops.join(', ')})`;
     }
     if (paint.type === 'image' && assets?.[paint.assetId]?.content) {
       let src = assets[paint.assetId].content;
@@ -387,6 +390,7 @@
         styles.justifyItems = L.grid.justifyItems || 'stretch';
       } else if (node.type === 'Stack') {
         styles.position = 'relative';
+        if (L.responsive?.policy === 'fluid' && !isRoot && !styles.maxWidth) styles.maxWidth = '100%';
       }
 
       if (L.position === 'relative') styles.position = 'relative';

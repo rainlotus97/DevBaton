@@ -85,7 +85,7 @@ small,.empty{color:var(--muted);font-size:12px}
 #query{flex:1}button.uf-select[data-select="collection"]{max-width:45%}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(126px,43%),1fr));gap:10px;margin-top:12px;overflow:auto;max-height:360px;padding:2px}
 #grid.list{display:flex;flex-direction:column}
-.tile,.ref{position:relative;text-align:left;padding:6px;overflow:hidden;animation:fade .2s both}
+.tile,.ref{position:relative;text-align:left;padding:6px;overflow:hidden}
 .art{position:relative}
 .art .tile{width:100%}
 .enlarge{position:absolute;bottom:5px;right:5px;background:var(--tint);color:var(--green);border:0;border-radius:6px;padding:4px 7px;font-size:12px}
@@ -126,9 +126,17 @@ dialog footer{justify-content:flex-end;gap:8px;margin-top:16px;padding-top:12px;
 #bindings{width:min(530px,95%);padding:clamp(14px,4vw,24px)}
 #bindings header{justify-content:space-between;margin-bottom:0}
 #bindings p{color:var(--muted);font-size:13px}
-#bindingForm{display:grid;gap:6px;margin:15px 0 6px}
+#bindingForm:not([hidden]){display:grid;gap:6px;margin:12px 0}
+#bindings [hidden]{display:none!important}
+#bindingChoices{display:flex;gap:6px;flex-wrap:wrap;margin:12px 0}
+#bindings #bindingChoices button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
+#bindingList details{color:var(--muted);padding:8px 0;font-size:12px}
+#bindingList details p{margin:6px 0}
+#bindingList small{color:var(--muted);margin-top:3px}
+#bindingStatus:not(:empty){display:block;margin:8px 0}
 #directory{margin-bottom:5px}
-#bindingForm footer{margin-top:4px;flex-wrap:nowrap}
+#bindings #migrationPreview{padding:12px 14px;border:1px solid var(--line);border-radius:10px;line-height:1.7;overflow-wrap:anywhere;color:inherit}
+#bindingForm footer{margin-top:4px;justify-content:flex-end}
 #saveBinding{background:var(--accent);color:var(--on-accent);flex:none}
 #bindingStatus{margin-right:auto;color:var(--green);overflow-wrap:anywhere;font-size:13px}
 #bindingStatus.danger{color:var(--red)}
@@ -188,10 +196,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
 #handoff:hover,#copy:hover,#saveTask:hover,#updateTask:hover,#saveBinding:hover,#confirmChange:not(.danger):hover{background:var(--accent-hover)}
 #status{color:var(--red);overflow-wrap:anywhere;margin-top:8px}
 #status:empty{display:none}
-#receipt{animation:fade .28s both}
+#receipt{animation:fade .12s both}
 #receipt b{color:var(--green)}
 [hidden]{display:none!important}
-@keyframes fade{from{opacity:0;transform:translateY(4px)}}
+@keyframes fade{from{opacity:.85}}
 @media(min-width:740px){article{display:grid;grid-template-columns:1.6fr 1fr;gap:14px;align-items:start}aside{margin-top:0}textarea{min-height:108px}#grid{max-height:460px}}
 @media(max-width:650px){
   #welcome.directory{padding:14px 14px 2px}
@@ -208,7 +216,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
   #startMode button{padding:5px 8px}
 }
 @media(max-width:430px){
-  main{padding:8px}header{margin-bottom:8px}strong{display:none}button.uf-select[data-select="project"]{max-width:none;flex:1}
+  main{padding:8px}header{margin-bottom:8px}button.uf-select[data-select="project"]{max-width:none;flex:1}
   nav{gap:10px;margin-bottom:8px}#grid{max-height:237px;margin-top:8px}.tile img{height:68px}
   section,aside{padding:10px}aside{margin-top:8px}textarea{margin:7px 0}#handoff{padding:9px 10px}
   #targetArea{gap:2px;margin-top:6px}#manage{padding-top:6px}#picks{margin-top:6px}
@@ -251,16 +259,20 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <button id="switchProject" hidden aria-haspopup="dialog" title="切换或管理项目" data-i18n-title="project.switch"><span id="projectInitial"></span><span id="projectName"></span><span id="projectChevron" aria-hidden="true"></span></button>
 <div id="workspaceNav" role="navigation" aria-label="主导航" hidden>
   <button id="home" data-view="home"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 3h7v8H3zM14 3h7v5h-7zM3 15h7v6H3zM14 12h7v9h-7z"/></svg><span data-i18n="nav.home">交付工作台</span></button>
-  <button id="planNav" data-view="plan"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg><span data-i18n="nav.plan">任务编排</span></button>
-  <button id="testsNav" data-view="tests"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg><span data-i18n="nav.tests">测试中心</span></button>
+  <button id="planNav" data-testid="nav.plan" data-view="plan"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="2" y="3" width="8" height="5" rx="1"/><rect x="14" y="3" width="8" height="5" rx="1"/><path d="M6 8v4h12V8m-6 4v4"/><rect x="8" y="16" width="8" height="5" rx="1"/></svg><span data-i18n="nav.plan">任务编排</span></button>
+  <button id="testsNav" data-testid="nav.tests" data-view="tests"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M5 5h3V3h8v2h3v16H5zM8 5v2h8V5M8 14l3 3 5-6"/></svg><span data-i18n="nav.tests">测试中心</span></button>
   <button id="assets" data-view="assets"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M16 8a1 1 0 1 0 .01 0"/></svg><span data-i18n="nav.assets">设计资源</span></button>
-  <button id="archiveNav" data-view="archive"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg><span data-i18n="nav.archive">归档记录</span></button>
+  <button id="archiveNav" data-testid="nav.archive" data-view="archive"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 7h18M5 7v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7M9 12h6M4 4h16v3H4z"/></svg><span data-i18n="nav.archive">归档记录</span></button>
   <details id="moreMenu"><summary aria-label="更多" data-testid="workspace.more"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="currentColor"><circle cx="3" cy="9" r="1.5"/><circle cx="9" cy="9" r="1.5"/><circle cx="15" cy="9" r="1.5"/></svg><span data-i18n="nav.more">更多</span></summary><div class="navMore">
+    <button id="newProjectEntry" hidden aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none" stroke-linejoin="round"><path d="M3 6h7l2 2h9v12H3zM12 11v6m-3-3h6"/></svg><span data-i18n="dlg.newProject">新建项目</span></button>
+    <button id="standardsOpen" hidden data-testid="standards.open" aria-haspopup="dialog"><svg aria-hidden="true" width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.8"><path d="M4 6h7m4 0h5M4 12h2m4 0h10M4 18h10m4 0h2"/><circle cx="13" cy="6" r="2"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="18" r="2"/></svg><span>项目规范</span></button>
+    <button id="setupOpen" data-testid="setup.open" hidden aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span id="setupLabel">安装与接入</span></button>
     <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg><span data-i18n="nav.help">命令指南</span> <kbd>?</kbd></button>
     <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg><span data-i18n="nav.models">Agent 与模型</span></button>
-    <button id="openBindings" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
+    <button id="openBindings" data-testid="bindings.open" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
     <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg><span data-i18n="nav.handoff">跨设备交接</span></button>
-    <button id="binEntry"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span data-i18n="nav.bin">回收站</span></button>
+    <button id="storageOpen" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>存储管理</span></button>
+    <button id="binEntry" data-testid="trash.open"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></svg><span data-i18n="nav.bin">回收站</span></button>
 
     <fieldset id="themePicker">
       <legend data-i18n="theme.title">主题</legend>
@@ -282,7 +294,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
 </div>
 <div id="sectionTitle" hidden><h1 id="routeTitle"></h1><div class="sectionActions"><a id="openStudio" hidden target="_blank" rel="noopener">SVG 加工台 ↗</a><button id="importSVG" class="primary">＋ 导入 SVG</button></div></div>
 <div id="source">
-  <span id="currentProject" hidden></span><select id="project" aria-label="项目" hidden></select>
+  <span id="currentProject" hidden></span><button id="switchBound" class="subtle" data-testid="workspace.switch" type="button" hidden>切换项目</button><select id="project" aria-label="项目" hidden></select>
   <button id="refresh" aria-label="刷新项目" title="刷新项目">↻</button>
   <small id="projectType" hidden></small>
   <div id="workflowEntry" hidden><button id="workflowLink">任务看板</button></div>
@@ -293,14 +305,15 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </div>
 </div>
 </header>
-<section class="empty" id="welcome"><span id="welcomeText">连接中…</span><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
+<section class="empty" id="welcome"><span id="welcomeText">连接中…</span><div id="boundChoices" hidden></div><a hidden id="bindDirectory" target="_blank" rel="noopener noreferrer">在完整版设置中绑定目录</a></section>
 <div id="firstPick" hidden>
+  <div class="project-glyph" aria-hidden="true"><svg viewBox="0 0 44 40" width="44" height="40" fill="none"><path fill="#edaf20" d="M3 9a4 4 0 0 1 4-4h10l5 5h15a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><rect x="7" y="11" width="30" height="18" rx="2" fill="#fff"/><path fill="#ffc54b" d="M2 18a3 3 0 0 1 3-3h34a3 3 0 0 1 3 3l-2 14a4 4 0 0 1-4 3H8a4 4 0 0 1-4-3Z"/></svg></div>
   <h1 data-i18n="project.pickTitle">选择工作项目</h1>
-  <p data-i18n="project.pickHint">下次打开时自动回到这个项目。</p>
+  <p data-i18n="project.pickHint">项目选择仅在当前页面生效，可随时切换。</p>
   <div id="pickerPanel">
-    <input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目">
+    <div class="row"><input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目"><button id="refreshProjects" class="subtle" type="button">刷新项目</button></div>
     <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" data-i18n="project.emptySearch" hidden>没有匹配的项目</p>
-    <button id="createLocal" class="subtle" data-i18n="project.new">＋ 新建项目</button>
+    <button id="createLocal" aria-haspopup="dialog" class="primary" data-i18n="project.new">＋ 新建项目</button>
   </div>
 </div>
 <div id="projectHome" data-testid="workspace.home" hidden>
@@ -363,13 +376,46 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <small hidden id="taskWarning" role="alert"></small>
 <textarea id="note" rows="3" aria-label="需求目标" placeholder="想解决什么问题？可直接用文档和设计稿开始"></textarea>
 <textarea hidden id="expected" rows="2" aria-label="预期结果" placeholder="预期结果（选填）"></textarea>
-<input type="file" hidden id="files" accept=".pdf,.docx,.md,.txt" multiple>
-<footer><button id="attach" class="subtle" title="PDF、DOCX、MD、TXT，合计 15 MiB">＋ 添加文档</button><button id="handoff" disabled>交给当前对话 ↗</button><button id="saveTask" hidden disabled>保存任务并交接</button></footer>
+<input type="file" hidden id="files" accept=".pdf,.docx,.md,.txt,.png,.html,.htm,.css" multiple>
+<footer><button id="attach" class="subtle" title="PNG、HTML、CSS、PDF、DOCX、MD、TXT，合计 15 MiB">＋ 添加文档</button><button id="handoff" disabled>交给当前对话 ↗</button><button id="saveTask" hidden disabled>保存任务并交接</button></footer>
 </div>
 <div id="receipt" hidden><b id="state"></b><button id="viewTask" hidden class="subtle">查看任务与进度</button><button id="planSaved" hidden class="subtle">去编排 →</button><textarea rows="5" id="prompt" readonly aria-label="交接指令"></textarea><footer><button class="subtle" id="reset">新需求</button><button id="copy">复制指令</button></footer></div>
 </aside></article>
 <div id="status" role="alert"></div>
 </main>
+<dialog id="standardsPanel" data-testid="standards.panel" class="db-sheet" aria-labelledby="standardsHeading">
+  <div class="db-sheet-inner">
+    <header><div><h3 id="standardsHeading">项目规范</h3><small id="standardsProject"></small></div><button id="standardsClose" class="dlg-close" aria-label="关闭">×</button></header>
+    <div id="standardsBody">
+      <div class="standards-tabs"><button id="standardsDocs">需求拆分</button><button id="standardsSvg" data-testid="standards.svg">SVG 识别规则</button></div>
+      <div id="documentOptions">
+        <label class="standard-row"><span><strong>Story 详设</strong><small>架构、流程、异常恢复和代码设计，导出 Markdown。</small></span><select id="storyMode" data-testid="standards.story"></select></label>
+        <label id="storyOptions">补充提示词或模板<textarea rows="4" id="storyTemplate" maxlength="3000" placeholder="例如：按模块列出改动路径、依赖、接口与回滚策略。"></textarea></label>
+        <label class="standard-row"><span><strong>黑盒自测用例</strong><small>按 testcase-xlsx 的 IR / SR 分层，导出 Excel。</small></span><select id="caseMode" data-testid="standards.cases"></select></label>
+        <small id="caseOptions">包含前置条件、用户操作、业务预期和可执行步骤。异常用例核对日志或错误码。</small>
+        <p id="strategyNote">AI 判断适用于偶尔有大需求的项目。小修可以跳过，拆分时会显示原因。</p>
+        <small>开启后，在需求拆分阶段预览并确认。关闭时仍保留任务的基础验收条件。</small>
+      </div>
+      <div id="svgOptions" hidden>
+        <label>项目适配规则 · JSON<textarea id="svgAdapters" data-testid="standards.adapters" spellcheck="false" rows="9"></textarea></label>
+        <small>按图层、文字、属性或来源识别组件。保存会替换本项目的规则列表，留空数组 [] 恢复内置识别。原稿与验收基准保持不变。</small>
+        <details><summary>规则示例</summary><pre>[{"id":"trend","match":{"layerIncludes":"趋势"},"kind":"chart","component":"TrendChart"}]</pre></details>
+      </div>
+    </div>
+    <footer><small id="standardsStatus" role="status"></small><button id="standardsSave" data-testid="standards.save">保存规范</button></footer>
+  </div>
+</dialog>
+<dialog id="setupPanel" class="db-sheet" aria-labelledby="setupHeading" data-testid="setup.panel">
+  <div class="db-sheet-inner"><header><h3 id="setupHeading" data-testid="setup.heading">安装与接入</h3><button type="button" id="setupClose" class="dlg-close" aria-label="关闭">×</button></header>
+    <div id="setupSteps"></div>
+    <footer><small id="setupStatus" role="status"></small><button type="button" class="subtle" id="setupRefresh">重新检测</button></footer>
+  </div>
+</dialog>
+<dialog id="storageDialog" class="db-sheet" aria-labelledby="storageTitle">
+  <div class="db-sheet-inner"><header><h3 id="storageTitle">存储管理</h3><button type="button" id="storageClose" class="dlg-close" data-i18n-aria-label="common.close" aria-label="关闭">×</button></header>
+  <div id="storageBody"></div>
+  <p id="storageStatus" role="status"></p></div>
+</dialog>
 <dialog id="modelCenter" data-testid="models.panel" aria-labelledby="modelsHeading">
   <header>
     <div><h3 id="modelsHeading" data-i18n="dlg.models">Agent 与模型</h3><small id="modelsProject"></small></div>
@@ -382,14 +428,18 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </header>
   <div id="modelsBody" hidden>
     <div id="modelsProviders"></div>
-    <div class="modelTools"><button type="button" id="modelsDiscover" data-testid="models.discover" data-i18n="dlg.modelsDiscover">一键获取模型</button><small id="modelsCatalog" aria-live="polite" data-i18n="dlg.modelsCatalogHint">点击「一键获取模型」读取当前环境可用模型</small><small><span data-i18n="dlg.modelsCallLabel">模型调用</span> <span data-testid="models.callStatus" data-i18n="dlg.modelsUnverified">未验证</span></small></div>
+    <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
+      <p>Codex · <code>codex login</code>　 Claude · <code>claude auth login</code>　 AGY · <code>agy</code></p>
+      <p data-i18n="dlg.loginDetail">在本机终端完成授权。Codex 和 Claude 可读取对应 CLI 已配置的 API 地址和密钥。AGY 只使用官方 CLI。获取目录不会发起推理，调用结果以任务记录为准。</p>
+    </details>
     <small class="modelNote" data-testid="models.scope" data-i18n="dlg.modelsScope">仅影响新 CLI 任务。未设备用或全部不可用时等待接管。</small>
+    <datalist id="catalog-agy-cli"></datalist>
     <datalist id="catalog-codex"></datalist>
     <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>
     <div id="modelsFields">
       <div class="modelRow modelHeader" aria-hidden="true"><span data-i18n="dlg.modelsRole">角色</span><span data-i18n="dlg.modelsAgent">执行器</span><span data-i18n="dlg.modelsModel">模型</span><span data-i18n="dlg.modelsEffort">推理强度</span></div>
       <div class="modelRow">
-        <b data-i18n="dlg.modelsPlanner">需求规划</b>
+        <b data-i18n="dlg.modelsPlanner">主 Agent · 规划</b>
         <select data-testid="models.planner.provider" id="plannerProvider" aria-label="需求规划执行器"></select>
         <input data-testid="models.planner.model" id="plannerModel" aria-label="需求规划模型" placeholder="CLI 默认" data-i18n-placeholder="dlg.modelsDefaultPh" autocomplete="off" autocapitalize="off" spellcheck="false">
         <select data-testid="models.planner.effort" id="plannerEffort" aria-label="需求规划推理强度"></select>
@@ -444,10 +494,16 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <div id="boardTools"><button class="primary" id="boardTask" data-i18n="home.newTask">＋ 新建任务</button><button id="boardBrief" data-i18n="home.newBrief">从需求开始</button><button id="boardRecords" class="subtle" data-i18n="home.allRecords">全部记录</button><button class="openDelivery" id="boardPlan" data-i18n="plan.title">任务编排 →</button><a class="openDelivery" id="boardRuns" hidden data-i18n="board.runs">执行与证据 →</a></div>
 <div id="columns" aria-live="polite"></div>
 </dialog>
-<dialog id="newProject" aria-labelledby="newTitle">
-<form id="newLocal"><header><h3 id="newTitle" data-i18n="dlg.newProject">新建项目</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
-<p data-i18n="dlg.newProjectDesc">可以直接跟踪任务、收集设计稿和记录验收，无需配置代码仓库。</p>
-<input required id="newName" maxlength="80" placeholder="项目名称" data-i18n-placeholder="dlg.newProjectName" aria-label="项目名称"><footer><small id="newError" class="danger" role="alert"></small><button class="primary" data-i18n="dlg.createProject">创建项目</button></footer></form></dialog>
+<dialog id="newProject" class="db-sheet" aria-labelledby="newTitle" aria-describedby="newDescription">
+  <form id="newLocal" class="db-sheet-inner" novalidate>
+    <header><h3 id="newTitle" data-i18n="dlg.newProject">新建项目</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
+    <p id="newDescription" data-i18n="dlg.newProjectDesc">先在本地整理需求和设计稿，稍后可接入代码仓库。</p>
+    <label for="newName" data-i18n="dlg.newProjectName">项目名称</label>
+    <input required id="newName" maxlength="80" autocomplete="off" placeholder="例如，设备监控台" data-i18n-placeholder="dlg.projectExample" aria-describedby="newError">
+    <small id="newError" class="danger" role="alert"></small>
+    <footer><button type="button" data-close data-i18n="common.cancel">取消</button><button class="primary" data-i18n="dlg.createProject">创建项目</button></footer>
+  </form>
+</dialog>
 <dialog id="commands" aria-labelledby="guideTitle">
 <header><h3 id="guideTitle" data-i18n="dlg.commands">命令 / Commands</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <input id="commandSearch" type="search" placeholder="搜索名称或用途 / Search commands" data-i18n-placeholder="dlg.commandSearchPh" aria-label="搜索命令">
@@ -457,8 +513,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
 <header><h3 id="kitTitle" data-i18n="dlg.uiKit">导出 UI 测试</h3><button type="button" class="dlg-close" data-close aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
 <p data-i18n="dlg.uiKitDesc">输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。</p>
 <div id="formats"><button data-format="ios">iOS · Swift</button><button data-format="android">Android · Kotlin</button><button data-format="web">Web · JSON</button><button data-format="arkui">ArkUI · JSON</button></div>
-<div class="row"><label for="caseInput" data-i18n="dlg.caseJson">用例 JSON</label><button id="restoreExample" class="subtle" data-i18n="dlg.loadTemplate">载入格式模板</button><label class="import"><span data-i18n="dlg.openFile">打开文件</span><input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
-<textarea rows="11" id="caseInput" spellcheck="false"></textarea>
+<div class="row"><strong id="exportCount"></strong><button id="restoreExample" class="subtle" data-i18n="dlg.loadTemplate">载入格式模板</button><label class="import"><span data-i18n="dlg.openFile">打开文件</span><input type="file" accept="application/json,.json" id="caseFile" hidden></label></div>
+<div id="exportCases"></div>
+<details id="caseEditor"><summary data-i18n="dlg.caseJson">高级 · 编辑用例 JSON</summary>
+<textarea aria-label="JSON" rows="11" id="caseInput" spellcheck="false"></textarea></details>
 <div id="exportSummary" role="status"></div>
 <textarea rows="7" id="exportCode" hidden readonly aria-label="生成结果"></textarea>
 <footer><button id="copyTests" hidden data-i18n="dlg.copyTests">复制内容</button><button id="downloadTests" hidden data-i18n="dlg.downloadTests">下载文件</button><button id="generate" class="primary" data-i18n="dlg.generatePreview">生成预览</button></footer>
@@ -481,18 +539,27 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <div id="taskResult" role="status"></div>
   <div id="taskTimeline" hidden><b data-i18n="dlg.historyTitle">变更记录</b><ol id="taskHistory"></ol></div>
 </dialog>
-<dialog id="bindings" aria-labelledby="bindingsTitle">
+<dialog id="bindings" data-testid="bindings.panel" aria-labelledby="bindingsTitle">
   <header><h3 id="bindingsTitle" data-i18n="dlg.bindings">目录绑定</h3><button type="button" id="closeBindings" class="dlg-close" aria-label="关闭" data-i18n-aria-label="common.close">×</button></header>
   <p data-i18n="dlg.bindingsDesc">在这个目录中打开对话时，工作台会自动定位到绑定的项目。</p>
-  <form id="bindingForm">
-    <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
-    <input id="directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
-    <label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
-    <select id="bindingProject" aria-label="绑定项目"></select>
-    <footer><span id="bindingStatus" role="status"></span><button type="button" id="onboardRepo" class="subtle" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
-  </form>
   <div class="row"><b id="bindingCount" data-i18n="dlg.boundDirs">已绑定目录</b><button class="subtle" id="reloadBindings" data-i18n="common.refresh">刷新</button></div>
   <div id="bindingList"></div>
+  <div id="bindingChoices">
+    <button type="button" id="newBinding" class="subtle"></button>
+    <button type="button" id="newWorkflow" class="subtle"></button>
+  </div>
+  <form id="bindingForm" hidden>
+    <small id="bindingHint"></small>
+    <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
+    <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
+    <div id="bindingTarget"><label for="bindingProject" data-i18n="dlg.bindProject">绑定项目</label>
+    <select id="bindingProject" aria-label="绑定项目"></select></div>
+    <div id="migrationSource" hidden><label for="sourceProject">迁移临时项目（保留原件）</label><select id="sourceProject"></select></div>
+    <p id="migrationPreview" role="status" hidden></p>
+    <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
+    <footer><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
+  </form>
+  <span id="bindingStatus" data-testid="bindings.status" role="status"></span>
 </dialog>
 <dialog id="handoffDialog" data-testid="handoff.panel" aria-labelledby="handoffHeading">
   <header>

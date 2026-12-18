@@ -18,10 +18,10 @@ Use Node.js 24, npm and Git. Browser verification also needs Chrome, Edge or Pla
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git
 cd DevBaton
-npm ci
-npm run desktop
-npm run open -- -full
+npm run setup
 ```
+
+On Windows, double-click `DevBaton.vbs`. On macOS, use `DevBaton.command`. Setup installs dependencies, starts the local service, attempts Codex MCP registration and installs bundled skills. To leave client configuration untouched, run `npm run setup -- --no-codex`. Open **More → Setup** to connect a repository and review optional GitHub access. See the [SVG adapter example](docs/examples/design-adapters.yaml).
 
 For daily work, open the [full workspace](http://127.0.0.1:47653/) with `npm run open -- -full`. Use the language switcher at the top if you prefer the Chinese guide.
 

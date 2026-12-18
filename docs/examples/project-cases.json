@@ -1,0 +1,24 @@
+{
+  "version": "uiforge/page-cases/v1",
+  "platform": "web",
+  "flows": {
+    "openLibrary": [
+      { "action": "go", "path": "/?view=tests&projectId=devbaton" },
+      { "action": "click", "target": "tests.assets" },
+      { "action": "assertText", "target": "tests.audit.title", "expected": "$heading" }
+    ]
+  },
+  "cases": [
+    {
+      "id": "open-audit",
+      "title": "在测试中心查看脚本自检",
+      "precondition": "以中文打开 DevBaton 的隔离工作台，已接入 devbaton 项目。",
+      "expected": "进入测试中心，打开项目用例后显示脚本自检。",
+      "use": "openLibrary",
+      "args": { "heading": "脚本自检" },
+      "then": [
+        { "action": "visible", "target": "tests.assets.import" }
+      ]
+    }
+  ]
+}

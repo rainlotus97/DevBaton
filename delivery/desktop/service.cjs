@@ -91,7 +91,7 @@ function createService({ dir, legacyDir, entry, port, origin, endpoint, stopTime
     let child;
     try {
       child = fork(entry, ['serve', '--registry', registry], {
-        detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
+        windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log, 'ipc'], execArgv: []
       });
     } finally { fs.closeSync(log); }
     await new Promise((resolve, reject) => {

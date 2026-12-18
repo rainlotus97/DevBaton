@@ -3,7 +3,6 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { parseConfig } = require('../server.cjs');
 const { workspaceKey } = require('../inbox.cjs');
-const { normalizeRemoteUrl, findGitDirSync, readOriginIdentitySync } = require('../git-config.cjs');
 const { requireThat, revisionFor } = require('../protocol.cjs');
 
 const key = directory => process.platform === 'win32' ? directory.toLowerCase() : directory;
@@ -50,7 +49,7 @@ function result(directory, projectId, target) {
   });
 }
 
-function bindings({ root, all, designs }) {
+function bindings({ root, all, designs, refreshManaged }) {
   const filename = path.join(root, 'bindings.sqlite');
   function access(use) {
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -60,7 +59,21 @@ function bindings({ root, all, designs }) {
         CREATE TABLE IF NOT EXISTS directory_bindings (
           location TEXT PRIMARY KEY, directory TEXT NOT NULL, source TEXT NOT NULL,
           projectId TEXT NOT NULL, label TEXT NOT NULL, target TEXT NOT NULL
-        )`);
+        );
+        CREATE TABLE IF NOT EXISTS binding_versions (location TEXT PRIMARY KEY, version TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS binding_insert AFTER INSERT ON directory_bindings BEGIN
+          INSERT INTO binding_versions VALUES (NEW.location, hex(randomblob(16)))
+            ON CONFLICT(location) DO UPDATE SET version=excluded.version;
+        END;
+        CREATE TRIGGER IF NOT EXISTS binding_change AFTER UPDATE ON directory_bindings
+          WHEN NEW.projectId != OLD.projectId OR NEW.source != OLD.source OR NEW.target != OLD.target BEGIN
+          INSERT INTO binding_versions VALUES (NEW.location, hex(randomblob(16)))
+            ON CONFLICT(location) DO UPDATE SET version=excluded.version;
+        END;
+        CREATE TRIGGER IF NOT EXISTS binding_remove AFTER DELETE ON directory_bindings BEGIN
+          INSERT INTO binding_versions VALUES (OLD.location, hex(randomblob(16)))
+            ON CONFLICT(location) DO UPDATE SET version=excluded.version;
+        END`);
       return use(db);
     } finally { db.close(); }
   }
@@ -71,12 +84,9 @@ function bindings({ root, all, designs }) {
   function workflow(row) {
     const config = parseConfig(row.file);
     const repo = config.repo && canonical(config.repo);
-    const origin = (repo && readOriginIdentitySync(repo, config.github?.remote || 'origin'))
-      || (config.github?.repository && normalizeRemoteUrl(config.github.repository))
-      || null;
     const target = revisionFor(['workflow', fs.realpathSync.native(row.file), workspaceKey(config),
       repo && key(repo), repo && identity(repo)]);
-    return { label: row.label, target, repo, origin, session: revisionFor([target, config]) };
+    return { label: row.label, target, repo, session: revisionFor([target, config]) };
   }
   function project(id) {
     if (all.has(id)) {
@@ -95,6 +105,7 @@ function bindings({ root, all, designs }) {
     return null;
   }
   function list() {
+    refreshManaged?.();
     const states=designs.lifecycle();
     return records().filter(row=>!states.get(row.projectId)?.removed).map(row => ({
       directory: row.directory, projectId: row.projectId,
@@ -102,6 +113,7 @@ function bindings({ root, all, designs }) {
     }));
   }
   function set({ directory, projectId }) {
+    refreshManaged?.();
     if (projectId === null) {
       absolute(directory);
       // A removed directory cannot be resolved anymore. Only its exact saved
@@ -138,28 +150,8 @@ function bindings({ root, all, designs }) {
     }
     return groups;
   }
-  function byOrigin() {
-    const groups = new Map();
-    for (const [id, row] of all) {
-      let subject;
-      try {
-        const config = parseConfig(row.file);
-        const repo = config.repo && (() => { try { return canonical(config.repo); } catch { return null; } })();
-        const origin = (repo && readOriginIdentitySync(repo, config.github?.remote || 'origin'))
-          || (config.github?.repository && normalizeRemoteUrl(config.github.repository))
-          || null;
-        if (!origin) continue;
-        const target = repo
-          ? revisionFor(['workflow', fs.realpathSync.native(row.file), workspaceKey(config), key(repo), identity(repo)])
-          : revisionFor(['workflow-remote', fs.realpathSync.native(row.file), workspaceKey(config), origin]);
-        subject = { id, origin, session: revisionFor([target, config]), label: row.label };
-      } catch { continue; }
-      if (!groups.has(subject.origin)) groups.set(subject.origin, []);
-      groups.get(subject.origin).push(subject);
-    }
-    return groups;
-  }
   function automatic() {
+    refreshManaged?.();
     const explicit = new Set(records().map(row => row.location));
     const matches = [];
     const states=designs.lifecycle();
@@ -172,8 +164,14 @@ function bindings({ root, all, designs }) {
     return matches;
   }
   function match(directory) {
+    refreshManaged?.();
     const { dirs } = ancestry(canonical(directory));
-    const manual = new Map(records().map(row => [row.location, row]));
+    // Changing A → B → A must not resurrect panels issued before the change.
+    const rows = fs.existsSync(filename) ? access(db => db.prepare(`
+      SELECT d.*, v.location AS boundLocation, v.version FROM directory_bindings d
+      FULL OUTER JOIN binding_versions v USING(location)`).all()) : [];
+    const manual = new Map(rows.filter(row=>row.projectId).map(row => [row.location, row]));
+    const versions = new Map(rows.map(row => [row.boundLocation, row.version]));
     const states=designs.lifecycle();
     const session=(id,target)=>states.get(id)?.generation?
       revisionFor([target,states.get(id).generation]):target;
@@ -192,7 +190,7 @@ function bindings({ root, all, designs }) {
         requireThat(!states.get(explicit.projectId)?.removed,retired);
         const selected = current(explicit);
         requireThat(selected, stale);
-        return result(explicit.directory, explicit.projectId, session(explicit.projectId,selected.session ?? selected.target));
+        return result(explicit.directory, explicit.projectId, session(explicit.projectId,[selected.session ?? selected.target,explicit.version]));
       }
       const group = workflows.get(key(at));
       if (group) {
@@ -201,23 +199,27 @@ function bindings({ root, all, designs }) {
         const matches=group.filter(p=>!states.get(p.id)?.removed);
         requireThat(matches.length,retired);
         requireThat(matches.length === 1, '同一仓库对应多个工作流，请明确绑定项目');
-        return result(at, matches[0].id, session(matches[0].id,matches[0].session));
+        return result(at, matches[0].id, session(matches[0].id,[matches[0].session,versions.get(key(at))]));
       }
     }
-    const gitInfo = findGitDirSync(dirs[0]);
-    if (gitInfo && key(gitInfo.root) !== app) {
-      const origin = readOriginIdentitySync(gitInfo.root);
-      const originGroup = origin && byOrigin().get(origin);
-      if (originGroup) {
-        const matches = originGroup.filter(p => !states.get(p.id)?.removed);
-        requireThat(matches.length, retired);
-        requireThat(matches.length === 1, '同一远程仓库对应多个工作流，请明确绑定项目');
-        return result(gitInfo.root, matches[0].id, session(matches[0].id, matches[0].session));
-      }
-    }
+    // Two clones or worktrees of the same remote may serve different
+    // customers or branches. Only an explicit binding may join them.
     return null;
   }
-  return { list, set, match, automatic };
+  // git init changes checkout identity. Permit explicit upgrade preview for
+  // that exact stale inbox only. Ordinary session lookup must still fail.
+  function forUpgrade(directory, sourceId) {
+    try { return match(directory); }
+    catch(error) {
+      if(error.message!==stale || !sourceId) throw error;
+      const dir=canonical(directory);
+      const row=access(db=>db.prepare(`SELECT d.*,v.version FROM directory_bindings d
+        JOIN binding_versions v USING(location) WHERE d.location=?`).get(key(dir)));
+      requireThat(row && row.projectId===sourceId && !all.has(sourceId) && project(sourceId).target===row.target,stale);
+      return {directory:dir,projectId:sourceId,identity:revisionFor([identity(dir),row.version]),stale:true};
+    }
+  }
+  return { list, set, match, automatic, forUpgrade };
 }
 
 module.exports = { bindings };

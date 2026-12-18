@@ -2,11 +2,17 @@
 // Generate test artifacts only. No project lookup, runner invocation, or status update.
 'use strict';
 
-const { validateWeb, validateNative } = require('./blackbox.cjs');
+const { validateWeb, validateNative, normalized } = require('./blackbox.cjs');
 const { requireThat, isRecord, id: caseID } = require('./protocol.cjs');
 const targets = ['web', 'arkui', 'ios', 'android'];
 const versions = ['devbaton/ui-cases/v1', 'uiforge/page-cases/v1'];
 const maximum = 512 * 1024;
+// The portable v1 libraries have a narrower vocabulary than the live v3
+// runner. In particular, a browser refresh is not an application relaunch.
+const portable = {
+  web: ['go', 'reload', 'click', 'fill', 'select', 'text', 'value', 'visible', 'response'],
+  arkui: ['click', 'visible', 'text', 'relaunch']
+};
 
 function validate({ target, cases }) {
   requireThat(targets.includes(target), 'Choose an explicit target: ' + targets.join(', '));
@@ -17,15 +23,15 @@ function validate({ target, cases }) {
   const seen = new Set();
   const rows = cases.map(row => {
     requireThat(isRecord(row), 'Invalid UI case');
-    const { id, expected, steps } = row;
+    const { id, expected } = row;
     caseID(id, 'page case ID');
     requireThat(!seen.has(id), 'Duplicate case ID: ' + id);
     seen.add(id);
     requireThat(typeof expected === 'string' && expected.trim(), id + ': missing expected result');
-    if (Array.isArray(steps) && platform === 'arkui') {
-      const index = steps.findIndex(s => !['click', 'visible', 'text', 'relaunch'].includes(s?.action));
-      requireThat(index === -1, target + ' · ' + id + ' step ' + (index + 1) + ': expected click, visible, text or relaunch');
-    }
+    requireThat(Array.isArray(row.steps), id + ': missing steps');
+    const { steps } = normalized(row);
+    const index = steps.findIndex(s => !portable[platform].includes(s?.action) || s.client !== undefined);
+    requireThat(index === -1, target + ' · ' + id + ' step ' + (index + 1) + ' 未支持此操作或客户端设置');
     // Use the runner's own step validation and post-mutation assertions.
     (platform === 'web' ? validateWeb : validateNative)(row);
     for (const step of steps) {

@@ -108,7 +108,7 @@ async function main(){
     install:{type:'boolean'},registry:{type:'string'},'also-default':{type:'boolean'}
   }});
   const clients=positionals.length?positionals:['codex'];
-  requireThat(clients.every(c=>c==='codex'),'仅支持 Codex，已停用 Antigravity 第三方调用');
+  requireThat(clients.every(c=>c==='codex'),'此安装命令仅支持 Codex。开发任务可在模型设置中选用官方 AGY CLI。');
   if(values.install) {
     const {projects,defaultFile}=require('./projects.cjs');
     const config=values.registry||process.env.UIFORGE_PROJECTS||defaultFile;
@@ -126,6 +126,11 @@ async function main(){
       const registered=registration(client,values.install,args=>cli(client,args,env));
       const status=await probe();
       console.log(label+' ✓ MCP 已连接，'+status.tools+' 个工具，'+status.online+'/'+status.total+' 个在线项目 · '+registered);
+      if(values.install){
+        const destination=path.join(env.CODEX_HOME||home,'skills');
+        const {installed,preserved}=require('./install-skills.cjs').installSkills(destination);
+        console.log('阶段技能已安装 '+installed.length+' 个，保留用户版本 '+preserved.length+' 个');
+      }
       verified++;
     }catch(error){
       const missing=error.code==='ENOENT';
@@ -137,4 +142,4 @@ async function main(){
   console.log('收集快捷键 '+(process.platform==='darwin'?'⌥ ⇧ U  ·  ⌘ V  ·  ⌘ Enter':'Alt + Shift + U  ·  Ctrl + V  ·  Ctrl + Enter'));
 }
 if(require.main===module)main().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={probe,registration};
+module.exports={probe,registration,cli};

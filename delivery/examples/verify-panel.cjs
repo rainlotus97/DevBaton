@@ -139,7 +139,7 @@ async function verify() {
       return run;
     },
     run_status: () => ({ ...run, tick: Date.now() }),
-    start_preview: () => ({ url: '/' }),
+    start_preview: () => ({ url: 'http://127.0.0.1:'+candidate.address().port+'/' }),
     retest_candidate: args => {
       assert.equal(args.runId, run.id);
       assert.equal(args.candidateSha, base);
@@ -186,6 +186,9 @@ async function verify() {
     }
   };
   const tools = Object.fromEntries(Object.entries(actions).map(([key, call]) => [key, tool(key, record, call)]));
+  const candidate = require('node:http').createServer((req,res)=>res.end('Candidate ready'));
+  candidate.listen(0,'127.0.0.1');
+  await once(candidate,'listening');
   const server = serve('panel-test', tools, { port: 0, panel: panel(config) });
   let browser, page;
   try {
@@ -329,10 +332,14 @@ async function verify() {
     await click('通过并创建 Draft PR');
     assert.ok(lastDialog.includes('demo/test → main') && lastDialog.includes(base));
     assert.equal(published, 0);
+    // The next scenario edits an unstarted draft. The preceding approval fixture
+    // would correctly lock its task editor and prevent a second dispatch.
+    started = false;
     Object.assign(config, { allowAutoDraftPR: true, repository: 'demo/test', target: 'main', qualityChecks: ['build'] });
     await page.goto('http://127.0.0.1:' + server.address().port + '/?draft=sample');
     const optIn = page.locator('#auto-draft-pr');
     assert.equal(await optIn.isChecked(), false);
+    if(!await page.locator('#form-fields').isVisible())await page.getByText('编辑需求、任务与验收用例',{exact:true}).click();
     await click('＋ 添加任务');
     const parseForm = async () => JSON.parse(await page.locator('#draft-json').inputValue());
     assert.equal((await parseForm()).tasks.length, 2);
@@ -451,6 +458,7 @@ async function verify() {
     throw error;
   } finally {
     await browser?.close();
+    candidate.closeAllConnections(); candidate.close();
     server.closeAllConnections();
     server.close();
   }
