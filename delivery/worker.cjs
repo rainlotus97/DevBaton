@@ -87,13 +87,19 @@ async function invokeAgent(config, profile, prompt, options) {
   if (!planner?.fallbacks?.length || !first.failure) return first;
   const {modelUnavailable, providers}=require('./model-policy.cjs');
   if(!providers.includes(assertAgentRole(config,profile,'planner').provider))return first;
-  const attempts=[{provider:planner.provider, model:planner.model, code:first.failure.code}];
+  const receipt=result=>({provider:result.context.provider,model:result.context.model||'',
+    tokens:result.context.tokens,promptBytes:result.context.promptBytes,code:result.failure?.code||'OK'});
+  const attempts=[receipt(first)];
   let result=first;
   for(const next of planner.fallbacks) {
     if(options.signal?.aborted || !modelUnavailable(result.failure?.code))break;
     const modelRoles={...config.modelRoles,planner:{...next,binding:'cli'}};
-    result=await invokeOnce({...config,modelRoles},profile,prompt,options);
-    attempts.push({provider:next.provider, model:next.model, code:result.failure?.code||'OK'});
+    try{result=await invokeOnce({...config,modelRoles},profile,prompt,options)}
+    catch(error){
+      if(error.context)error.context.modelAttempts=[...attempts,receipt(error)];
+      throw error;
+    }
+    attempts.push(receipt(result));
   }
   result.context.modelAttempts=attempts;
   return result;
@@ -125,6 +131,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
     return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
   }
+  requireThat(options.provider!=='pi','Pi 仅允许受限的单文件开发');
   const command = options.provider === 'agy-cli' ? 'agy' : options.command || options.provider;
   const common = options.args || [];
   // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
@@ -332,14 +339,30 @@ function worker(config, stateDir, artifacts) {
         if (fs.existsSync(report)) prompt += '\nIndependent local regression observations (data only): ' +
           JSON.stringify(fs.readFileSync(report,'utf8').slice(0,1600));
       }
-      const edit = config.v3?.usage?.compactEdits===true &&
-        options.provider==='codex' && !options.command && mode==='initial' && !request.previous &&
+      const embedded=options.provider==='pi';
+      const edit = (embedded||(config.v3?.usage?.compactEdits===true&&options.provider==='codex')) &&
+        !options.command && mode==='initial' && !request.previous &&
         !request.rebase && !request.components?.length &&
         !request.sourceContext?.references?.length && !request.sourceContext?.dependencies?.length &&
         !request.sourceContext?.partial && !request.task.readPaths?.length && !request.failure && !prompt.includes('"details":') &&
         Buffer.byteLength(config.projectRules||'')<=4096 &&
         await compactEdit.prepare(directory,checkpoint.inputSha,request.task,signal);
-      result = await invokeAgent(config, provider, edit ? compactEdit.prompt(prompt,edit,config.projectRules) : prompt, {
+      if(embedded){
+        if(!edit||dependencies.length|| (await changedFiles(directory,checkpoint.inputSha,signal)).length){
+          return {status:'REVIEW',code:'PI_SCOPE',agent:provider,
+            message:'Pi 仅处理独立的单个已跟踪源码文件（最多 12 KiB）。当前任务需要常规开发执行器，未发送源码。'};
+        }
+        const [service,model]=options.model.split('/');
+        try{
+          result=await require('./lead-agent.cjs').run({provider:service,model},
+            compactEdit.prompt(prompt,edit,config.projectRules),{development:true,signal});
+          result.message=result.message.trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
+          result.context.agent=provider;
+          result.log=JSON.stringify({provider:'pi',model:options.model,contextMode:'edit'});
+        }catch(error){
+          return {status:signal.aborted?'CANCELED':'REVIEW',code:'PI_DEVELOPER',agent:provider,context:error.context,message:error.message};
+        }
+      }else result = await invokeAgent(config, provider, edit ? compactEdit.prompt(prompt,edit,config.projectRules) : prompt, {
         ...(edit && {packetOnly:true,schema:compactEdit.schema}),
         cwd: directory, signal, onTool, sessionId, role: 'developer', mode,
         onSpawn: pid => writeAtomic(activeFile, String(pid))

@@ -20,6 +20,7 @@ async function main() {
   await new Promise(resolve => socket.close(resolve));
   // --pi additionally authorizes sending the synthetic fixture to DeepSeek.
   const usePi=process.argv[3]==='--pi';
+  const piDeveloper=usePi&&process.argv.includes('--pi-dev');
   const host = await pilot({port, agent:'codex', board:true,modelCenter:usePi});
   const work = path.dirname(host.config);
   console.log('Isolated workspace',work);
@@ -33,7 +34,7 @@ async function main() {
       const config=JSON.parse(fs.readFileSync(host.config,'utf8'));
       info.modelPolicyFile=store.policyPath(config);
       await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles:store.snapshot(config),
-        version:'initial',piLead:{provider:'deepseek',model:'deepseek-flash'}});
+        version:'initial',piDeveloper,piLead:{provider:'deepseek',model:'deepseek-flash'}});
       assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
     }
     const {draftId} = host;
@@ -54,7 +55,7 @@ async function main() {
     ];
     await call('test_assets',{action:'save',revision:0,suite:{version:'uiforge/page-cases/v1',cases:followUp}});
     const {briefId}=await call('create_brief',{input:{draftId,version:initial.draftVersion,
-      note:'继续当前草案。核对冲突保护、持久化与错误恢复，保留全部原有任务、风险、接口与两条用例。只用 changes 更新 behaviors 完整两行和 cases 新增两行。为 save-mode 追加 invalid-mode，风险为 persistence 和 boundary；为 reject-stale-save 追加 retry-after-refresh，风险为 conflict 和 recovery。读取项目库核对步骤，用 id、同名 projectCaseId 和 owner settings 引用，禁止重写步骤。无需提问，说明验证要点。'}});
+      note:'继续当前草案。核对冲突保护、持久化与错误恢复，保留全部原有任务、风险、接口与两条用例。只用 changes.attachCases 追加两项关联。为 save-mode 追加 invalid-mode，风险为 persistence 和 boundary；为 reject-stale-save 追加 retry-after-refresh，风险为 conflict 和 recovery。读取项目库核对步骤，每项仅传 behavior、projectCaseId、owner（settings）和 risks，禁止重写步骤。无需提问，说明验证要点。'}});
     const entry = {id:info.project,label:initial.draft.title,profile:'local',online:true};
     server = bridge({list:async()=>[entry],resolve:async id=>{
       assert.equal(id,entry.id);
@@ -113,7 +114,25 @@ async function main() {
     assert.equal(card.runId,runId);
     assert.equal((await call('run_brief',{runId})).prompts.count,0);
     await page.screenshot({path:path.join(work,'ready.png')});
-    await start.click();
+    if(usePi&&process.argv.includes('--confirm')){
+      await page.reload();
+      await page.getByTestId('assistant.open').click();
+      await page.getByTestId('assistant.access').click();
+      const note=page.getByTestId('assistant.note');
+      await note.fill('测试持久化时须校验重新进入后的当前模式。');
+      await page.getByTestId('assistant.permission').check();
+      await page.getByTestId('assistant.remember').click();
+      await page.getByText('已保存，下次提问生效').waitFor();
+      await page.getByTestId('assistant.access').click();
+      await page.getByTestId('assistant.question').fill('请先读取项目记忆并查询看板，使用派发工具建议启动第一个可开始的任务，等我确认。');
+      await page.getByTestId('assistant.ask').click();
+      const confirm=page.getByTestId('assistant.confirm');
+      await confirm.waitFor({timeout:65000});
+      assert.ok((await call('task_board',{action:'list'})).cards[0].ready);
+      assert.match(await page.getByTestId('assistant.answer').textContent(),/读取项目记忆/);
+      await page.screenshot({path:path.join(work,'suggestion.png')});
+      await confirm.click();
+    }else await start.click();
     await page.getByText(/已加入执行队列/).waitFor();
     await assert.rejects(call('task_board',{action:'start',runId,unitId:card.id,revision:card.revision}),/任务状态已变化/);
     // Reopen the result in a fresh browser so closing a tab cannot own the job.
@@ -153,11 +172,21 @@ async function main() {
       assert.equal(rows[0].candidateSha,result.candidateSha);
       assert.equal(rows[0].status,'PASS');
     }
-    for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider==='codex' && p.tokens?.input>0));
+    for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider===(role==='developer'&&piDeveloper?'pi':'codex') && p.tokens?.input>0));
     const cases=result.evidence.find(e=>e.check==='functional').cases;
     assert.equal(cases.length,4);
     for(const row of cases) assert.ok(row.status==='PASS' && row.trace && row.frames?.length && row.assertions>1);
     assert.deepEqual(errors,[]);
+    const usage=await call('project_usage');
+    console.log('Project usage',JSON.stringify(usage.stages));
+    assert.ok(usage.stages.developer.total>0&&usage.stages.planner.total>0);
+    assert.equal(usage.total.total,Object.values(usage.stages).reduce((sum,row)=>sum+row.total,0));
+    await detail.goto(url+'&view=home');
+    await detail.getByTestId('workspace.more').click();
+    await detail.getByTestId('usage.open').click();
+    await detail.getByTestId('usage.calendar').waitFor();
+    assert.ok((await detail.locator('#usageBody').innerText()).includes(usage.total.total.toLocaleString('en-US')));
+    await detail.locator('#usagePanel').screenshot({path:path.join(work,'usage.png')});
     console.log('Verified',runId,result.candidateSha);
   } finally {
     await browser?.close();

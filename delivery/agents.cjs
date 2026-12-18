@@ -64,6 +64,10 @@ function validAgentReceipt(config, role, agent, row, assignments) {
         !Number.isSafeInteger(context.promptBytes) || context.promptBytes <= 0 ||
         typeof context.resumed !== 'boolean' || typeof context.resumeRequested !== 'boolean') return false;
     if (role === 'developer') {
+      if(spec.provider==='pi'||context.provider==='pi'){
+        return spec.provider==='pi'&&context.provider==='pi'&&context.model===spec.model&&context.mode==='initial'&&
+          context.contextMode==='edit'&&!context.resumeRequested&&!context.resumed&&!row.sessionId&&!context.sessionId;
+      }
       if (context.mode === 'repair') return supportsResume(spec) && context.resumeRequested;
       return ['initial', 'handoff'].includes(context.mode) && !context.resumed && !context.resumeRequested;
     }

@@ -998,7 +998,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
-          ...require('./review.cjs').previousReview(run,run.reviewAgent || config.reviewAgent),
+          ...require('./review.cjs').reviewHistory(db,run,config,artifacts),
           ...(run.reviewSupplements?.length && {supplements:run.reviewSupplements.filter(r=>r.sha===run.candidateSha),
             previousNotes:run.previousReviewNotes}),
           observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
@@ -1161,19 +1161,24 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   }
   function board() {
     const settings=settingsFor(config);
-    const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all();
-    return rows.flatMap(row=>workbench.cards(JSON.parse(row.data),settings));
+    const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.project')=? AND json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all(config.project);
+    return rows.flatMap(row=>workbench.cards(JSON.parse(row.data),settings,config));
   }
   const tools = {
     ...planning.tools, ...local.tools,
+    project_memory: tool('Read or explicitly replace the local project note and suggestion permission.',
+      object({version:string,note:{type:'string'},dispatch:{type:'boolean'}}),
+      args=>require('./project-memory.cjs').memory(db,config,args?.version!==undefined?args:undefined)),
+    project_usage: tool('Project token counters by local day, role and model.',object(),()=>require('./project-usage.cjs').projectUsage(db,config)),
     task_board: tool('List approved tasks or explicitly release one ready manual task group.',
-      object({action:{type:'string',enum:['list','start']},runId:string,unitId:string,revision:string},['action']),
+      object({action:{type:'string',enum:['list','start','confirm']},permission:string,runId:string,unitId:string,revision:string},['action']),
       args=>{
         if(args.action==='list')return {cards:board()};
-        requireThat(args.action==='start','未知看板操作');
+        if(args.action==='confirm')require('./project-memory.cjs').verify(db,config,args);
+        else requireThat(args.action==='start','未知看板操作');
         const run=load(args.runId);
-        const units=workbench.release(run,settingsFor(config),args);
-        save(run,'TASK_SCHEDULED',{unitId:args.unitId,units,mode:'auto',source:'board'});
+        const units=workbench.release(run,settingsFor(config),args,config);
+        save(run,'TASK_SCHEDULED',{unitId:args.unitId,units,mode:'auto',source:args.action==='confirm'?'assistant-confirmed':'board'});
         return {queued:true,units};
       }),
     assistant_query: tool('Ask the configured read-only planner once. Requires an explicit user request.',

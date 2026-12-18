@@ -64,6 +64,46 @@ function previousReview(run, agent) {
   return history;
 }
 
+// Only a completed, accepted run with the same review contract can
+// narrow the code range. All checks, QA and review still execute anew.
+// reviewPacket separately checks Git ancestry before using the range.
+function acceptedRange(old,run,config,artifacts){
+  const {acceptanceKey,json}=require('./protocol.cjs');
+  const agent=run.reviewAgent||config.reviewAgent;
+  const check=old.evidence?.find(row=>row.check==='review');
+  if(!agent||!check||!SHA.test(old.candidateSha)||old.candidateSha===run.candidateSha||
+    old.phase!=='complete'||old.testOnly||old.decision?.waiveBlocks||
+    old.decision?.candidateSha!==old.candidateSha||old.decision.acceptanceKey!==acceptanceKey(old)||
+    !run.settings||old.settings!==run.settings||old.project!==run.project||old.repository!==run.repository||
+    old.platform!==run.platform||old.baseline?.baseSha!==run.baseline.baseSha||
+    !run.contracts?.review||old.contracts?.review!==run.contracts.review||
+    json(old.modelRoles?.review||{})!==json(run.modelRoles?.review||{})||
+    !old.requiredChecks?.includes('review')||verifyGate(old,old.evidence,old.requiredChecks).length||
+    old.evidence.some(row=>row.status!=='PASS')||
+    !require('./agents.cjs').validAgentReceipt({...config,modelRoles:old.modelRoles},'review',agent,check,old.agentRoles))return;
+  // An evidence-only pass also needs the original code review for this commit.
+  const source=old.stageAttempts?.findLast(s=>s.stage==='review'&&s.candidateSha===old.candidateSha&&
+    ['PASS','REVIEW'].includes(s.status)&&s.result?.check?.agent===agent&&
+    ['full','incremental'].includes(s.result.check.context?.reviewMode));
+  if(!source||source.result.check.candidateSha!==old.candidateSha||source.result.check.revision!==old.revision)return;
+  try{
+    for(const ref of [source.result.check.log,check.log]){
+      if(artifactRef(ref).type!=='review/log'||!artifacts.get(ref).length)return;
+    }
+  }catch{return}
+  return {previousCandidateSha:old.candidateSha,acceptedRun:old.id};
+}
+function reviewHistory(db,run,config,artifacts){
+  const history=previousReview(run,run.reviewAgent||config.reviewAgent);
+  if(!run.sessionMode||run.stageAttempts?.some(s=>s.stage==='review'))return history;
+  const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
+  for(const {data} of rows.iterate(run.project)){
+    const range=acceptedRange(JSON.parse(data),run,config,artifacts);
+    if(range)return range;
+  }
+  return history;
+}
+
 // Avoid accumulating the same prompt on every CLI tool turn. Only label a
 // range complete when git returned it in full, without opaque binary changes.
 async function reviewPacket(directory, request, signal, provider) {
@@ -106,6 +146,12 @@ async function reviewPacket(directory, request, signal, provider) {
   return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout+context};
 }
 
+function inlineReview(provider,packet,input){
+  const bytes=Buffer.byteLength(input);
+  return bytes<=32*1024 || (provider==='codex'&&packet.mode!=='scoped'&&
+    bytes<=96*1024&&bytes+Buffer.byteLength(packet.text)<=288*1024);
+}
+
 function review(config, stateDir, artifacts) {
   return async (raw, { key, signal, onTool }) => {
     const request = executionRequest(raw, true);
@@ -131,9 +177,11 @@ function review(config, stateDir, artifacts) {
           ? await git(directory, ['diff', '--stat', history.previousCandidateSha, request.candidateSha], signal)
           : undefined;
         const scopedRequest = history && !packet.incremental
-          ? { ...request, deliveryHistory:{...history, previousCandidateSha:undefined} } : request;
+          ? { ...request, deliveryHistory:{...history, previousCandidateSha:undefined,acceptedRun:undefined} } : request;
         const input = reviewInput(scopedRequest,diff,evidenceGaps,undefined,incrementalDiff);
-        const inline=Buffer.byteLength(input)<=32*1024;
+        // Codex receives stdin. An unchanged candidate with additional
+        // evidence needs no shell session just because the receipts grew.
+        const inline=inlineReview(provider,packet,input);
         const packetOnly=inline && packet.mode!=='scoped';
         const instructions = [
           packet.mode === 'evidence'
@@ -152,6 +200,7 @@ function review(config, stateDir, artifacts) {
           'Required gates: '+JSON.stringify(request.requiredChecks||[])+'. Quantitative measurements apply only to configured quality gates: '+JSON.stringify((request.requiredChecks||[]).map(name=>config.checks?.[name]).filter(s=>s?.mode==='quality').map(s=>s.kind))+'. For unconfigured measurements report qualitative findings, not a measurement gap. When configured quality gates (standards, performance, memory) PASSED, measurement-scope caveats (short probe, single-run RSS, excluded subprocesses) must be severity "note", never "blocking". Missing required evidence must still block.',
           'Separate command elapsed time from scenario timings. A peak RSS measurement alone cannot rule out a leak. Reference exact measured values and scope.',
           packet.incremental ? 'For re-review prioritize verifying previousBlockers and inspecting previousCandidateSha..candidateSha and any affected dependencies.' : 'Verify previous blockers against the supplied scope. Never assume a previous failure implies coverage.',
+          packet.mode==='evidence' ? 'Check each prior gap against executed assertions and observations. Identify all remaining material gaps together. Do not repeat measurements or request unrelated scenarios.' : '',
           'Report ALL blocking defects across all changed files in one single response—never withhold blocking findings for a later round or bounce back one issue at a time. Missing observations alone require REVIEW, not a developer rewrite. Distinguish historical fixtures from live evidence.',
           'Give each blocker a concrete path, line, impact and affected behavior when known. Use REVIEW for unresolved evidence gaps. Never invent measurements.',
           'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.',
@@ -185,4 +234,4 @@ function review(config, stateDir, artifacts) {
   };
 }
 
-module.exports = { review, reviewPacket, previousReview };
+module.exports = { reviewHistory,acceptedRange,inlineReview, review, reviewPacket, previousReview };

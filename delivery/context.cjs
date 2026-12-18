@@ -266,10 +266,11 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
 // review results, and is discarded when a repair starts.
 function promptHistory(run) {
   const history = Object.entries(run.units||{}).flatMap(([unit, row]) =>
-    (row.attempts||[]).map(({ result,agent }) => result && {role:'developer',agent:agent||row.agent,...result.context, unit }));
-  for (const { stage, result } of run.stageAttempts || []) {
-    if (stage === 'review') history.push(result?.context || result?.check?.context);
-    if (stage === 'test') for (const check of result?.checks || []) if (check.check === 'qa') history.push(check.context);
+    (row.attempts||[]).map(({ result,agent,at,jobId }) => result && {at,jobId,role:'developer',agent:agent||row.agent,...result.context, unit }));
+  for (const { stage, result, at, jobId } of run.stageAttempts || []) {
+    const record=ctx=>{if(ctx)history.push({...ctx,at,jobId})};
+    if (stage === 'review') record(result?.context || result?.check?.context);
+    if (stage === 'test') for (const check of result?.checks || []) if (check.check === 'qa') record(check.context);
   }
   return history.filter(Boolean).map(row=>({...row,source:row.tokens?(row.provider==='desktop'?'desktop':'reported'):'unknown'}));
 }
@@ -288,7 +289,7 @@ function summarizeTokens(history = [], usage) {
     const t = row.tokens;
     if (!t) { target.unknownAttempts++; return; }
     target.hasUsage = true;
-    const inp = (Number(t.input)||0) + (row.provider==='claude' ? (Number(t.cacheRead)||0)+(Number(t.cacheWrite)||0) : 0);
+    const inp = (Number(t.input)||0) + (row.provider==='claude'&&!row.normalized ? (Number(t.cacheRead)||0)+(Number(t.cacheWrite)||0) : 0);
     const out = Number(t.output) || 0;
     target.input += inp;
     target.output += out;

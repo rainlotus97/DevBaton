@@ -59,6 +59,9 @@ async function openCenter(page, expected = loaded) {
   await ui(page, 'open').click();
   await ui(page, 'panel').waitFor();
   await status(page, expected);
+  assert.equal(await ui(page,'developer.model').isVisible(),false);
+  await ui(page,'advanced').click();
+  await ui(page,'roles.title').waitFor();
 }
 
 async function choose(page, field, value) {
@@ -247,4 +250,37 @@ test('concurrent model labels share project info and a late read cannot restore 
   await Promise.all([stale,parallel]);
   assert.equal((await wf.projectInfo('demo')).provider,'agy-cli');
   assert.equal(requests.length,2);
+});
+
+test('[public] Model setup reuses one connection only on explicit copy and restores CLI roles after Pi',async t=>{
+  const page=await (await fixture(t))();
+  await page.route('**/model-center',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.piCatalog)return route.fulfill({json:{providers:[{id:'deepseek',ready:true,variable:'DEEPSEEK_API_KEY',models:['sample']}]}});
+    const response=await route.fetch();
+    const result=await response.json();
+    result.providers=[{id:'claude',installed:true}];
+    return route.fulfill({json:result});
+  });
+  await ui(page,'reload').click();
+  await ui(page,'use.claude').click();
+  await ui(page,'planner.model').fill('example');
+  assert.equal(await ui(page,'developer.provider').innerText(),'Codex');
+  await ui(page,'reuse').click();
+  for(const role of ['developer','qa','review']){
+    assert.equal(await ui(page,role+'.provider').innerText(),'Claude');
+    assert.equal(await ui(page,role+'.model').inputValue(),'example');
+  }
+  await ui(page,'pi.enable').check();
+  await page.locator('#leadStatus').filter({hasText:'已检测到'}).waitFor();
+  await ui(page,'pi.developer').check();
+  assert.equal(await ui(page,'developer.model').isVisible(),false);
+  await ui(page,'save').click();
+  await status(page,saved);
+  await ui(page,'cancel').click();
+  await openCenter(page);
+  assert.equal(await ui(page,'pi.developer').isChecked(),true);
+  await ui(page,'use.claude').click();
+  assert.equal(await ui(page,'pi.enable').isChecked(),false);
+  assert.equal(await ui(page,'developer.model').inputValue(),'example');
 });

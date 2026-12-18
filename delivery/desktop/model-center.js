@@ -61,13 +61,46 @@ export function modelCenter({$,element,request}){
   let project,snapshot,serial=0,saving=false;
   const direct=$('leadUsePi'),service=$('leadService'),piModel=$('leadModel'),detect=$('leadDetect');
   const useProject=$('leadUseProject');
+  const piDev=$('piDeveloper'),quick=$('leadQuick'),copy=$('leadCopy');
+  const planner=controls[0];
+  const piDevelopment=()=>direct.checked&&piDev.checked;
+  const linked=f=>snapshot?.modes?.[f.role]!=='unbound'&&(snapshot?.modes?.[f.role]!=='custom'||f.binding.checked);
+  function selectCli(field,id,model){
+    if(snapshot.modes?.[field.role]==='unbound')return;
+    field.provider.value=id;
+    if(snapshot.modes?.[field.role]==='custom')field.binding.checked=true;
+    choices(field);
+    if(model!==undefined)field.model.value=model;
+  }
+  copy.onclick=()=>{
+    for(const field of controls.slice(1))selectCli(field,planner.provider.value,planner.model.value);
+    change();
+  };
+  function overview(disabled){
+    const label=f=>!linked(f)?(snapshot?.modes?.[f.role]==='custom'?'项目接力':'当前会话'):
+      providers[f.provider.value]+(f.model.value?' · '+f.model.value:'');
+    const migrating=snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked;
+    $('leadSummary').textContent=migrating?'请选择主 Agent':direct.checked?'内置 Pi · '+(piModel.value||'选择模型服务'):'当前主 Agent · '+label(planner);
+    $('leadRoles').textContent=controls.slice(1).map((f,i)=>['开发','测试','评审'][i]+'  '+(!i&&piDevelopment()?'Pi · 单文件':label(f))).join('　/　');
+    copy.hidden=direct.checked||migrating||!linked(planner)||!controls.slice(1).some(f=>snapshot?.modes?.[f.role]!=='unbound'&&
+      (!linked(f)||f.provider.value!==planner.provider.value||f.model.value!==planner.model.value));
+    copy.disabled=disabled;
+    for(const button of quick.querySelectorAll('button')){
+      button.disabled=disabled;
+      button.setAttribute('aria-pressed',String(!migrating&&!direct.checked&&linked(planner)&&button.value===planner.provider.value));
+    }
+  }
   const connection=()=>direct.checked?{provider:service.value,model:piModel.value}:null;
   let piProviders=[];
   function refreshPi(preferred){
     const entry=piProviders.find(p=>p.id===service.value);
     const options=entry?.models||[];
     piModel.replaceChildren(...options.map(id=>new Option(id,id)));
-    if(options.includes(preferred))piModel.value=preferred;
+    if(preferred&&options.includes(preferred))piModel.value=preferred;
+    else if(preferred){
+      piModel.prepend(new Option('原模型不可用，请重新选择',''));
+      piModel.value='';
+    }
     $('leadStatus').textContent=entry?(entry.ready?'已检测到 '+entry.variable+' · 尚未发起推理。':'未检测到 '+entry.variable+'。请为本机工作台服务配置此环境变量后重启。'):'读取 Pi 模型目录…';
     window.UIForgeSelect.refresh();
   }
@@ -76,7 +109,7 @@ export function modelCenter({$,element,request}){
     detect.disabled=true;
     try{
       const {providers}=await request('/model-center',{projectId:project.id,piCatalog:true});
-      if(ticket!==serial||!direct.checked)return;
+      if(ticket!==serial||!direct.checked||!panel.open)return;
       piProviders=providers;
       const ready=providers.find(p=>p.ready);
       if(!snapshot.piLead&&!piModel.value&&ready)service.value=ready.id;
@@ -204,6 +237,7 @@ export function modelCenter({$,element,request}){
     $('leadMigration').hidden=!snapshot.needsLeadChoice;
     useProject.checked=false;
     direct.checked=!!lead;
+    piDev.checked=!!lead&&!!snapshot.piDeveloper;
     piProviders=[];
     service.value=lead?.provider||'deepseek';
     piModel.replaceChildren(...(lead?[new Option(lead.model,lead.model)]:[]));
@@ -229,7 +263,7 @@ export function modelCenter({$,element,request}){
     }]));
   }
   function dirty(){
-    return !!snapshot&&(snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
+    return !!snapshot&&(piDevelopment()!==!!snapshot.piDeveloper||snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
       JSON.stringify(connection())!==JSON.stringify(snapshot.piLead||null));
   }
   function lock(busy){
@@ -241,11 +275,16 @@ export function modelCenter({$,element,request}){
     $('leadConnection').hidden=!direct.checked;
     for(const input of [direct,piModel,service,detect])input.disabled=disabled;
     useProject.disabled=disabled;
+    piDev.disabled=disabled||snapshot?.modes?.developer==='unbound';
+    piDev.parentNode.hidden=snapshot?.modes?.developer==='unbound';
+    $('piScope').hidden=piDev.parentNode.hidden;
+    overview(disabled);
     save.disabled=disabled||(snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked)||!dirty()||(direct.checked&&(!piModel.value||!piProviders.some(p=>p.id===service.value&&p.ready)));
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
       const mode=snapshot?.modes?.[role];
-      const usingPi=role==='planner'&&direct.checked;
+      const usingPi=role==='planner'&&direct.checked||role==='developer'&&piDevelopment();
+      field.hint.hidden=usingPi;
       field.provider.closest('.modelRow').hidden=usingPi;
       binding.parentNode.hidden=usingPi||mode!=='custom';
       const active=!usingPi&&mode!=='unbound'&&(mode!=='custom'||binding.checked);
@@ -290,6 +329,7 @@ export function modelCenter({$,element,request}){
     // Role edits alone must never migrate a local-only model to a remote provider.
     if(write&&(direct.checked||snapshot.piLead||(snapshot.needsLeadChoice&&useProject.checked))){
       payload.piLead=connection();
+      payload.piDeveloper=piDevelopment();
     }
     lock(true);
     show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
@@ -304,8 +344,20 @@ export function modelCenter({$,element,request}){
       populate(result.roles);
       const list=$('modelsProviders');
       list.replaceChildren();
+      quick.replaceChildren();
       for(const item of result.providers){
         if(!Object.hasOwn(providers,item.id))continue;
+        if(item.installed&&snapshot.modes?.planner!=='unbound'){
+          const use=element('button',providers[item.id]);
+          use.type='button';use.value=item.id;use.dataset.testid='models.use.'+item.id;
+          use.onclick=()=>{
+            direct.checked=false;
+            useProject.checked=!!snapshot.needsLeadChoice;
+            selectCli(planner,item.id);
+            change();
+          };
+          quick.append(use);
+        }
         const chip=element('article','','provider-card');
         const title=element('div','','provider-title');
         title.append(element('b',providers[item.id]),element('small',item.installed?(item.version||bi('已安装','Installed')):bi('未找到 CLI','CLI unavailable')));
@@ -322,6 +374,7 @@ export function modelCenter({$,element,request}){
         list.append(chip);
       }
       body.hidden=false;
+      if(!quick.childElementCount&&result.editable)quick.append(element('small','未检测到可用 CLI。可启用 Pi，或在角色分工中查看登录与接入方式。'));
       if(!result.editable){
         status.replaceChildren(document.createTextNode(bi('当前为独立收集项目，接入执行服务后可修改。 ','Standalone project. Connect a runner to edit. ')));
         const goSetup=element('button',bi('去接入执行服务 →','Connect runner →'),'subtle');
@@ -398,6 +451,7 @@ export function modelCenter({$,element,request}){
         if(row)catalogState.set({...catalogState.get(),[id]:row});
         $('catalog-'+id).replaceChildren(...(row?.models||[]).map(m=>new Option(m.id,m.id)));
       }
+    $('modelsAdvanced').open=false;
     body.hidden=true;
     $('modelsProject').textContent=project.label||project.id;
     panel.showModal();

@@ -1292,3 +1292,9 @@ dialog.db-replay[open] {
 .db-composer .db-guide-actions small{padding-left:6px}
 .db-assistant-log .db-turn,.db-turn{grid-template-columns:minmax(0,1fr);align-items:start}
 .db-assistant-log .db-turn.user{width:fit-content;max-width:90%}
+.db-access {font-size:13px}
+.db-access summary {cursor:pointer;font-weight:600;padding:6px 0}
+.db-access fieldset,.db-proposal {display:grid;gap:10px;min-width:0;padding:12px;margin:8px 0 0;border:1px solid var(--line);border-radius:12px}
+.db-access fieldset label {display:flex;align-items:center;gap:8px}
+.db-access input[type=checkbox] {width:15px;height:15px;margin:0;accent-color:var(--ink)}
+.db-proposal {background:var(--db-blue-bg);border-color:var(--db-blue-border);justify-items:start;white-space:normal}

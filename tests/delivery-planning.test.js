@@ -420,3 +420,25 @@ test('risk checks normalize aliases, report duplicates and require same-client r
   assert.ok(implicit.groups[0].gaps.length);
   enforce(implicit);
 });
+
+test('reference-only revision preserves the approved steps and cannot present empty changes as a proposal',async t=>{
+  const {call,plan,db,config}=await setup(t);
+  const row={...structuredClone(plan.cases[0]),id:'retry'};
+  row.steps.push({action:'value',testId:'mode',value:'all'});
+  require('../delivery/verify/assets.cjs').manage(db,config,{action:'save',revision:0,
+    suite:{version:'uiforge/page-cases/v1',cases:[row]}});
+  const item=await call('create_brief',{input:{note:'Test reentry'}});
+  const proposal=await call('answer_brief',{...key(item),reply:{message:'first',plan}});
+  const pending=await call('answer_brief',{...key(proposal),reply:{message:'checking',changes:{}}});
+  assert.equal(pending.proposed,false);
+  await assert.rejects(call('adopt_plan',key(pending)),/完整方案/);
+  const link={behavior:plan.behaviors[0].id,owner:row.owner,projectCaseId:row.id,risks:['persistence']};
+  const attach=value=>call('answer_brief',{...key(pending),reply:{message:'added',changes:{attachCases:[value]}}});
+  await assert.rejects(attach({...link,owner:'unknown'}),/不匹配/);
+  await assert.rejects(attach({...link,projectCaseId:plan.cases[0].id}),/已存在/);
+  const updated=await attach(link);
+  assert.ok(updated.proposed);
+  assert.deepEqual(updated.plan.cases.slice(0,-1),plan.cases);
+  assert.deepEqual(updated.plan.cases.at(-1).steps,row.steps);
+  assert.equal(updated.plan.behaviors[0].cases.at(-1),'retry');
+});

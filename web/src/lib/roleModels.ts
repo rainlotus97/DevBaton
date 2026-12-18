@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import type {ProjectInfo, RoleModels, RunSummary, WorkbenchViewDeps} from '../types';
 import {bi} from './i18n';
 
-const names:Record<string,string> = {codex:'Codex',claude:'Claude','agy-cli':'AGY CLI'};
+const names:Record<string,string> = {pi:'内置 Pi',codex:'Codex',claude:'Claude','agy-cli':'AGY CLI'};
 
 // Alias names stay stable in draft payloads. A policy edits only the primary
 // alias for a role, never a reassignment or an existing run's snapshot.
@@ -34,6 +34,7 @@ export function useRoleModels(id:string, deps:WorkbenchViewDeps, initial?:Projec
     const entry=(run ? run.modelRoles : policy?.modelRoles)?.[role];
     if(!entry || run?.sessionMode || mode==='unbound' || (mode==='custom' && entry.binding!=='cli'))return '';
     const provider=names[entry.provider] || entry.provider;
+    if(entry.provider==='pi')return provider+' · '+entry.model+' · 单文件';
     return provider+' · '+(entry.model || bi('默认模型','CLI default'))+' · '+entry.effort;
   };
 }

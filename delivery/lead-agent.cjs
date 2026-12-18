@@ -31,7 +31,7 @@ function materials(dir){
     return {file,offset,part,next:offset+part.length<content.length?offset+part.length:null};
   };
 }
-async function run(connection,prompt,{dir,signal,onEvent,board,clarify}={}){
+async function run(connection,prompt,{dir,signal,onEvent,board,clarify,memory,propose,development=false}={}){
   const {provider,model}=validate(connection);
   const apiKey=process.env[providers[provider]]?.trim();
   requireThat(apiKey,'请为工作台服务配置 '+providers[provider]+'，重启后重试。未调用其他执行器。');
@@ -40,9 +40,10 @@ async function run(connection,prompt,{dir,signal,onEvent,board,clarify}={}){
       Number.isSafeInteger(board.total)&&board.total>=board.items.length&&
       Number.isSafeInteger(board.ready)&&board.ready>=0&&board.ready<=board.total,'任务看板快照无效');
   }
+  requireThat(!development||!(board||dir||memory||propose||clarify),'独立开发会话不可调用主 Agent 工具');
   const sdk=await runtime();
   const deadline=AbortSignal.timeout(dir?180000:60000);
   signal=signal?AbortSignal.any([signal,deadline]):deadline;
-  return sdk.run({provider,model,apiKey,prompt,board,clarify,read:dir?materials(dir):undefined,signal,onEvent});
+  return sdk.run({provider,model,apiKey,prompt,board,clarify,memory,propose,development,read:dir?materials(dir):undefined,signal,onEvent});
 }
 module.exports={run,catalog,validate,materials};

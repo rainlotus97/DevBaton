@@ -12,6 +12,11 @@ function validateChoice(row, role, primary=false) {
   const keys = primary ? ['provider','model','effort','fallbacks','binding'] : ['provider','model','effort'];
   requireThat(isRecord(row) && Object.keys(row).every(k => keys.includes(k)),
     role + ' 需要独立的执行器、模型和推理强度设置');
+  if(primary&&role==='developer'&&row.provider==='pi'){
+    requireThat(typeof row.model==='string'&&/^(deepseek|openai|anthropic)\/[a-zA-Z0-9][\w.-]{0,127}$/.test(row.model)&&
+      !row.fallbacks&&row.effort==='medium','请使用已选的 Pi 模型，独立开发不自动切换服务');
+    return {provider:'pi',model:row.model,effort:'medium'};
+  }
   requireThat(providers.includes(row.provider), role + ' 不支持此执行器');
   const levels = row.provider==='codex' ? ['low','medium','high','xhigh','max','ultra'] : ['low','medium','high'];
   requireThat(levels.includes(row.effort), role + ' 推理强度无效');
@@ -71,6 +76,7 @@ function resolveAgent(spec, role, roles) {
   if (roles === undefined || (!providers.includes(spec.provider) && roles[role]?.binding !== 'cli' && (role !== 'test-dev' || roles.developer?.binding !== 'cli'))) return spec;
   const effectiveRole = Object.hasOwn(efforts, role) ? role : 'developer';
   const { provider, model, effort } = validateRoles(roles)[effectiveRole];
+  if(provider==='pi')return role==='developer'?{provider,model,role:spec.role,readOnly:spec.readOnly}:spec;
   // Never run provider-specific flags or a custom executable as another CLI.
   const result = { ...spec, provider };
   if (provider !== spec.provider) {

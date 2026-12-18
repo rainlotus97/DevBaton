@@ -269,6 +269,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <button id="setupOpen" data-testid="setup.open" hidden aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span id="setupLabel">安装与接入</span></button>
     <button id="helpEntry" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M3 4h18v16H3zM7 9l3 3-3 3M13 15h4"/></svg><span data-i18n="nav.help">命令指南</span> <kbd>?</kbd></button>
     <button id="modelsOpen" data-testid="models.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 3v4M9 3h6M1.5 12v3m21-3v3M9 12v3m6-3v3"/></svg><span data-i18n="nav.models">Agent 与模型</span></button>
+    <button id="usageOpen" data-testid="usage.open" hidden aria-haspopup="dialog"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V9m6 11V4m6 16v-7m5 7H2"/></svg>项目用量</button>
     <button id="openBindings" data-testid="bindings.open" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M2 7h8M15 7h7M10 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M2 17h4m5 0h11M6 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"/></svg><span data-i18n="nav.bindings">目录绑定</span></button>
     <button id="handoffEntry" data-testid="handoff.open" aria-haspopup="dialog" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M7 7h11l-3-3m3 3-3 3M17 17H6l3 3m-3-3 3-3"/></svg><span data-i18n="nav.handoff">跨设备交接</span></button>
     <button id="storageOpen" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="1.7" fill="none"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14a8 3 0 0 0 16 0V5M4 12a8 3 0 0 0 16 0"/></svg><span>存储管理</span></button>
@@ -416,6 +417,10 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <div id="storageBody"></div>
   <p id="storageStatus" role="status"></p></div>
 </dialog>
+<dialog id="usagePanel" aria-labelledby="usageTitle">
+  <header><div><h3 id="usageTitle">项目用量</h3><small id="usageProject"></small></div><button class="subtle" id="usageRefresh">刷新</button><button class="dlg-close" data-close aria-label="关闭">×</button></header>
+  <div id="usageBody"></div>
+</dialog>
 <dialog id="modelCenter" data-testid="models.panel" aria-labelledby="modelsHeading">
   <header>
     <div><h3 id="modelsHeading" data-i18n="dlg.models">Agent 与模型</h3><small id="modelsProject"></small></div>
@@ -427,20 +432,32 @@ footer{justify-content:space-between;flex-wrap:wrap}
     </div>
   </header>
   <div id="modelsBody" hidden>
+    <section class="agent-overview">
+      <b>主 Agent</b>
+      <small>负责项目问答与需求规划。已安装的 CLI 可沿用本机登录，无需再配置 Pi。</small>
+      <div id="leadQuick" aria-label="沿用本机 CLI"></div>
+      <strong id="leadSummary" data-testid="models.summary"></strong>
+      <button id="leadCopy" type="button" class="subtle" data-testid="models.reuse">开发、测试和评审沿用此 CLI 与模型</button>
+      <small id="leadRoles"></small>
+    </section>
     <section class="lead-setup">
       <div id="leadMigration" hidden>
         <p>旧版主 Agent 已停用。选择内置 Pi 或明确切换到项目执行器后再保存。确认前不会发送问题或资料。</p>
         <label><input type="checkbox" id="leadUseProject" data-testid="models.lead.project"> 使用下方项目规划执行器</label>
       </div>
-      <label><input type="checkbox" id="leadUsePi" data-testid="models.pi.enable"> 工作台主 Agent · 内置 Pi</label>
-      <small>无需安装 Agent CLI。Pi 可查询任务、阅读所选资料并规划。发送时由所选服务处理问题和相关资料，按服务计费。开发和评审单独配置。</small>
+      <label><input type="checkbox" id="leadUsePi" data-testid="models.pi.enable"> 改用内置 Pi 作为主 Agent</label>
+      <small>按需使用项目记忆、资料和任务建议。沿用服务环境中的 API Key，CLI 登录不会转给 Pi。</small>
       <div id="leadConnection" hidden>
         <label>模型服务<select id="leadService" data-testid="models.pi.provider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
         <label>模型<select id="leadModel" data-testid="models.pi.model"></select></label>
         <button type="button" id="leadDetect" data-testid="models.pi.detect">重新检测</button>
         <small id="leadStatus" role="status"></small>
+        <small>问题与所选资料发往对应服务并按其规则计费。使用 DSH 时可复用已导出的 DEEPSEEK_API_KEY。</small>
+        <label class="binding"><input type="checkbox" id="piDeveloper" data-testid="models.pi.developer"> 同一连接承担独立单文件开发</label>
+        <small id="piScope">仅发送已批准的单个源码文件（最多 12 KiB）和任务说明。依赖其他文件、返修或超限时暂停，需切换开发执行器。测试和评审仍独立。</small>
       </div>
     </section>
+    <details id="modelsAdvanced"><summary data-testid="models.advanced">角色分工与备用模型</summary>
     <div id="modelsProviders"></div>
     <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
       <p>Codex · <code>codex login</code>　 Claude · <code>claude auth login</code>　 AGY · <code>agy</code></p>
@@ -450,6 +467,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <datalist id="catalog-agy-cli"></datalist>
     <datalist id="catalog-codex"></datalist>
     <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>
+    <h4 data-testid="models.roles.title">角色分工</h4>
     <div id="modelsFields">
       <div class="modelRow modelHeader" aria-hidden="true"><span data-i18n="dlg.modelsRole">角色</span><span data-i18n="dlg.modelsAgent">执行器</span><span data-i18n="dlg.modelsModel">模型</span><span data-i18n="dlg.modelsEffort">推理强度</span></div>
       <div class="modelRow">
@@ -477,6 +495,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
         <select data-testid="models.review.effort" id="reviewEffort" aria-label="评审推理强度"></select>
       </div>
     </div>
+    </details>
   </div>
   <div id="modelsStatus" data-testid="models.status" role="status"></div>
   <footer>

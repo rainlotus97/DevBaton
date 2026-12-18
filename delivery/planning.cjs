@@ -115,6 +115,25 @@ function languageRule(platform, paths) {
 function revise(base, changes) {
   requireThat(base && isRecord(changes), '请先给出完整计划');
   const next = structuredClone(base);
+  // A reference-only edit avoids retyping existing actions and API details.
+  // Do not let a proposed binding replace an approved case with the same ID.
+  if(Object.hasOwn(changes,'attachCases')){
+    requireThat(Object.keys(changes).length===1&&Array.isArray(changes.attachCases)&&
+      changes.attachCases.length>0&&changes.attachCases.length<=64,'追加项目用例需单独提交');
+    for(const link of changes.attachCases){
+      requireThat(isRecord(link)&&Object.keys(link).every(k=>['behavior','projectCaseId','owner','risks'].includes(k)),'只允许指定行为、项目用例、任务和风险');
+      const behavior=next.behaviors.find(b=>b.id===link.behavior);
+      const owner=next.tasks.find(t=>t.id===link.owner);
+      const caseId=id(link.projectCaseId,'project case');
+      requireThat(behavior&&owner?.behaviors.includes(behavior.id),'项目用例与任务行为不匹配');
+      requireThat(!next.cases.some(c=>c.id===caseId),'该用例已存在，请检查关联');
+      requireThat(link.risks===undefined||Array.isArray(link.risks),'请用列表指定风险');
+      behavior.cases.push(caseId);
+      if(link.risks)behavior.risks=[...new Set([...(behavior.risks||[]),...link.risks])];
+      next.cases.push({id:caseId,projectCaseId:caseId,owner:owner.id});
+    }
+    return next;
+  }
   for (const key of Object.keys(changes)) {
     if (['title', 'openapi', 'documents'].includes(key)) { next[key] = changes[key]; continue; }
     requireThat(['tasks', 'behaviors', 'cases'].includes(key) && Array.isArray(changes[key]), '未知调整项 ' + key);
@@ -139,6 +158,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   db.exec('CREATE TABLE IF NOT EXISTS planning (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS document_receipts (draft TEXT PRIMARY KEY, digest TEXT NOT NULL)');
   const owner = revisionFor([config.project,config.repo,config.platform]);
+  const counters=require('./project-usage.cjs');
+  counters.init(db,config);
   const active = new Map();
   const stream = require('./brief-stream.cjs').briefStream(read);
   const catalog=resources({config,blobs,service,read,importComponent,irSource,db,owner,inbox});
@@ -346,6 +367,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       return file;
     }
     if(original.projectCases){
+      if(item.plan)card.reuse='只追加项目用例时，读取相关 more 后仅返回 {"message":"核对结果","changes":{"attachCases":[{"behavior":"已有行为ID","projectCaseId":"库用例ID","owner":"任务ID","risks":["boundary"]}]}}。每个关联一项。自动保留原有行为和用例，无需重复步骤。';
       const pinned=JSON.parse(blobs.get(original.projectCases));
       const search=[original.note,...messages.slice(-2).map(m=>m.text)].join(' ');
       const ranked=pinned.cases.sort((a,b)=>Number(search.includes(b.id))-Number(search.includes(a.id)));
@@ -391,8 +413,9 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   function propose(item, reply, agent = 'desktop', usage) {
     requireThat(isRecord(reply) && typeof reply.message === 'string' && reply.message.trim(), '请提供答复或澄清问题');
     requireThat(!reply.plan || !reply.changes, '整份方案与局部修订只能选一种');
-    if (reply.plan || reply.changes) {
-      const plan = reply.plan || revise(item.plan, reply.changes);
+    const plan = reply.plan || (reply.changes && revise(item.plan, reply.changes));
+    // A progress message with empty changes must not re-submit an old draft.
+    if (plan && (!reply.changes || json(plan)!==json(item.plan))) {
       requireThat(typeof plan.title === 'string' && plan.title.trim(), '计划缺少标题');
       const draft = { title:plan.title, behaviors:plan.behaviors, cases:plan.cases, tasks:plan.tasks,
         ...(plan.openapi ? {openapi:plan.openapi} : {}), components:componentsOf(item),
@@ -447,7 +470,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       item.proposed = true;
     } else item.proposed = false;
     if(reply.openQuestions!==undefined)item.openQuestions=notes(reply.openQuestions,'待确认问题');
-    item.messages.push({ role:'agent', agent, text:reply.message, usage, tools:stream.summary(item) });
+    item.messages.push({ role:'agent', agent, at:new Date().toISOString(), text:reply.message, usage, tools:stream.summary(item) });
     delete item.busy;
     delete item.error;
     delete item.errorTools;
@@ -476,6 +499,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       };
       dir = fs.mkdtempSync(path.join(os.tmpdir(),'uiforge-planning-'));
       const card = await context(item,dir);
+      const memory=local?require('./project-memory.cjs').memory(db,config).note:undefined;
       if (controller.signal.aborted) return;
       const prompt = '当前目录是只读资料副本。路径清单在 paths.json。按需读取标有 more 的资料，禁止访问目录外文件。只输出要求的 JSON。\n' + json(card);
       // A clarification never enters the proposal parser or creates a task.
@@ -483,18 +507,23 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       const answer = discussOnly?await require('./lead-agent.cjs').run(local,
         '根据以下需求和已有决定，只提出一个最需要澄清的具体问题，不生成代码或计划。使用中文回答。\n'+
         json({note:card.note,messages:card.messages,decisions:card.decisions,openQuestions:card.openQuestions,
-          previews:card.sources.map(s=>s.preview)}),{signal:controller.signal,onEvent,clarify:true}):
+          previews:card.sources.map(s=>s.preview)}),{memory,signal:controller.signal,onEvent,clarify:true}):
         local?await require('./lead-agent.cjs').run(local,json(card)+(item.plan?
-          '\n当前为修订，只能返回 {"message":"说明","changes":{"behaviors":[完整改动行],"cases":[新增或改动行]}} 或只返回 message 澄清。changes 与 message 同级，禁止输出 plan。省略未改动的集合，保留每个改动行原有细节。':''),
-          {dir,signal:controller.signal,onEvent}):
+          '\n当前为修订。先调用 read_material 核对引用用例的 more 文件并完成分析，再给出最终答复。不要输出工作预告或空 changes。只追加用例用 reuse 的 attachCases 格式。其他修订返回 {"message":"说明","changes":{"behaviors":[完整改动行],"cases":[新增或改动行]}} 或只返回 message 澄清。changes 与 message 同级，禁止输出 plan。省略未改动的集合，保留每个改动行原有细节。':''),
+          {memory,dir,signal:controller.signal,onEvent}):
         await require('./worker.cjs').invokeAgent(turn,agent,prompt,
         { role:'planner',readOnly:true,cwd:dir,signal:controller.signal,onEvent });
+      if(answer.context){
+        counters.record(db,config,'planner',answer.context);
+        answer.context.logged=true;
+      }
       if (controller.signal.aborted) return;
       requireThat(answer.code === 0, answer.failure?.message || '规划执行器未成功返回，请检查 CLI 登录和配置');
       const value = answer.message.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
       const reply = discussOnly?{message:value}:JSON.parse(value);
       propose(read(item), reply, agent, answer.context);
     } catch (e) {
+      if(e.context&&!e.context.logged)counters.record(db,config,'planner',e.context);
       if (controller.signal.aborted) return;
       const failed = read(item);
       failed.errorTools=stream.summary(failed,'interrupted');

@@ -243,3 +243,116 @@ test('[public] Upgrading a loopback-only lead blocks implicit CLI dispatch until
   assert.equal(store.piLead(config),undefined);
   assert.equal(store.read(file).needsLeadChoice,undefined);
 });
+
+test('[public] Project usage counts 1250 tokens once across legacy, fallback, interrupted and cached calls',t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  db.exec(`CREATE TABLE assistant_usage(at TEXT,provider TEXT,model TEXT,promptBytes INTEGER,input INTEGER,output INTEGER,cacheRead INTEGER);
+    INSERT INTO assistant_usage VALUES(NULL,'claude','legacy',1,110,10,100);
+    CREATE TABLE planning(owner TEXT,body TEXT);
+    CREATE TABLE events(at TEXT,kind TEXT,data TEXT);
+    CREATE TABLE runs(data TEXT)`);
+  const billing=require('../delivery/project-usage.cjs');
+  const config={project:'app',repo:'/app',platform:'web'};
+  const at=new Date().toISOString();
+  billing.init(db,config);
+  billing.init(db,config);
+  billing.record(db,config,'planner',{provider:'codex',tokens:{input:500,output:10},modelAttempts:[
+    {provider:'pi',promptBytes:12},{provider:'codex',promptBytes:80,tokens:{input:500,output:10,cacheRead:80}}]});
+  billing.record(db,{...config,repo:'/elsewhere'},'assistant',{tokens:{input:2000,output:100}});
+  db.prepare('INSERT INTO planning VALUES(?,?)').run(billing.ownerFor(config),JSON.stringify({messages:[
+    {at,role:'agent',usage:{logged:true,tokens:{input:500,output:10}}}]}));
+  db.prepare('INSERT INTO events VALUES(?,?,?)').run(at,'ATTEMPT_FINISHED',JSON.stringify({key:'J'}));
+  const review={role:'review',provider:'claude',tokens:{input:400,cacheRead:100,cacheWrite:20,output:100}};
+  db.prepare('INSERT INTO runs VALUES(?)').run(JSON.stringify({project:'app',stageAttempts:[
+    {stage:'review',jobId:'J',result:{context:review,check:{context:review}}}],evidence:[{context:review}]}));
+  const report=billing.projectUsage(db,config);
+  assert.equal(report.total.total,1250);
+  assert.equal(report.total.cacheRead,280);
+  assert.equal(report.total.cacheWrite,20);
+  assert.equal(report.total.attempts,4);
+  assert.equal(report.total.unknownAttempts,1);
+  assert.equal(report.days.undated.total,120);
+  assert.equal(report.stages.review.total,620);
+  assert.equal(report.stages.planner.total,510);
+  assert.ok(Object.values(report.days).some(day=>day.stages.review?.total===620));
+});
+
+test('[public] Pi memory is project scoped, revocable and can only propose ready manual groups',async t=>{
+  const access=require('../delivery/project-memory.cjs'),store=require('../delivery/model-store.cjs');
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const config={project:'app',repo:'/app',platform:'web'},lead={provider:'deepseek',model:'deepseek-flash'};
+  t.mock.method(store,'piLead',()=>lead);
+  const policy=access.memory(db,config);
+  assert.equal(policy.dispatch,false);
+  const cards=[{ready:true,runId:'run',id:'task',revision:'one',title:'save',units:['task','integration']},{ready:false}];
+  assert.throws(()=>access.suggestion(cards,1,policy,lead));
+  assert.throws(()=>access.memory(db,config,{...policy,note:'API_KEY=fake'}));
+  const approved=access.memory(db,config,{...policy,dispatch:true,note:'verify after reload'});
+  assert.deepEqual(access.memory(db,config),approved);
+  assert.equal(access.memory(db,{...config,repo:'/other'}).note,'');
+  assert.throws(()=>access.memory(db,config,policy),/变更/);
+  for(const index of [0,2,13,1.5])assert.throws(()=>access.suggestion(cards,index,approved,lead));
+  const proposed=access.suggestion(cards,1,approved,lead);
+  assert.deepEqual(proposed.units,['task','integration']);
+  assert.equal(cards[0].ready,true);
+  access.verify(db,config,proposed);
+  assert.throws(()=>access.verify(db,config,{...proposed,revision:'two'}));
+  access.memory(db,config,{...approved,note:'',dispatch:false});
+  assert.throws(()=>access.verify(db,config,proposed));
+  await assert.rejects(require('../delivery/lead-agent.cjs').run(lead,'hello',{development:true,board:{items:[]}}));
+});
+
+test('[public] Pi developer uses a frozen isolated profile and preserves CLI choices and independent review',()=>{
+  const store=require('../delivery/model-store.cjs');
+  const policy=require('../delivery/model-policy.cjs');
+  const roles=policy.defaultRoles();
+  roles.developer.model='retained';
+  const current=store.effective({roles,piDeveloper:true,piLead:{provider:'deepseek',model:'deepseek-flash'}});
+  const raw={provider:'codex',role:'developer',command:'old'};
+  const spec=policy.resolveAgent(raw,'developer',current);
+  assert.equal(spec.provider,'pi');
+  assert.equal(spec.command,undefined);
+  const config={defaultAgent:'dev',agents:{dev:raw},modelRoles:current};
+  const receipt={agent:'dev',status:'PASS',context:{role:'developer',mode:'initial',provider:'pi',model:spec.model,
+    promptBytes:24,contextMode:'edit',resumed:false,resumeRequested:false}};
+  const valid=()=>require('../delivery/agents.cjs').validAgentReceipt(config,'developer','dev',receipt);
+  assert.equal(valid(),true);
+  receipt.context.provider='codex';
+  assert.equal(valid(),false);
+  assert.equal(require('../delivery/agents.cjs').supportsResume(spec),false);
+  assert.equal(policy.resolveAgent({provider:'codex'},'review',current).provider,'codex');
+  assert.throws(()=>policy.validateRoles({...roles,review:current.developer}));
+  assert.equal(store.effective({roles,piDeveloper:false}).developer.model,'retained');
+});
+
+test('[public] Review sends medium evidence inline only for a bounded complete Codex packet',()=>{
+  const {inlineReview}=require('../delivery/review.cjs');
+  const evidence='a'.repeat(40000);
+  const packet={mode:'evidence',text:'previous observations'};
+  assert.equal(inlineReview('codex',packet,evidence),true);
+  assert.equal(inlineReview('claude',packet,evidence),false);
+  assert.equal(inlineReview('codex',{...packet,mode:'scoped'},evidence),false);
+  assert.equal(inlineReview('codex',packet,'测'.repeat(40000)),false);
+  assert.equal(inlineReview('codex',{...packet,text:'x'.repeat(260000)},evidence),false);
+});
+
+test('[public] Review reuse requires a matching accepted snapshot, original code review and available receipts',()=>{
+  const {acceptedRange}=require('../delivery/review.cjs');
+  const {acceptanceKey,VERSION}=require('../delivery/protocol.cjs');
+  const config={reviewAgent:'critic',agents:{critic:{provider:'codex',role:'review'}}};
+  const current={project:'a',platform:'web',settings:'settings',contracts:{review:'contract'},baseline:{baseSha:'1'.repeat(40)}};
+  const candidateSha='2'.repeat(40);
+  const check={check:'review',agent:'critic',version:VERSION,status:'PASS',candidateSha,platform:'web',revision:'r',
+    log:{version:VERSION,type:'review/log',sha256:'3'.repeat(64)},evidenceGaps:[],findings:[],
+    context:{role:'review',mode:'fresh',reviewMode:'full',promptBytes:4000,resumed:false,resumeRequested:false}};
+  const old={...current,id:'prior',candidateSha,phase:'complete',requiredChecks:['review'],evidence:[check],revision:'r',
+    stageAttempts:[{candidateSha,stage:'review',status:'PASS',result:{check}}]};
+  old.decision={candidateSha,acceptanceKey:acceptanceKey(old)};
+  const read=(patch,artifacts={get:()=>Buffer.from('log')})=>acceptedRange({...old,...patch},current,config,artifacts);
+  assert.equal(read({}).previousCandidateSha,candidateSha);
+  for(const patch of [{phase:'review'},{settings:'changed'},{project:'b'},{stageAttempts:[]},{decision:{}},
+    {contracts:{review:'new'}},{decision:{...old.decision,waiveBlocks:true}}])assert.equal(read(patch),undefined);
+  assert.equal(read({},{get(){throw Error('missing')}}),undefined);
+});
