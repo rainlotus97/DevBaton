@@ -28,6 +28,10 @@ test('local repair pins the parent and scope, and requires enough attempts for a
   assert.deepEqual((await localRepair(config,qa,previous,candidate)).files,['file']);
   for(const patch of [{evidence:[]},{testOnly:true},{paused:false},{hold:{...qa.hold,code:'OTHER'}}])
     await assert.rejects(localRepair(config,{...qa,...patch},previous,candidate),/paused local/);
+  const disputed={...run,hold:{stage:'review',result:{status:'REVIEW'}}};
+  await assert.rejects(localRepair(config,disputed,previous,candidate),/paused local/);
+  disputed.evidence=[{check:'review',status:'REVIEW',candidateSha:previous}];
+  assert.deepEqual((await localRepair(config,disputed,previous,candidate)).files,['file']);
   const roles=require('../delivery/model-policy.cjs').defaultRoles();
   const offline={...qa,modelRoles:roles,hold:{stage:'test',code:'DESKTOP_OFFLINE',result:{status:'UNAVAILABLE'}},
     corrections:[{candidate:previous,previousRoles:{...roles,qa:{...roles.qa,binding:'cli'},review:{...roles.review,binding:'cli'}}}]};

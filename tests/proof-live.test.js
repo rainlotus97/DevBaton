@@ -33,10 +33,21 @@ test('inspect actual run in candidate Chromium stage graph',options,async t=>{
   for(const [name,expected] of Object.entries({plan:run.planBehaviors[0].requirement,develop:run.tasks[0].title,quality:'build',test:'functional',review:'review'})){
     await page.locator('[data-stage="'+name+'"]').click();
     const detail=await page.getByTestId('stage.detail.'+name).innerText();
-    assert.ok(detail.includes(expected),detail);
+    if(['quality','test','review'].includes(name)){
+      const panel=page.getByTestId('stage.detail.'+name);
+      const check=panel.locator('[data-check="'+expected+'"]');
+      const evidence=run.evidence.findLast(e=>e.check===expected);
+      assert.ok(evidence,'missing '+expected+' receipt');
+      // Old snapshots show raw check keys. Newer views localize the label
+      // and keep the stable key on the element itself.
+      const header=await panel.locator('[data-check]').count()
+        ? await check.innerText()
+        : await panel.locator('article strong').filter({hasText:new RegExp('^'+expected+' ·')}).innerText();
+      assert.match(header,evidence.status==='PASS'?/ · (通过|PASS|Passed)$/i:/ · (待确认|Review)$/i);
+    }else assert.ok(detail.includes(expected),detail);
     assert.equal(await page.locator('.db-stage-details').count(),1);
     if(name==='develop'&&!run.tokenSummary.byStage.developer.hasUsage)assert.match(detail,/Token 未上报/);
-    if(name==='review'&&run.hold?.code==='REVIEW')assert.doesNotMatch(detail,/review · (通过|PASS)/);
+
     console.log('observation '+name+' '+detail.replace(/\s+/g,' ').slice(0,230));
   }
 });

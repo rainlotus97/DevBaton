@@ -19,7 +19,12 @@ async function localRepair(config,run,previous,candidate,restoreChecks=false) {
     run.hold.code==='DESKTOP_OFFLINE' && run.hold.result?.status==='UNAVAILABLE';
   const restoring=offline && restoreChecks && prior?.candidate===previous && prior?.previousRoles &&
     prior.previousRoles[run.phase==='test'?'qa':'review']?.binding==='cli';
-  const failed=run.hold?.result?.status==='FAIL' && ((run.phase==='review' && run.hold.stage==='review') || disputedQA);
+  // REVIEW can also reveal an actual defect in a verifier. A corrected
+  // candidate must run every gate again, never reuse the disputed verdict.
+  const reviewCorrection=run.phase==='review' && run.hold?.stage==='review' &&
+    (run.hold.result?.status==='FAIL' || (run.hold.result?.status==='REVIEW' &&
+      run.evidence?.some(e=>e.check==='review' && e.status==='REVIEW' && e.candidateSha===previous)));
+  const failed=reviewCorrection || (disputedQA && run.hold.result?.status==='FAIL');
   requireThat((run.profile==='local' || localHandoff) && !run.testOnly && !run.autoDraftPR && !run.decision && !run.pr &&
     run.paused && !Object.keys(run.jobs).length && (restoreChecks?restoring:failed) &&
     run.candidateSha===previous && run.settings===settingsFor(config),
