@@ -47,3 +47,64 @@ test('QA includes measured values for medium batches without a truncated file re
   assert.equal(report.match(/visible DOM control text/g).length,23);
   assert.match(report,/\{"id":"A22","expected":"saved","check":"functional"\}\n  1 click "save"\n  2 visible DOM control text "result" expected="ok" actual="ok"/);
 });
+
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {execFileSync}=require('node:child_process');
+const {reviewPacket}=require('../delivery/review.cjs');
+test('[public] Incremental review uses a previous candidate and falls back to scoped review for oversized changes',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'db-regression-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',args,{cwd:dir,encoding:'utf8'}).trim();
+  git('init','-q');
+  const commit=content=>{
+    fs.writeFileSync(path.join(dir,'file'),content);
+    git('add','file');
+    git('-c','user.name=Test','-c','user.email=test@localhost','-c','commit.gpgSign=false','commit','-qm','test');
+    return git('rev-parse','HEAD');
+  };
+  const baseSha=commit('initial'),prev=commit('first'),candidateSha=commit('second');
+  const request={baseSha,candidateSha};
+  assert.match((await reviewPacket(dir,request)).text,/\+second/);
+  const history={previousCandidateSha:prev};
+  request.deliveryHistory=history;
+  assert.equal((await reviewPacket(dir,request)).mode,'incremental');
+  history.supplements=[{sha:candidateSha}];
+  history.previousNotes=['proof missing'];
+  assert.equal((await reviewPacket(dir,request)).mode,'evidence');
+  request.candidateSha=commit('A'.repeat(70000));
+  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+});
+
+test('[public] Task board rejects stale and cross-run releases and respects serial task dependencies',()=>{
+  const {cards,release}=require('../delivery/workbench.cjs');
+  const tasks=[{id:'a',title:'first'},{id:'b',title:'second',dependsOn:['a']}];
+  const run={project:'p',id:'r',settings:'s',phase:'develop',baseline:{tasks},jobs:{},
+    units:Object.fromEntries(tasks.map(t=>[t.id,{state:'READY',execution:{mode:'manual'}}])),
+    pool:{groups:[{ids:['a','b']}]}};
+  const [a,b]=cards(run,'s');
+  assert.equal(b.ready,false);
+  const key={revision:a.revision,unitId:'a'};
+  assert.throws(()=>release(run,'different',key));
+  assert.throws(()=>release({...run,sessionMode:true},'s',key));
+  assert.throws(()=>release({...run,id:'other'},'s',key));
+  assert.deepEqual(release(run,'s',key),['a','b']);
+  assert.equal(run.units.b.execution.mode,'auto');
+  assert.equal(require('../delivery/scheduling.cjs').eligible(run,tasks[1]),false);
+});
+
+test('[public] Project coverage distinguishes repeated scripts, missing results and checked values',()=>{
+  const {coverage}=require('../delivery/verify/coverage.cjs');
+  const steps=[{action:'text',testId:'state',value:'saved'}];
+  const report=coverage([{id:'a',steps},{id:'b',steps},{id:'c',steps:[{action:'visible',testId:'save'}]}]);
+  assert.equal(report.unique,2);
+  assert.deepEqual(report.weak,['c']);
+  assert.deepEqual(report.duplicates,[{id:'b',original:'a'}]);
+});
+test('only opt-in passing check names are public, never failures, skipped work or raw output',()=>{
+  const {publicChecks}=require('../delivery/testing.cjs');
+  const argv=['node','--test'];
+  const stdout=['✔ [public] dependency (14.5ms)','ok 2 - [public] state','✔ private','ok 3 - [public] test # SKIP','secret'].join('\n');
+  assert.deepEqual(publicChecks(argv,{stdout,code:0}),['dependency','state']);
+  assert.deepEqual(publicChecks(argv,{stdout,code:1}),[]);
+  assert.deepEqual(publicChecks(['node','api'],{stdout,code:0}),[]);
+});

@@ -16,9 +16,13 @@ export function SourceDetails({source,title}:{source:SourceCard;title:string}){
   </details>;
 }
 export function CoverageView({report}:{report?:Coverage}){
+  const summary='coverage-'+React.useId().replace(/[^a-zA-Z0-9_-]/g,'');
   const gaps=report?.groups.filter(g=>g.gaps.length)??[];
   return <section className="db-coverage">
-    <strong data-testid="tests.coverage.title">覆盖检查</strong>
+    <strong data-testid="tests.coverage.title" aria-describedby={summary}>覆盖检查</strong>
+    <p className="wb-sub" id={summary} data-testid="tests.coverage.summary" data-public-description="true">
+      {report?.cases?`已分析 ${report.cases} 条用例，${report.unique} 个不同脚本，${report.assertions} 个值与状态断言，${report.negative} 条异常用例，${report.weak.length} 条缺少结果核对。`:'尚无可执行脚本。选择已有用例或从草案导入。'}
+    </p>
     {report?.cases ? <>
       <div className="db-metrics">{[[report.unique,'不同脚本'],[report.assertions,'值与状态断言'],[report.negative,'异常用例'],[report.weak.length,'待补结果']].map(([n,label])=>
         <span key={label}><b>{n}</b>{label}</span>)}</div>
@@ -30,7 +34,7 @@ export function CoverageView({report}:{report?:Coverage}){
       {!!report.duplicates.length&&<details className="db-disclosure"><summary>{report.duplicates.length} 条重复脚本</summary>
         {report.duplicates.map(d=><p key={d.id}>{d.id} 与 {d.original} 步骤相同</p>)}</details>}
       {!!report.weak.length&&<p className="asset-warn">尚未核对最终业务值 · {report.weak.join('、')}</p>}
-    </>:<p className="wb-sub">尚无可执行脚本。选择已有用例或从草案导入。</p>}
+    </>:null}
     <small className="wb-sub">按步骤检查设计覆盖。是否通过，以对应版本的运行证据为准。</small>
   </section>;
 }

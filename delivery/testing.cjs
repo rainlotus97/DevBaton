@@ -19,6 +19,19 @@ function execute(command, context, variables = {}) {
   return jobs.runProcess(exe === 'node' ? process.execPath : exe, args, { maxCapture: 64 * 1024, ...context });
 }
 
+// Only pass explicitly public test names to QA. This is untrusted context
+// from a successful build, never an alternative to browser evidence.
+function publicChecks(command,data) {
+  if(data.code!==0||!['node',process.execPath].includes(command[0])||!command.includes('--test'))return [];
+  const names=[];
+  for(const line of data.stdout.split(/\r?\n/)){
+    const match=/^(?:✔|ok \d+ -) \[public\] ([^\x00-\x1f#]{1,180}?)?(?: \([\d.]+ms\))?$/.exec(line);
+    if(match?.[1])names.push(match[1]);
+    if(names.length>=12)break;
+  }
+  return names;
+}
+
 // Inspect identity, visibility and value in one DOM snapshot. Resolving the
 // first matching control would let an invisible duplicate pass the assertion.
 function inspectControl(nodes, action) {
@@ -550,6 +563,8 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
               const data = await execute(spec.command, context, { output, device: device?.device || '' });
               result = { status: data.code === 0 ? 'PASS' : 'FAIL', exitCode: data.code,
                 log: artifacts.put('test/log', Buffer.from(`${data.stdout}\n${data.stderr}`)) };
+              const publicNames=publicChecks(spec.command,data);
+              if(publicNames.length)result.publicChecks=publicNames;
               if (approved.length) {
                 requireThat(spec.report, 'Approved cases and an executor report are required');
                 const report = JSON.parse(fs.readFileSync(existingInside(output, spec.report), 'utf8'));
@@ -642,4 +657,4 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   };
 }
 
-module.exports = { testing, webCases, resourceQueue };
+module.exports = { testing, webCases, resourceQueue, publicChecks };
