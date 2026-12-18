@@ -60,6 +60,7 @@ export function modelCenter({$,element,request}){
 
   let project,snapshot,serial=0,saving=false;
   const direct=$('leadUsePi'),service=$('leadService'),piModel=$('leadModel'),detect=$('leadDetect');
+  const useProject=$('leadUseProject');
   const connection=()=>direct.checked?{provider:service.value,model:piModel.value}:null;
   let piProviders=[];
   function refreshPi(preferred){
@@ -84,7 +85,8 @@ export function modelCenter({$,element,request}){
     }catch(e){if(ticket===serial)$('leadStatus').textContent=e.message}
     finally{if(ticket===serial)detect.disabled=false}
   }
-  direct.onchange=()=>{if(direct.checked)void detectPi()};
+  direct.onchange=()=>{if(direct.checked){useProject.checked=false;void detectPi()}};
+  useProject.onchange=()=>{if(useProject.checked)direct.checked=false};
   detect.onclick=detectPi;
   service.onchange=()=>refreshPi();
   function show(text,error=false){
@@ -199,6 +201,8 @@ export function modelCenter({$,element,request}){
   }
   function populate(roles){
     const lead=roles&&snapshot.piLead;
+    $('leadMigration').hidden=!snapshot.needsLeadChoice;
+    useProject.checked=false;
     direct.checked=!!lead;
     piProviders=[];
     service.value=lead?.provider||'deepseek';
@@ -225,7 +229,7 @@ export function modelCenter({$,element,request}){
     }]));
   }
   function dirty(){
-    return !!snapshot&&(JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
+    return !!snapshot&&(snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
       JSON.stringify(connection())!==JSON.stringify(snapshot.piLead||null));
   }
   function lock(busy){
@@ -236,7 +240,8 @@ export function modelCenter({$,element,request}){
     for(const button of $('modelsProviders').querySelectorAll('button')) button.disabled=disabled||button.getAttribute('aria-busy')==='true';
     $('leadConnection').hidden=!direct.checked;
     for(const input of [direct,piModel,service,detect])input.disabled=disabled;
-    save.disabled=disabled||!dirty()||(direct.checked&&(!piModel.value||!piProviders.some(p=>p.id===service.value&&p.ready)));
+    useProject.disabled=disabled;
+    save.disabled=disabled||(snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked)||!dirty()||(direct.checked&&(!piModel.value||!piProviders.some(p=>p.id===service.value&&p.ready)));
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
       const mode=snapshot?.modes?.[role];
@@ -280,7 +285,7 @@ export function modelCenter({$,element,request}){
     saving=write;
     const payload={projectId:project.id};
     if(write)Object.assign(payload,{version:snapshot.version,roles:read()});
-    if(write&&(direct.checked||snapshot.piLead))payload.piLead=connection();
+    if(write&&(direct.checked||snapshot.piLead||snapshot.needsLeadChoice&&useProject.checked))payload.piLead=connection();
     lock(true);
     show(write?bi('正在保存…','Saving…'):bi('正在读取项目配置…','Loading project settings…'));
     try{

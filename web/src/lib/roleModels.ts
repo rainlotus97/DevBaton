@@ -28,6 +28,7 @@ export function useRoleModels(id:string, deps:WorkbenchViewDeps, initial?:Projec
   },[id,deps]);
   const policy = current?.id===id ? current.info : initial;
   return (role:keyof RoleModels, run?:RunSummary|null)=>{
+    if(!run&&role==='planner'&&policy?.needsLeadChoice)return bi('请重新选择主 Agent','Select a new lead agent');
     if(!run&&role==='planner'&&policy?.piLeadModel)return '内置 Pi · '+policy.piLeadModel;
     const mode=policy?.modelModes?.[role];
     const entry=(run ? run.modelRoles : policy?.modelRoles)?.[role];

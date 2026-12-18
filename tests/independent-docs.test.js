@@ -218,3 +218,28 @@ test('[public] QA identifies unavailable screenshots and hands off an intact ove
   assert.ok(index.guidance.includes('a'.repeat(64)));
   assert.deepEqual(saved,[{id:'visual',directory:root,png:frames.map(f=>f.sha256)}]);
 });
+
+test('[public] Upgrading a loopback-only lead blocks implicit CLI dispatch until an explicit selection',async t=>{
+  const fs=require('node:fs'),path=require('node:path');
+  const store=require('../delivery/model-store.cjs');
+  const state=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'lead-upgrade-'));
+  t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+  const config={state,modelCenter:true};
+  const file=store.policyPath(config),roles=store.snapshot(config);
+  const old=JSON.stringify({version:'old',roles,localLead:{port:11434,model:'private'}});
+  fs.writeFileSync(file,old);
+  const registry={resolve:async()=>({info:{modelPolicyFile:file}})};
+  const args={projectId:'demo',version:'old',roles};
+  assert.equal(store.read(file).needsLeadChoice,true);
+  await assert.rejects(store.modelCenter(registry,args),/明确选择/);
+  assert.equal(fs.readFileSync(file,'utf8'),old);
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const cli=t.mock.method(require('../delivery/worker.cjs'),'invokeAgent',async()=>assert.fail());
+  const ask=require('../delivery/workbench.cjs').assistant(config,db);
+  await assert.rejects(ask({confirmed:true,question:'hello'},[]),/旧版主 Agent/);
+  assert.equal(cli.mock.callCount(),0);
+  await store.modelCenter(registry,{...args,piLead:null});
+  assert.equal(store.piLead(config),undefined);
+  assert.equal(store.read(file).needsLeadChoice,undefined);
+});

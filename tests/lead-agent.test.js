@@ -61,6 +61,10 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
   const call=(name,args={})=>client.call(name,args);
   const info=await call('project_info');
   info.modelPolicyFile=path.join(root,'state','role-models.json');
+  const legacy=JSON.stringify({version:'existing',roles:require('../delivery/model-policy.cjs').defaultRoles(),
+    localLead:{model:'old',port:11434}});
+  fs.writeFileSync(info.modelPolicyFile,legacy);
+  assert.deepEqual((await call('list_briefs')).planners,[]);
   const entry={id:info.project,label:'告警设置',profile:'local',online:true};
   server=bridge({list:async()=>[entry],resolve:async()=>({...entry,base:host.panel,info,call}),
     tasks:{call:()=>({items:[],total:0})}},0);
@@ -74,12 +78,18 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
   await page.goto(url+'&view=home');
   await ui('workspace.more').click();
   await ui('models.open').click();
+  await ui('models.lead.project').waitFor();
+  assert.ok(await ui('models.save').isDisabled());
+  assert.equal(fs.readFileSync(info.modelPolicyFile,'utf8'),legacy);
+  await capture('pi-upgrade');
   await ui('models.pi.enable').check();
   await page.locator('#leadStatus').filter({hasText:'已检测到 DEEPSEEK_API_KEY'}).waitFor({timeout:10000});
   assert.equal(await page.locator('#leadModel').inputValue(),'deepseek-flash');
-  await capture('pi-settings');
+
   await ui('models.save').click();
   await ui('models.status').filter({hasText:'已保存'}).waitFor();
+  await ui('models.lead.project').waitFor({state:'hidden'});
+  await capture('pi-settings');
   await ui('models.cancel').click();
   assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
   await ui('assistant.open').click();
@@ -87,7 +97,9 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
     await ui('assistant.question').fill(prompt);
     await ui('assistant.ask').click();
     const row=ui('assistant.answer').nth(n);
-    await row.waitFor({timeout:65000});
+    const problem=page.locator('.db-ask [role="alert"]');
+    await row.or(problem).first().waitFor({timeout:65000});
+    if(await problem.isVisible())assert.fail(await problem.innerText());
     assert.match(await row.innerText(),/内置 Pi/);
     if(!n)assert.match(await row.textContent(),/查询任务看板/);
     console.log(await row.innerText());
@@ -105,4 +117,36 @@ test('Pi reads board, answers follow-up and clarifies in browser without an agen
   assert.equal(brief.messages.at(-1).usage.provider,'pi');
   assert.equal(brief.proposed,false);
   assert.equal((await call('list_runs')).runs.length,0);
+});
+
+// Intercept only the provider transport. Pi itself parses the stream and
+// drives the agent loop. No real API key or external request is required.
+test('embedded Pi streams planning text, aborts and redacts provider failures',
+  {skip:!fs.existsSync(path.join(__dirname,'../delivery/pi/node_modules/@earendil-works/pi-agent-core'))},async t=>{
+  const sdk=await import('../delivery/pi/runtime.mjs');
+  let mode='success';
+  const events=[];
+  const ctrl=new AbortController();
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+    if(mode==='fail')return new Response('sensitive provider body',{status:403});
+    if(mode==='cancel'){
+      const signal=init?.signal||input.signal;
+      queueMicrotask(()=>ctrl.abort());
+      return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+    }
+    const parts=['{"message":"规划','已完成","changes":{}}',null];
+    const body=parts.map(content=>'data: '+JSON.stringify({id:'response',model:'deepseek-flash',object:'chat.completion.chunk',
+      choices:[{index:0,delta:content?{content}:{},finish_reason:content?null:'stop'}]})).join('\n\n');
+    return new Response(body+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  });
+  const run=()=>sdk.run({provider:'deepseek',model:'deepseek-flash',apiKey:'synthetic',read:()=>{},
+    signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(5000)]),prompt:'synthetic',onEvent:e=>events.push(e)});
+  const answer=await run();
+  assert.equal(JSON.parse(answer.message).message,'规划已完成');
+  assert.equal(events.map(e=>e.text).join(''),'规划已完成');
+  mode='fail';
+  await assert.rejects(run(),error=>/没有返回完整/.test(error.message)&&!error.message.includes('sensitive'));
+  mode='cancel';
+  await assert.rejects(run(),/停止/);
+  assert.equal(ctrl.signal.aborted,true);
 });

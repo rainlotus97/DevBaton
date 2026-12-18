@@ -28,6 +28,9 @@ function read(file,defaults){
   if(!file||!fs.existsSync(file))return {version:'initial',roles:defaults||defaultRoles()};
   const data=JSON.parse(fs.readFileSync(file,'utf8'));
   requireThat(typeof data.version==='string'&&data.version,'模型配置版本无效');
+  // Never convert an earlier loopback-only choice into a network destination.
+  // Keep the file untouched until the operator selects a replacement.
+  if(data.localLead)return {version:data.version,roles:validateRoles(data.roles),needsLeadChoice:true};
   return {version:data.version,roles:validateRoles(data.roles),...(data.piLead && {piLead:require('./lead-agent.cjs').validate(data.piLead)})};
 }
 function snapshot(config){
@@ -36,13 +39,15 @@ function snapshot(config){
 }
 function piLead(config){
   const file=policyPath(config);
-  return file&&read(file).piLead;
+  const policy=file&&read(file);
+  return policy?.needsLeadChoice?{needsChoice:true}:policy?.piLead;
 }
 function save(file,version,roles,piLead){
   requireThat(file,'当前项目未开启模型管理');
   const normalized=validateRoles(roles);
   const latest=read(file);
   requireThat(latest.version===version,'配置已更新，请重新加载后再保存。');
+  requireThat(!latest.needsLeadChoice||piLead!==undefined,'旧版主 Agent 已停用，请明确选择内置 Pi 或项目执行器');
   const lead=piLead===undefined?latest.piLead:require('./lead-agent.cjs').validate(piLead);
   const data={version:randomUUID(),roles:normalized,...(lead&&{piLead:lead})};
   writeAtomic(file,JSON.stringify(data,null,2)+'\n');

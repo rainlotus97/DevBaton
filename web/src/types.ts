@@ -58,6 +58,7 @@ export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
 }>>;
 export interface ProjectInfo {
   piLeadModel?:string;
+  needsLeadChoice?:boolean;
   hasCaseLibrary?: boolean;
   modelRoles?: RoleModels;
   modelModes?: Record<string,string>;

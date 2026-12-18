@@ -462,7 +462,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   const profile = config.planningAgent;
   const plannerRoles = () => require('./model-store.cjs').snapshot(config) ?? config.modelRoles;
   const connection=()=>require('./model-store.cjs').piLead(config);
-  const planners = (roles,local=connection()) => local?['devbaton-pi']:roles ? [profile || roles.planner.provider] :
+  const planners = (roles,local=connection()) => local?.needsChoice?[]:local?['devbaton-pi']:roles ? [profile || roles.planner.provider] :
     [...new Set([...(profile ? [profile] : []), ...providers])];
   async function run(item, agent, controller, modelRoles, local, discussOnly) {
     const onEvent=stream.start(item);
@@ -597,6 +597,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         const agent = args.agent || 'desktop';
         if (agent==='desktop') return save(item);
         const modelRoles=plannerRoles(),local=connection();
+        requireThat(!local?.needsChoice,'请先在「Agent 与模型」中选择新的主 Agent');
         requireThat(planners(modelRoles,local).includes(agent), '规划执行器已变更或未配置，请刷新');
         requireThat(!args.discussOnly||local,'仅内置 Pi 支持单独澄清');
         item.busy=agent;
