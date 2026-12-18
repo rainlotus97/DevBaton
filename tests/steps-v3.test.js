@@ -136,7 +136,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
     <button disabled data-testid=disabled aria-describedby="reason">Disabled</button><p id="reason" data-public-description="true">Waiting for prerequisite</p>
     <div role=tab aria-selected=true data-testid=tab>Active</div>
     <p data-testid=state aria-describedby="help"></p><p data-public-description="true" id="help">Visible public help</p><span data-testid=settled aria-busy=true>old</span><script>
-    setTimeout(()=>{const el=document.querySelector('span');el.textContent='ready';el.ariaBusy='false'},400);
+    if(location.pathname==='/busy') setTimeout(()=>{const el=document.querySelector('span');el.textContent='ready';el.ariaBusy='false'},400);
     const box = document.querySelector('input');
     box.checked = localStorage.off !== 'true';
     (box.onchange = () => {
@@ -154,7 +154,7 @@ test('Chromium performs real actions, fresh page persistence, second client and 
     { action: 'assertText', target: 'state', expected: 'on', client: 'secondary' }
   ] };
   const result = await webCases({ origin: 'http://127.0.0.1:' + port, stepTimeoutMs:2500, start: ['node', 'serve.cjs', '{port}'] },
-    [flow,{id:'busy',check:'functional',steps:[{action:'text',testId:'settled',value:'old'}]}], context, store);
+    [flow,{id:'busy',check:'functional',steps:[{action:'go',path:'/busy'},{action:'text',testId:'settled',value:'old'}]}], context, store);
   assert.equal(result.cases[1].status,'FAIL');
   assert.equal(result.cases[1].observed,'ready');
   const row = result.cases[0];

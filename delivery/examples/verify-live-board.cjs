@@ -1,0 +1,110 @@
+'use strict';
+// Opt-in only: starts a real developer, QA and reviewer. No remote, no acceptance.
+const assert = require('node:assert/strict');
+const {once} = require('node:events');
+const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const net = require('node:net');
+const path = require('node:path');
+const {setTimeout: wait} = require('node:timers/promises');
+const {Client} = require('../mcp.cjs');
+const {pilot} = require('./local-pilot.cjs');
+const {bridge} = require('../desktop.cjs');
+const {launchBrowser} = require('../../packages/verifier/playwright-collector');
+
+async function main() {
+  assert.equal(process.argv[2], '--codex', 'Pass --codex to authorize real CLI usage in an isolated project');
+  const socket = net.createServer().listen(0, '127.0.0.1');
+  await once(socket,'listening');
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  const host = await pilot({port, agent:'codex', board:true});
+  const work = path.dirname(host.config);
+  console.log('Isolated workspace',work);
+  let browser, server;
+  try {
+    const client = new Client(host.mcp,host.instance);
+    const call = (name,args={}) => client.call(name,args);
+    const info = await call('project_info');
+    const {draftId} = host;
+    const {draft,draftVersion} = await call('get_draft',{draftId});
+    const plan = await call('validate_draft',{draft});
+    assert.equal(plan.profile,'local');
+    assert.deepEqual(plan.requiredChecks,['build','functional','qa','review']);
+    assert.equal(draft.tasks[0].execution.mode,'manual');
+    console.log('Validated', draft.title, plan.order, plan.requiredChecks, plan.planHash);
+    const {id:runId} = await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash});
+    const entry = {id:info.project,label:draft.title,profile:'local',online:true};
+    server = bridge({list:async()=>[entry],resolve:async id=>{
+      assert.equal(id,entry.id);
+      return {...entry,base:host.panel,info,call};
+    },tasks:{call:()=>({items:[],total:0})}},0);
+    await once(server,'listening');
+    browser = await launchBrowser(require('playwright-core').chromium);
+    const page = await browser.newPage({viewport:{width:1440,height:950}});
+    page.setDefaultTimeout(15000);
+    const errors=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    const url='http://127.0.0.1:'+server.address().port+'/?projectId='+entry.id;
+    await page.goto(url+'&view=home');
+    await page.getByTestId('board.open').click();
+    const start = page.getByTestId('board.start.settings');
+    await start.waitFor();
+    assert.ok(await start.isEnabled());
+    const [card] = (await call('task_board',{action:'list'})).cards;
+    assert.equal(card.runId,runId);
+    assert.equal((await call('run_brief',{runId})).prompts.count,0);
+    await page.screenshot({path:path.join(work,'ready.png')});
+    await start.click();
+    await page.getByText(/已加入执行队列/).waitFor();
+    await assert.rejects(call('task_board',{action:'start',runId,unitId:card.id,revision:card.revision}),/任务状态已变化/);
+    // Reopen the result in a fresh browser so closing a tab cannot own the job.
+    await browser.close();
+    let previous='';
+    for (let i=0; i<390; i++) {
+      const state = await call('run_brief',{runId});
+      const status = JSON.stringify([state.phase,state.tasks,state.checks,state.hold,state.tokenSummary.total.total]);
+      if (status!==previous) console.log(status);
+      previous=status;
+      if (state.paused || state.phase==='awaiting_acceptance') break;
+      await wait(2000);
+    }
+    const result=await call('run_status',{runId});
+    console.log('Usage',JSON.stringify(result.promptHistory));
+    fs.writeFileSync(path.join(work,'result.json'),JSON.stringify(result,null,2),{mode:0o600});
+    browser=await launchBrowser(require('playwright-core').chromium);
+    const detail=await browser.newPage({viewport:{width:1440,height:950}});
+    detail.on('pageerror',e=>errors.push(e.message));
+    await detail.goto(url+'&view=plan&run='+runId);
+    const accept=detail.getByRole('button',{name:/验收通过，保留本地|Accept Locally/});
+    await accept.waitFor();
+    assert.ok(await accept.isEnabled());
+    await detail.locator('[data-stage="review"]').click();
+    const review=detail.getByTestId('stage.detail.review');
+    await review.locator('summary').first().click();
+    await review.getByText(/完整评审/).first().waitFor();
+    await detail.evaluate(()=>document.fonts.ready);
+    await detail.screenshot({path:path.join(work,'result.png')});
+    assert.equal(result.promptHistory.find(p=>p.role==='developer')?.contextMode,'edit');
+    assert.equal(result.phase,'awaiting_acceptance',JSON.stringify(result.hold));
+    assert.notEqual(result.candidateSha,draft.baseSha);
+    for(const check of plan.requiredChecks) {
+      const rows = result.evidence.filter(item=>item.check===check);
+      assert.equal(rows.length,1);
+      assert.equal(rows[0].candidateSha,result.candidateSha);
+      assert.equal(rows[0].status,'PASS');
+    }
+    for(const role of ['developer','qa','review']) assert.ok(result.promptHistory.some(p=>p.role===role && p.provider==='codex' && p.tokens?.input>0));
+    const cases=result.evidence.find(e=>e.check==='functional').cases;
+    assert.equal(cases.length,2);
+    for(const row of cases) assert.ok(row.status==='PASS' && row.trace && row.frames?.length && row.assertions>1);
+    assert.deepEqual(errors,[]);
+    console.log('Verified',runId,result.candidateSha);
+  } finally {
+    await browser?.close();
+    server?.closeAllConnections();
+    server?.close();
+    execFileSync(process.execPath,[path.join(__dirname,'../cli.cjs'),'down','-c',host.config]);
+  }
+}
+main().catch(e=>{console.error(e);process.exitCode=1});

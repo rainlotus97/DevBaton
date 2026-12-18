@@ -9,7 +9,7 @@ type Props={project:Project;deps:WorkbenchViewDeps;settings:()=>void};
 type Card={runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
   lane:string;base:string;ready:boolean;state:string;reason:string;revision:string};
 type Board={cards:Card[];preview?:boolean};
-type Answer={usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number}};
+type Answer={promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
 const identity=(c:Card)=>c.runId+'/'+c.id;
 const lane=(card:Card)=>card.lane==='ready'?0:card.lane==='waiting'?1:2;
 
@@ -17,6 +17,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
   const [data,setData]=useState<Board>();
   const [busy,setBusy]=useState('');
   const [message,setMessage]=useState('');
+  const [started,setStarted]=useState<Card>();
   const [released,setReleased]=useState<string[]>([]);
   const [version,refresh]=useState(0);
   useEffect(()=>{
@@ -26,6 +27,18 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
     }).catch(error=>{if(current)setMessage(error.message)});
     return ()=>{current=false};
   },[project.id,deps,version]);
+  useEffect(()=>{
+    if(!data || busy || data.preview || !data.cards.some(card=>card.lane==='active' && card.state!=='PASS'))return;
+    // Poll the small board summary only while a task is in flight and visible.
+    let timer:number;
+    function schedule(){
+      window.clearTimeout(timer);
+      if(!document.hidden)timer=window.setTimeout(()=>refresh(v=>v+1),5000);
+    }
+    schedule();
+    document.addEventListener('visibilitychange',schedule);
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',schedule)};
+  },[data,busy]);
   async function start(card:Card){
     if(!card.ready||busy)return;
     setBusy(identity(card));setMessage('');
@@ -33,7 +46,7 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
       const result=await deps.wf.invoke(project.id,'task_board',{action:'start',unitId:card.id,runId:card.runId,revision:card.revision});
       if(!result.queued)throw Error('尚未进入执行队列，请刷新看板');
       if(result.preview)setReleased(prev=>prev.concat(result.units.map((id:string)=>card.runId+'/'+id)));
-      else setMessage('已加入执行队列 · '+result.units.join('、'));
+      else {setStarted(card);setMessage('已加入执行队列 · '+card.title)}
       refresh(v=>v+1);
     }catch(e){setMessage((e as Error).message);refresh(v=>v+1)}
     finally{setBusy('')}
@@ -46,9 +59,13 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
     subtitle={project.label+' · '+(data?.preview?'演示队列，不会启动真实 Agent':'开发阶段 · 已批准的任务')}
     footer={<><button type="button" className="subtle" disabled={!!busy} onClick={()=>{setReleased([]);setMessage('');refresh(v=>v+1)}}>刷新看板</button>
       <button type="button" onClick={()=>plan()}>任务编排 →</button></>}>
-    {message&&<p role="status">{message}</p>}
+    {started&&data&&!data.cards.some(c=>c.runId===started.runId)?
+      <section className="db-guide"><strong>{started.title}</strong>
+        <p>已离开开发队列，请查看这次运行的检查和评审结果。</p>
+        <button type="button" onClick={()=>plan(started)}>查看本次进度</button></section>:
+      message&&<p role="status">{message}</p>}
     {!data&&!message&&<PageLoading/>}
-    {data&&!data.cards.length&&<section className="db-guide"><strong>暂无开发中的任务</strong>
+    {data&&!data.cards.length&&!started&&<section className="db-guide"><strong>暂无开发中的任务</strong>
       <p>在任务编排中批准草案，将需要逐项启动的任务选为手动执行。自动任务会按依赖直接排队。</p>
       <button type="button" onClick={()=>{close();deps.go('brief',project.id)}}>发起需求讨论</button></section>}
     {!!data?.cards.length&&<>
@@ -90,12 +107,16 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     {id:'setup',name:'接入与配置',text:local?'从目录绑定接入本机 Git 仓库，核对迁移数量和目标项目。': '当前项目已接入执行器。本地开发和验收无需 GitHub 授权。要提交 PR，在发布配置中核对远端和目标分支，预检权限。主 Agent 在项目设置的「Agent 与模型」中选择。'},
     {id:'tests',name:'测试与复跑',text:'在测试中心选择已保存的自动化用例，核对当前版本和环境后复跑。固定脚本直接操作应用，不调用模型。独立 QA 和评审另计用量。失败时先检查步骤截图、定位和实际断言。'}
   ];
-  const suggested=/复跑|自动化|用例|测试|脚本|retest|rerun/i.test(question)?topics[2]:
+  const costHelp={name:'模型用量',text:'查看具体消耗，请在任务编排点开开发、测试或评审节点。输入包含 CLI 上下文和缓存读取，输出包含模型回复。固定用例复跑无需模型。'};
+  const releaseHelp={name:'提交与合入',text:'推送分支只会上传代码。要合入，请到发布配置选择正式 PR，核对目标分支并开启自动合入。仅本地验收不会创建 PR。'};
+  const suggested=/合入|合并|推送|提审|发布|\bpr\b/i.test(question)?releaseHelp:
+    /token|消耗|费用|用量/i.test(question)?costHelp:
+    /复跑|自动化|用例|测试|脚本|retest|rerun/i.test(question)?topics[2]:
     /接入|配置|授权|绑定|github|gitlab|模型|设置/i.test(question)?topics[1]:
     /看板|开始|规划|任务|拆分|需求|派发/.test(question)?topics[0]:undefined;
   const selected=topics.find(t=>t.id===topic)!;
   async function ask(){
-    if(busy||!question.trim())return;
+    if(busy||answer||!question.trim())return;
     setError('');setBusy(true);setAnswer(undefined);
     try{setAnswer(await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true},70000))}
     catch(e){setError((e as Error).message)}
@@ -124,11 +145,13 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
         <small>本地参考 · {suggested.name} · 0 Token</small>
         <p>{suggested.text}</p>
       </div>}
-      <div className="db-guide-actions"><small>单次只读问答 · 发送问题与当前项目摘要，消耗 Token</small>
-        <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!question.trim()} onClick={ask}>{busy?'回答中…':'发送给主 Agent'}</button></div>
+      <div className="db-guide-actions"><small>仅在需要进一步分析时发送。CLI 会加载额外上下文，短问题也可能消耗数千 Token。</small>
+        <button type="button" data-testid="assistant.ask" className="primary" disabled={busy||!!answer||!question.trim()} onClick={ask}>{busy?'回答中…':answer?'已回答':suggested?'继续询问主 Agent':'发送给主 Agent'}</button></div>
       {error&&<p role="alert">{error}</p>}
       {answer&&<div className="db-guide" data-testid="assistant.answer" role="status"><p>{answer.answer}</p>
         <small>{answer.provider} {answer.model} · {answer.tokens?((answer.tokens.input||0)+(answer.tokens.output||0)).toLocaleString()+' Token':'用量未上报'}</small>
+        {answer.tokens&&<small>输入 {answer.tokens.input.toLocaleString()}（含缓存读取 {(answer.tokens.cacheRead??0).toLocaleString()}） · 输出 {answer.tokens.output.toLocaleString()}
+          {answer.promptBytes!=null&&' · 工作台发送 '+answer.promptBytes.toLocaleString()+' 字节'}{answer.contextMode==='packet'&&' · 精简上下文'}</small>}
         {answer.usage&&<small>本项目助手累计 {answer.usage.calls} 次 · 已上报 {(answer.usage.total??0).toLocaleString()} Token · 未上报 {answer.usage.unknown} 次</small>}</div>}
     </section>}
   </DetailModal>
@@ -141,6 +164,6 @@ export function WorkbenchActions(props:Props){
   return <>
     <button type="button" className="subtle" data-testid="assistant.open" onClick={()=>setPanel('assistant')}>{bi('项目助手','Assistant')}</button>
     {props.project.profile!=='inbox'&&<button type="button" data-testid="board.open" onClick={board}>{bi('任务看板','Task board')}</button>}
-    {panel&&createPortal(panel==='board'?<BoardView {...props} close={close}/>:<Assistant {...props} board={board} close={close}/>,document.body)}
+    {panel&&createPortal(panel==='board'?<BoardView key={props.project.id} {...props} close={close}/>:<Assistant key={props.project.id} {...props} board={board} close={close}/>,document.body)}
   </>;
 }

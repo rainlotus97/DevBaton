@@ -1,3 +1,4 @@
+import {callUsage} from './AgentSessionSummary';
 import type {DraftDoc,PipelineStage,RunDetail,UsageRow} from '../types';
 import {bi,labelUnitState,labelCheck} from '../lib/i18n';
 
@@ -12,6 +13,7 @@ export function verifiedEvidence(run:RunDetail|null|undefined, name:string) {
 
 function Usage({row}:{row?:UsageRow}) {
   return <span className="wb-sub">{row?.hasUsage ? (row.total ?? 0).toLocaleString()+' Token' : bi('Token 未上报','Token usage unavailable')}
+    {row?.hasUsage && bi(` · 输入 ${row.input?.toLocaleString()}（含缓存 ${(row.cacheRead??0).toLocaleString()}） · 输出 ${row.output?.toLocaleString()}`,` · Input ${row.input} (including ${row.cacheRead??0} cached) · Output ${row.output}`)}
     {row?.hasUsage && !!row.unknownAttempts && bi(` · 另有 ${row.unknownAttempts} 次未上报`,` · ${row.unknownAttempts} unreported`)}
     {!!row?.promptBytes && bi(` · 提示词 ${row.promptBytes.toLocaleString()} 字节`,` · Prompt ${row.promptBytes.toLocaleString()} bytes`)}</span>;
 }
@@ -28,6 +30,15 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
     <header><strong>{stage.label} · {stage.sublabel}</strong>
       {role && <Usage row={run?.tokenSummary?.byStage?.[role]}/>}
       <button type="button" className="subtle" onClick={close}>{bi('收起','Collapse')}</button></header>
+    {role && !!run?.promptHistory?.some(item=>item.role===role) && <details>
+      <summary>{bi('查看每次调用','Show each call')}</summary>
+      {run.promptHistory.filter(item=>item.role===role).map((item,i)=><p key={i}>
+        {i+1} · {item.model||item.provider||item.agent} · {item.unit}
+        {item.contextMode==='edit'?bi('单文件修改','Single-file edit'):item.contextMode==='packet'?bi('精简上下文','Compact context'):item.contextMode==='workspace'?bi('工作区上下文','Workspace context'):''}
+        {item.reviewMode&&' · '+({incremental:'增量评审',full:'完整评审',evidence:'补证',scoped:'按需读取'}[item.reviewMode]||item.reviewMode)}
+        {' · '}<Usage row={{...callUsage(item.provider,item.tokens),promptBytes:item.promptBytes}}/>
+      </p>)}
+    </details>}
     {active.map((job,i)=><p key={i}>{job.unit||job.stage} · {job.state||job.status} {job.tools?.at(-1)?.name} {job.error}</p>)}
     {run?.hold?.message && <p>{run.hold.message}</p>}
     {key==='plan' && <>

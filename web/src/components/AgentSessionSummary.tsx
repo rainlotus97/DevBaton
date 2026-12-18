@@ -7,6 +7,12 @@ export interface AgentSessionSummaryProps {
   compact?: boolean;
 }
 
+export function callUsage(provider?:string,tokens?:NonNullable<UnitAttempt['context']>['tokens']){
+  if(!tokens)return {hasUsage:false,total:undefined};
+  const input=(tokens.input??0)+(provider==='claude'?(tokens.cacheRead??0)+(tokens.cacheWrite??0):0);
+  return {...tokens,hasUsage:true,input,total:tokens.total??input+(tokens.output??0)};
+}
+
 function isRunDetail(run: RunSummary | RunDetail): run is RunDetail {
   return 'units' in run || 'jobs' in run || 'promptHistory' in run;
 }
@@ -108,7 +114,7 @@ export const AgentSessionSummary: React.FC<AgentSessionSummaryProps> = ({ run, c
           {attempts.slice(-8).map(({ unitId, attempt }, idx) => {
             const cont = continuityLabel(attempt.context);
             const usage=attempt.context?.tokens;
-            const tok=usage?.total??(usage?(usage.input||0)+(usage.output||0):undefined);
+            const tok=callUsage(attempt.context?.provider||attempt.provider,usage).total;
             return (
               <div key={`${unitId}-${idx}`} className="db-attempt-item">
                 <div className="db-attempt-head">

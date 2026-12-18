@@ -584,7 +584,14 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           ...checks.flatMap(item => item.cases || []).filter(row => row.status === 'BLOCK')
             .map(row => row.id + ' is environment-blocked with proof. Do not claim it passed. Audit remaining cases only.')
         ].join('\n');
-        const qa = await invokeAgent(config, qaAgent, qaPrompt(qaRequest, checks, artifacts, instructions, perCase), {
+        const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
+        // External evidence and visual checks can require tools. Never put them
+        // into a text-only session or equate a screenshot digest with an image.
+        const packetOnly = perCase && !prompt.includes('"details":') &&
+          cases.every(test=>test.check==='functional') &&
+          !checks.some(row=>config.checks?.[row.check]?.mode==='visual');
+        const qa = await invokeAgent(config, qaAgent, prompt, {
+          packetOnly,
           ...(perCase && {schema:path.join(__dirname,'qa.schema.json')}),
           cwd: directory, signal, onTool, readOnly: true, role: 'qa'
         }).catch(error => {

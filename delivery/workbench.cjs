@@ -53,13 +53,15 @@ function assistant(config,db) {
     busy=true;
     try {
       const result=await require('./worker.cjs').invokeAgent(turn,name,prompt,{
-        role:'planner',readOnly:true,cwd,signal:AbortSignal.timeout(60000)});
-      const {provider,model,promptBytes,tokens}=result.context;
+        role:'planner',readOnly:true,packetOnly:true,cwd,signal:AbortSignal.timeout(60000)});
+      const {provider,model,promptBytes,contextMode}=result.context;
+      const measured=require('./context.cjs').summarizeTokens([result.context]).total;
+      const tokens=measured.hasUsage ? {input:measured.input,output:measured.output,cacheRead:measured.cacheRead} : undefined;
       db.prepare('INSERT INTO assistant_usage VALUES(?,?,?,?,?,?,?)').run(new Date().toISOString(),provider,model||null,promptBytes,
         tokens?.input??null,tokens?.output??null,tokens?.cacheRead??null);
       requireThat(!result.failure && result.code===0 && result.message?.trim(),result.failure?.message||'主 Agent 未返回内容，请检查模型设置和本机登录');
       const usage=db.prepare('SELECT count(*) AS calls, sum(input+output) AS total, count(*)-count(input+output) AS unknown FROM assistant_usage').get();
-      return {answer:result.message.trim().slice(0,2000),provider,model,tokens,usage};
+      return {answer:result.message.trim().slice(0,2000),provider,model,tokens,usage,promptBytes,contextMode};
     } finally {busy=false;fs.rmSync(cwd,{recursive:true,force:true})}
   };
 }

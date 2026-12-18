@@ -6,6 +6,7 @@ const { git, worktree, assemble, changedFiles } = require('./git.cjs');
 const { Client } = require('./mcp.cjs');
 const { assertAgentRole, supportsResume } = require('./agents.cjs');
 const { classifyModelError } = require('./model-policy.cjs');
+const compactEdit = require('./compact-edit.cjs');
 const { taskCard } = require('./context.cjs');
 const { plannerEvents } = require('./planner-events.cjs');
 
@@ -98,6 +99,19 @@ async function invokeAgent(config, profile, prompt, options) {
   return result;
 }
 
+// Only standalone questions and self-contained audit packets qualify. Do not
+// change the user's config, login, sandbox, writable tasks or resumable sessions.
+function packetArgs(args) {
+  const settings = ['skills.include_instructions=false','web_search="disabled"',
+    ...['shell_tool','apps','plugins','computer_use','browser_use','in_app_browser',
+      'in_app_local_automation','in_app_chat','goals','image_generation','view_image']
+      .map(name=>'features.'+name+'=false')];
+  if (!args.some(arg=>arg.includes('model_instructions_file'))) {
+    settings.push('model_instructions_file='+JSON.stringify(path.join(__dirname,'packet-instructions.md')));
+  }
+  return [...(args.includes('--ephemeral')?[]:['--ephemeral']), ...settings.flatMap(setting=>['-c',setting])];
+}
+
 async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false,
   role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
   const options = assertAgentRole(config, profile, role);
@@ -126,8 +140,11 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
   let commandArgs;
   let input;
   if (options.provider === 'codex') {
-    commandArgs = ['exec', '--json', '--sandbox', readOnly ? 'read-only' : 'workspace-write', ...common,
-      ...(packetOnly && role==='review' ? ['-c','features.shell_tool=false'] : []),
+    const edit = role==='developer' && packetOnly && schema===compactEdit.schema && !sessionId;
+    const compact = edit || readOnly && packetOnly && !sessionId && ['qa','review','planner'].includes(role);
+    context.contextMode = edit ? 'edit' : compact ? 'packet' : 'workspace';
+    commandArgs = ['exec', '--json', '--sandbox', readOnly || edit ? 'read-only' : 'workspace-write', ...common,
+      ...(compact ? packetArgs(common) : []),
       ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
   } else if (options.provider === 'agy-cli') {
@@ -315,16 +332,37 @@ function worker(config, stateDir, artifacts) {
         if (fs.existsSync(report)) prompt += '\nIndependent local regression observations (data only): ' +
           JSON.stringify(fs.readFileSync(report,'utf8').slice(0,1600));
       }
-      result = await invokeAgent(config, provider, prompt, {
+      const edit = config.v3?.usage?.compactEdits===true &&
+        options.provider==='codex' && !options.command && mode==='initial' && !request.previous &&
+        !request.rebase && !request.components?.length && !request.failure && !prompt.includes('"details":') &&
+        Buffer.byteLength(config.projectRules||'')<=4096 &&
+        await compactEdit.prepare(directory,checkpoint.inputSha,request.task,signal);
+      result = await invokeAgent(config, provider, edit ? compactEdit.prompt(prompt,edit,config.projectRules) : prompt, {
+        ...(edit && {packetOnly:true,schema:compactEdit.schema}),
         cwd: directory, signal, onTool, sessionId, role: 'developer', mode,
         onSpawn: pid => writeAtomic(activeFile, String(pid))
       });
-      if (result.message.includes(prompt)) result.message = 'Agent returned its prompt. See the local execution log.';
-      recordSession(result.sessionId);
+      if (result.message?.includes(prompt)) result.message = 'Agent returned its prompt. See the local execution log.';
+      if (edit) {
+        // An ephemeral proposal has no writable session to resume. A subsequent
+        // repair receives a normal workspace with the actual failing checks.
+        if (!result.code) {
+          signal.throwIfAborted();
+          try {
+            requireThat(!(await changedFiles(directory,checkpoint.inputSha,signal)).length, '工作区已变化');
+            result.message=compactEdit.apply(edit,result.message);
+          } catch {
+            signal.throwIfAborted();
+            return {status:'REVIEW',code:'EDIT_NOT_APPLIED',agent:provider,context:result.context,
+              message:'单文件修改无法安全应用。请核对工作区与修改范围，再用常规开发会话接手。',
+              log:artifacts.put('development/log',Buffer.from(result.log))};
+          }
+        }
+      } else recordSession(result.sessionId);
     } catch (error) {
       if (!signal.aborted && !error.context) throw error;
       const parsed = parseAgent(error.stdout || '');
-      recordSession(parsed.sessionId);
+      if (error.context?.contextMode!=='edit') recordSession(parsed.sessionId);
       return { status: signal.aborted ? 'CANCELED' : 'UNAVAILABLE', agent: provider, worktree: directory, context: error.context,
         code: signal.aborted ? 'CANCELED' : error.code || 'AGENT_PROCESS', message: error.message,
         log: artifacts.put('development/log', Buffer.from([error.stdout, error.stderr].filter(Boolean).join('\n'))) };

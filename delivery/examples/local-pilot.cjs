@@ -10,7 +10,7 @@ const { Client } = require('../mcp.cjs');
 const { drafts } = require('./demo/draft.cjs');
 const { requireThat } = require('../protocol.cjs');
 
-async function pilot({ port = '4180', agent = 'demo' }) {
+async function pilot({ port = '4180', agent = 'demo', board = false }) {
   requireThat(['demo', 'codex'].includes(agent), 'Choose demo or codex');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uiforge-pilot-'));
   const repo = path.join(root, 'project');
@@ -51,6 +51,25 @@ async function pilot({ port = '4180', agent = 'demo' }) {
         start: ['node', 'host.cjs', '{port}'] }
     }
   };
+  if (board) {
+    requireThat(!controlled, 'Board acceptance requires a real developer CLI');
+    evolved.tasks[0].execution = { mode: 'manual' };
+    // Replace the simulated second writer with a second browser context.
+    evolved.cases[1].steps.splice(3, 1, ...[
+      {action:'reload'}, {action:'text',testId:'current',value:'当前模式：所有告警'},
+      {action:'select',testId:'mode',value:'local'}, {action:'click',testId:'save'},
+      {action:'text',testId:'state',value:'已保存'}, {action:'text',testId:'current',value:'当前模式：仅本地告警'}
+    ].map(step => ({...step, client:'secondary'})));
+    profile.requiredChecks = ['build','functional','qa','review'];
+    const settings = require('../workflow-config.cjs');
+    settings.manage(profile,{patch:{usage:{compactEdits:true},repair:{maxRounds:1}},
+      revision:settings.manage(profile).revision,apply:true});
+    profile.qaAgent = 'independent-qa';
+    profile.agents[profile.qaAgent] = {provider:agent, role:'qa'};
+    profile.maxRepairs = 1;
+    profile.serviceRetries = 1;
+    profile.maxMinutes = 12;
+  }
   fs.writeFileSync(config, JSON.stringify(profile, null, 2));
   const cli = path.join(__dirname, '../cli.cjs');
   const address = JSON.parse(execFileSync(process.execPath, [cli, 'up', '-c', config], { encoding: 'utf8' }));

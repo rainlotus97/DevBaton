@@ -38,7 +38,7 @@ const options = {
   provider:['github','gitlab','gerrit','gitea','gitee']
 };
 const allowed = {
-  ...defaults, usage:{...defaults.usage,runTokens:0}, workflow:{...defaults.workflow,developer:'',reviewer:''},
+  ...defaults, usage:{...defaults.usage,runTokens:0,compactEdits:false}, workflow:{...defaults.workflow,developer:'',reviewer:''},
   testing:{...defaults.testing,visual:{...defaults.testing.visual,overrides:{}}},
   platforms:{...defaults.platforms,web:{...defaults.platforms.web,screenshots:''}},
   release:{provider:'',target:'',mode:'',autoMerge:false}

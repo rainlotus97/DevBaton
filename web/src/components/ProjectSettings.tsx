@@ -8,7 +8,7 @@ import {bi} from '../lib/i18n';
 type Settings={ changes?:unknown;
   yaml:string; rules:string; revision:string; restartRequired:boolean; changed:boolean;
   effective:{
-    preset:string;
+    preset:string;usage?:{compactEdits?:boolean};
     workflow:{execution:string; concurrency:number; componentFirst:boolean;developer?:string; reviewer?:string};
     testing:{visual:{enabled:boolean};functional:{enabled:boolean};evidence:{screenshots:string}};
     review:{enabled:boolean};repair:{enabled:boolean}
@@ -84,10 +84,12 @@ export function ProjectSettings({project,deps,onClose}:Props){
           ['UI 视觉检查',v.testing.visual.enabled,{testing:{visual:{enabled:!v.testing.visual.enabled}}}],
           ['功能自动测试',v.testing.functional.enabled,{testing:{functional:{enabled:!v.testing.functional.enabled}}}],
           ['独立代码审核',v.review.enabled,{review:{enabled:!v.review.enabled}}],
+          ['Codex 单文件精简开发',!!v.usage?.compactEdits,{usage:{compactEdits:!v.usage?.compactEdits}}],
           ['自动返修',v.repair.enabled,{repair:{enabled:!v.repair.enabled}}]
         ] as const).map(([label,on,patch])=><label key={label}>{label}<input role="switch" type="checkbox" checked={on}
           disabled={label==='独立代码审核'&&info?.profile==='delivery'} onChange={()=>preview(patch)}/></label>)}
       </div>
+      <small className="wb-sub">精简开发会把获批的单个源码文件（最多 12 KiB）发给开发模型，校验修改位置后写入。多文件、组件和返修任务仍在工作区执行。测试与评审要求保持不变。</small>
       <small className="wb-sub">预设保留已有覆盖项。仅执行已配置且适用的检查。移除获批用例所需的检查时必须重新规划。</small>
       <details><summary>项目审核规范 · Markdown</summary>
         <textarea rows={6} value={rules} placeholder="补充本项目的约定和审核重点" onChange={e=>setRules(e.target.value)}/></details>

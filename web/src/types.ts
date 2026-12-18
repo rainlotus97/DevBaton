@@ -289,10 +289,11 @@ export interface UnitAttempt {
     requestedResume?: boolean;
     resumeRequested?:boolean;
     agent?:string;
+    provider?:string;
     model?:string;
     handoff?: boolean;
     promptBytes?: number;
-    tokens?: { input?: number; output?: number; cacheRead?: number; total?: number };
+    tokens?: { input?: number; output?: number; cacheRead?: number; cacheWrite?:number; total?: number };
     tools?: Array<{ name?: string; status?: string }>;
   };
 }
@@ -305,7 +306,7 @@ export interface RunUnit {
   attempts?: UnitAttempt[];
 }
 
-export interface UsageRow {hasUsage?:boolean;total?:number;input?:number;output?:number;promptBytes?:number;unknownAttempts?:number}
+export interface UsageRow {attempts?:number;cacheRead?:number;hasUsage?:boolean;total?:number;input?:number;output?:number;promptBytes?:number;unknownAttempts?:number}
 export interface TokenSummary {
   total?: { unknownAttempts?:number; hasUsage?: boolean; total?: number; input?: number; output?: number; cacheRead?: number };
   byStage?: Record<string, UsageRow>;
@@ -393,13 +394,14 @@ export interface RunDetail extends RunSummary {
   }>;
   events?: Array<{ at: string; kind: string; data?: { unit?: string; status?: string; summary?: string } }>;
   promptHistory?: Array<{
+    role?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;
     stage?: string;
     unit?: string;
     agent?: string;
     provider?: string;
     model?: string;
     resumed?: boolean;
-    tokens?: { input?: number; output?: number; total?: number };
+    tokens?: { input?: number; output?: number; total?: number; cacheRead?:number; cacheWrite?:number };
     tools?: Array<{ name?: string; status?: string }>;
   }>;
   acceptance?: {

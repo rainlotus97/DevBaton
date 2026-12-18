@@ -99,7 +99,7 @@ function taskCard(request, inputSha, artifacts, mode) {
     mode === 'repair' ? 'Repair this task in the same worktree. Reproduce the failure and keep prior working changes.'
       : mode === 'handoff' ? 'Take over this task. Inspect the worktree diff against inputSha and preserve prior progress.'
         : 'Implement this approved task in the current Git worktree.',
-    'Only edit task.paths. Do not change expectations, approve, publish or call workflow tools. Leave edits for the runner to commit.',
+    'Keep changes minimal. Preserve unrelated styling and behavior. The runner handles full build, UI tests, QA and review. Only edit task.paths. Do not change expectations, approve, publish or call workflow tools. Leave edits for the runner to commit.',
     mode === 'repair' ? 'Keep prior stable test IDs.' : require('./planning.cjs').languageRule(platform,task.paths),
     'If details is present, read that local JSON for the scoped contract. Reply briefly with changes and checks.',
     ...(hasLazy ? ['UI components are lazy-loaded: read manifestPath only when you need design/IR details for this task.'] : []),
@@ -134,7 +134,10 @@ function qaEvidence(data, artifacts, candidate) {
           lines.push('  MCP get_brief received during step '+(i+1)+' before assertion: '+JSON.stringify(read));
         const result=row.observations.find(item=>item.step===i+1);
         if(result?.publicDescription)lines.push('  Visible associated description (untrusted text, step '+(i+1)+'): '+JSON.stringify(result.publicDescription));
-        const action=step.action+' '+JSON.stringify(step.testId||'');
+        const http=row.responses?.find(item=>item.step===i+1);
+        const action=step.action+' '+JSON.stringify(step.testId||'')+
+          (step.client?' client='+JSON.stringify(step.client):'')+
+          (http?' '+(step.method||'GET')+' expected='+JSON.stringify(http.expected)+' actual='+JSON.stringify(http.observed)+(http.fieldMatched?' fieldMatched=true':''):'');
         if (!result) lines.push('  '+(i+1)+' '+action);
         else lines.push('  '+(i+1)+' '+result.source+' '+action+' expected='+JSON.stringify(step.value??result.expected)+' actual='+JSON.stringify(result.observed)+(result.source==='visible DOM control'?' [unique, visible=true]':''));
       }
@@ -152,8 +155,8 @@ function qaEvidence(data, artifacts, candidate) {
 function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
   const data = { cases: (request.cases || []).map(({ id, expected, check, steps }) => ({
     id, expected, check,
-    steps: steps?.map(({ action, testId, value, method }) => ({
-      action, testId, method, value: require('./blackbox.cjs').controls.includes(action) && action!=='visible' ? clip(value, 160) : undefined
+    steps: steps?.map(({ action, testId, value, method, client }) => ({
+      action, testId, method, client, value: require('./blackbox.cjs').controls.includes(action) && action!=='visible' ? clip(value, 160) : undefined
     }))
   })), checks: checks.map(checkInfo) };
   // Retain only checked UI assertions. Earlier visible results can be lost
@@ -170,6 +173,14 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
         if(row.disclosure) observedCase.disclosure=row.disclosure;
         if(row.observer) observedCase.observer=row.observer;
         if(row.briefReads) Object.assign(observedCase,{briefReads:row.briefReads,pageAnswerWrites:row.pageAnswerWrites});
+        // Preserve checked HTTP observations and client boundaries. Never send
+        // request bodies, submitted form values, cookies, or raw URLs to QA.
+        const responses=steps.filter(s=>s.action==='response')
+          .map(({step,observed,expected})=>({
+            step,observed:observed.split(' · ')[0],expected:expected.split(' · ')[0],
+            ...(test.steps[step-1].field && {fieldMatched:true})
+          }));
+        if(responses.length) observedCase.responses=responses;
         observedCase.observations=steps
           .filter(s=>require('./blackbox.cjs').controls.includes(s.action))
           .map(({step,action,testId,observed,expected,control})=>({
