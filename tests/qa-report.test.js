@@ -25,3 +25,9 @@ test('a QA evidence dispute cannot manufacture a waivable environment block or t
   assert.equal(gateStatus({...report,status:'PASS',caseId:null},rows),'FAIL');
   assert.equal(gateStatus({...report,status:'PASS',caseId:null},[{id:'bin',status:'BLOCK'}]),'PASS');
 });
+test('incomplete QA receipts identify omitted cases without exposing model text',()=>{
+  const rows=['save','retry'].map(id=>({id,lastAssertion:{testId:'mode'}}));
+  const report={cases:[{id:'save',lastControl:'mode',reason:'private'}]};
+  assert.equal(accounted(report,rows),false);
+  assert.match(require('../delivery/qa-report.cjs').invalidReason(report,rows),/ · retry$/);
+});

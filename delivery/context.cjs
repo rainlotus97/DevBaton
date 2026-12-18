@@ -233,7 +233,9 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
     perCase && 'All listed machine assertions were executed. If the evidence is insufficient to prove the goal, use FAIL and identify the missing observation. Only the runner can establish an environment BLOCK.',
     perCase ? '逐条审阅每条 functional 用例。每条返回 id、最后一个实测断言的控件 ID lastControl、判定 status 和具体依据 reason。逐条指出实测值与预期是否相符，若有缺口请指出具体步骤。不得根据其他用例推断。总评 status、summary，失败时 caseId 为首个失败用例，通过时为 null。' :
     'Return only JSON {"status":"PASS"|"FAIL","summary":"brief reason","caseId":"failed case only"}. Omit caseId on PASS.',
-    qaEvidence(data, artifacts, request.candidateSha)
+    qaEvidence(data, artifacts, request.candidateSha),
+    perCase && 'End of evidence. Return one assessment per ID in this order, even after failure: '+JSON.stringify(data.cases.filter(c=>c.check==='functional').map(c=>c.id))+
+      '. A response action is a direct API request. Evaluate status, field and version requirements there. Verify user-visible outcomes on controls. Require an on-screen API error only when the goal calls for it. Keep reasons concise.'
   ].filter(Boolean).join('\n');
 }
 

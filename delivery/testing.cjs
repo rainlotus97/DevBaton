@@ -635,12 +635,12 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
         const functional=checks.find(c=>c.check==='functional')?.cases||[];
         const qaProvider=require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider;
-        const perCase=functional.length>0 && ['codex','agy-cli','pi'].includes(qaProvider)
+        const perCase=functional.length>0 && ['codex','agy-cli','pi','dsh'].includes(qaProvider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
         const {images,externalIndex,guidance}=qaScreenshots(functional,artifacts);
         const instructions = [
-          qaProvider==='pi'?'Only audit functional controls. Screenshots stay local. Reject unsupported visual claims. Return only JSON {"cases":[{"id":"...","lastControl":"...","status":"PASS|FAIL","reason":"..."}],"status":"PASS|FAIL","summary":"...","caseId":null}.':guidance,
+          ['pi','dsh'].includes(qaProvider)?'Only audit functional controls. Screenshots stay local. Reject unsupported visual claims. Return only JSON {"cases":[{"id":"...","lastControl":"...","status":"PASS|FAIL","reason":"..."}],"status":"PASS|FAIL","summary":"...","caseId":null}.':guidance,
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
@@ -672,6 +672,10 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const log = artifacts.put('test/qa-log', Buffer.from(qa.log.slice(-65536)));
         if (qa.failure) modelError = { code: qa.limited ? 'QUOTA' : qa.failure.code,
           message: qa.failure.message, failure: qa.failure, agent: qaAgent, log };
+        if(perCase&&!valid&&!modelError&&qa.code===0&&unchanged){
+          const message=require('./qa-report.cjs').invalidReason(report,functional);
+          modelError={code:'QA_RECEIPT',message,failure:{code:'QA_RECEIPT',message,retryable:false},agent:qaAgent,log};
+        }
         const qaCases = valid && perCase
           ? report.cases.filter(c => c.status === 'FAIL' || c.status === 'BLOCK').map(c => ({ id: c.id, status: c.status, summary: brief(c.reason, 350) }))
           : valid && linked ? [{ id: report.caseId, status: 'FAIL' }] : [];
@@ -679,7 +683,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         checks.push(evidence(request, 'qa', verdict, {
           agent: qaAgent, log, context: qa.context, ...modelError,
           ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...((status==='FAIL'||status==='BLOCK') && {reason:brief(reason,350)})}))}),
-          summary: !unchanged ? '只读 QA 修改了工作区' : qa.failure ? qa.failure.message
+          summary: !unchanged ? '只读 QA 修改了工作区' : modelError ? modelError.message
             : valid && perCase ? require('./qa-report.cjs').summary(report)
             : valid ? brief(report.summary, 500) : 'QA 未提供有效的独立验收结论，请查看日志',
           cases: qaCases
