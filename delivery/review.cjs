@@ -55,7 +55,7 @@ function previousReview(run, agent) {
 
 // Avoid accumulating the same prompt on every CLI tool turn. Only label a
 // range complete when git returned it in full, without opaque binary changes.
-async function reviewPacket(directory, request, signal) {
+async function reviewPacket(directory, request, signal, provider) {
   const history = request.deliveryHistory || {};
   if (history.supplements?.length && history.previousNotes?.length &&
       history.supplements.every(item=>item.sha===request.candidateSha)) {
@@ -65,10 +65,15 @@ async function reviewPacket(directory, request, signal) {
   const ancestor=async (a,b)=>SHA.test(a) && (await runProcess('git',['merge-base','--is-ancestor',a,b],{cwd:directory,signal})).code===0;
   const incremental=previous!==request.candidateSha && await ancestor(previous,request.candidateSha) && await ancestor(request.baseSha,previous);
   const start=incremental?previous:request.baseSha;
-  const limit=64*1024;
+  // Codex takes its prompt on stdin. Send a complete multi-file change once
+  // instead of replaying a growing transcript on every diff command. Keep
+  // argv-based clients and unusually large individual patches on scoped reads.
+  const fileLimit=64*1024;
+  const limit=provider==='codex'?4*fileLimit:fileLimit;
   const patch=await runProcess('git',['diff','--no-color','--no-ext-diff','--no-textconv','--unified=2',start,request.candidateSha],
     {cwd:directory,signal,maxCapture:limit+1});
-  if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout))
+  if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout) ||
+    patch.stdout.split(/^diff --git /m).some(part=>Buffer.byteLength(part)>fileLimit))
     return {mode:'scoped',incremental,text:'Patch omitted (large or binary). Read the required range starting at '+start+' in focused batches, without full file dumps. Return REVIEW for uncovered risk.'};
   return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout};
 }
@@ -89,7 +94,8 @@ function review(config, stateDir, artifacts) {
       const agent = request.agent || config.reviewAgent;
       let log, context;
       if (agent && !findings.length && !evidenceGaps.length) {
-        const packet = await reviewPacket(directory,request,signal);
+        const provider = require('./agents.cjs').assertAgentRole(config,agent,'review').provider;
+        const packet = await reviewPacket(directory,request,signal,provider);
         // The summary, the patch and the instructions must agree on the range.
         // A previous candidate on another branch is never an incremental baseline.
         const history = request.deliveryHistory;

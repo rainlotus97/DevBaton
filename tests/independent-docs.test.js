@@ -71,7 +71,15 @@ test('[public] Incremental review uses a previous candidate and falls back to sc
   history.supplements=[{sha:candidateSha}];
   history.previousNotes=['proof missing'];
   assert.equal((await reviewPacket(dir,request)).mode,'evidence');
+  fs.writeFileSync(path.join(dir,'more'),'B'.repeat(36000));
+  git('add','more');
+  request.candidateSha=commit('A'.repeat(36000));
+  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+  const multi=await reviewPacket(dir,request,undefined,'codex');
+  assert.equal(multi.mode,'incremental');
+  assert.ok(multi.text.includes('B'.repeat(36000))&&multi.text.includes('A'.repeat(36000)));
   request.candidateSha=commit('A'.repeat(70000));
+  assert.equal((await reviewPacket(dir,request,undefined,'codex')).mode,'scoped');
   assert.equal((await reviewPacket(dir,request)).mode,'scoped');
 });
 
@@ -123,4 +131,31 @@ test('isolated pilot reads coverage results independently and rejects a wrong co
   assert.equal(result.screenshot,'image/png');
   values.weak='1待补结果';
   await assert.rejects(witness.step('tests.coverage.title'),/tests.coverage.weak/);
+});
+
+test('[public] Persistence requires field evidence after reentry, navigation and unrelated headings are insufficient',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const check=steps=>enforce(coverage([{id:'x',steps}],[{id:'s',cases:['x'],risks:['persistence']}]));
+  const go={action:'go',path:'/'},click={action:'click',testId:'home'};
+  const heading={action:'text',testId:'title',value:'Home'};
+  const edit={action:'fill',testId:'name',value:'Alice'};
+  const read={action:'value',testId:'name',value:'Alice'};
+  assert.throws(()=>check([click,go,heading]),/持久化/);
+  assert.throws(()=>check([edit,click,go,heading]),/持久化/);
+  assert.throws(()=>check([edit,click,go,{...read,value:'Bob'}]),/持久化/);
+  assert.throws(()=>check([edit,click,heading,go,heading,{...read,client:'secondary'}]),/持久化/);
+  check([edit,click,go,read]);
+  check([go,{action:'text',testId:'current',value:'关闭'},{action:'select',testId:'mode',value:'all'},
+    {action:'click',testId:'save'},{action:'reload'},{action:'text',testId:'current',value:'全部'}]);
+  const toggle={action:'checked',testId:'alarm',value:'false'};
+  check([toggle,{action:'click',testId:'alarm'},{action:'relaunch'},{...toggle,value:'true'}]);
+});
+
+test('[public] Coverage excludes repeated assertions and duplicate scripts but keeps fresh checks after reload',()=>{
+  const {coverage}=require('../delivery/verify/coverage.cjs');
+  const state={action:'text',testId:'message',value:'saved'};
+  const report=coverage([{id:'a',steps:[state,state]},{id:'b',steps:[state,state]},{id:'c',steps:[state]}]);
+  assert.equal(report.assertions,1);
+  assert.equal(report.unique,1);
+  assert.equal(coverage([{id:'a',steps:[state,{action:'reload'},state]}]).assertions,2);
 });

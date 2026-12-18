@@ -4,7 +4,7 @@ const {revisionFor,requireThat}=require('../protocol.cjs');
 
 // These checks describe the plan, never a verdict on the running application.
 const rules={
-  persistence:['持久化',/持久化|重启后|重新进入|刷新后|保存后重进|persist/i,'写入后在同一客户端重进并核对保存值'],
+  persistence:['持久化',/持久化|重启后|重新进入|刷新后|保存后重进|persist/i,'同一客户端写入后重进，核对原控件的值变化或回读输入值'],
   conflict:['并发冲突',/并发|两个客户端|版本冲突|旧版本|stale write/i,'验证旧写入被拒绝及冲突后的页面状态'],
   permission:['权限',/越权|无权限|拒绝访问|未授权|forbidden/i,'验证拒绝访问及操作受限的结果'],
   boundary:['输入边界',/上下限|最大长度|非法输入|最小值|最大值/,'分别验证有效值和边界外输入'],
@@ -13,9 +13,60 @@ const rules={
 const mutation=s=>['click','fill','select'].includes(s.action)||s.action==='response'&&s.method==='PATCH';
 const state=s=>controls.includes(s.action)&&s.action!=='visible';
 const client=s=>s.client||'main';
+// Match by client and field, without assuming an English save-button ID.
+// Display labels may differ from submitted enum values. In that case require
+// a before/after change on the same readout, across an actual edit.
+function persistence(steps) {
+  const before=new Map(), edits=new Map(), toggles=new Set();
+  let reopened=false;
+  for(const s of steps){
+    if(['go','reload','relaunch'].includes(s.action)){
+      reopened=edits.size>0||toggles.size>0;
+      if(!reopened)before.clear();
+      continue;
+    }
+    if(mutation(s)){
+      if(reopened || (s.action==='response' && (s.status>=400 || s.path?.startsWith('/fixture/')))){
+        before.clear(); edits.clear(); toggles.clear(); reopened=false;
+      }
+      if(s.action==='click')toggles.add(s.testId);
+      if(['select','fill'].includes(s.action))edits.set(s.testId,s.value);
+      if(s.action==='response' && s.status<300 && !s.path?.startsWith('/fixture/'))
+        for(const [key,value] of Object.entries(s.body||{}))edits.set(key,String(value));
+      continue;
+    }
+    if(!state(s)||s.action==='enabled')continue;
+    const key=JSON.stringify([s.action,s.testId]);
+    if(!reopened){
+      if(!edits.size&&!toggles.has(s.testId))before.set(key,s.value);
+      continue;
+    }
+    if(edits.has(s.testId) && ['value','text'].includes(s.action)){
+      if(edits.get(s.testId)===s.value)return true;
+      continue;
+    }
+    if(before.has(key) && before.get(key)!==s.value &&
+      ((edits.size && s.action==='text') || (toggles.has(s.testId) && ['checked','selected'].includes(s.action))))return true;
+  }
+  return false;
+}
+
+// Count each observation once at a given action history. A reload or a
+// second client changes the evidence, repeating an assertion does not.
+function distinctSteps(steps){
+  const seen=new Set();
+  return steps.filter(s=>{
+    if(!controls.includes(s.action)){seen.clear();return true}
+    const key=revisionFor(s);
+    if(seen.has(key))return false;
+    seen.add(key);
+    return true;
+  });
+}
 function analyze(test) {
   const steps=normalized(test).steps.map(s=>({...s,client:client(s)}));
-  const assertions=steps.filter(state);
+  const distinct=distinctSteps(steps);
+  const assertions=distinct.filter(state);
   const after=(start,predicate)=>steps.slice(start+1).some((s,j)=>client(s)===client(steps[start])&&predicate(s,start+1+j));
   const last=new Map();
   for(const step of steps){
@@ -23,8 +74,7 @@ function analyze(test) {
   }
   const result=last.size>0&&[...last.values()].every(state);
   const writes=(s)=>mutation(s)&&!(s.action==='response'&&(s.status>=400||s.path?.startsWith('/fixture/')));
-  const persisted=result&&steps.some((s,i)=>['reload','relaunch','go'].includes(s.action)&&
-    steps.slice(0,i).some(a=>client(a)===client(s)&&writes(a))&&after(i,state));
+  const persisted=result&&[...last.keys()].some(id=>persistence(steps.filter(s=>s.client===id)));
   const http=status=>steps.some((s,i)=>s.action==='response'&&status.includes(s.status)&&after(i,state));
   const negative=test.type==='异常'||test.category==='boundary_error'||steps.some(s=>s.action==='response'&&s.status>=400);
   const clients=new Set(steps.filter(writes).map(client));
@@ -42,7 +92,7 @@ function analyze(test) {
     }
     return false;
   });
-  const shape=revisionFor(steps);
+  const shape=revisionFor(distinct);
   return {id:test.id,shape,negative,result,persisted,recovery,mutated:steps.some(writes),assertions:assertions.length,
     conflict:result&&(http([409,412]) || negative&&clients.size>1&&steps.some(s=>s.action==='text')),
     permission:result&&(http([401,403])||negative&&steps.some(s=>s.action==='enabled'&&s.value==='false'))};
@@ -55,6 +105,7 @@ function coverage(cases,behaviors=[]) {
     if(seen.has(row.shape))duplicates.push({id:row.id,original:seen.get(row.shape)});
     else seen.set(row.shape,row.id);
   }
+  const uniqueRows=[...new Map(rows.map(r=>[r.shape,r])).values()];
   const groups=behaviors.map(b=>{
     const linked=rows.filter(r=>b.cases?.includes(r.id));
     const distinct=[...new Map(linked.map(r=>[r.shape,r])).values()];
@@ -78,7 +129,7 @@ function coverage(cases,behaviors=[]) {
     return {id:b.id,title:b.requirement,count:distinct.length,gaps,required};
   });
   return {cases:rows.length,unique:seen.size,duplicates,groups,
-    assertions:rows.reduce((n,r)=>n+r.assertions,0),negative:rows.filter(r=>r.negative).length,
+    assertions:uniqueRows.reduce((n,r)=>n+r.assertions,0),negative:uniqueRows.filter(r=>r.negative).length,
     weak:rows.filter(r=>!r.result).map(r=>r.id)};
 }
 function enforce(report){
