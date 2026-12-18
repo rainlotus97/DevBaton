@@ -12,10 +12,15 @@ const { journal, blockCase } = require('./verify/steps.cjs');
 const { normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
 const { qaPrompt } = require('./context.cjs');
 
-function needsImages(test) {
-  return !!(test.visual || test.visualBaseline || test.requireScreenshot ||
-    /视觉|像素|颜色|对齐|布局|截图|还原|样式|外观|遮挡|裁切|溢出|重叠|留白|字号|字体|visual|pixel|colou?r|align|layout|screenshot|appearance|clipping|overflow|overlap|font/i
-      .test([test.title,test.expected,test.type,test.category].join(' ')));
+// Visual requirements can be stated in any language. Offer the same
+// read-only frame index to QA regardless of the wording of a functional case.
+function qaFrames(rows,root){
+  if(!root)return [];
+  return rows.flatMap(row=>{
+    const files=(row.frames||[]).filter(f=>f.type==='image/png'&&/^[a-f0-9]{64}$/.test(f.sha256))
+      .map(f=>f.sha256);
+    return files.length?[{id:row.id,png:[...new Set(files)]}]:[];
+  });
 }
 
 function execute(command, context, variables = {}) {
@@ -598,14 +603,12 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
-        const visualCases=cases.filter(needsImages);
-        const visualIds=new Set(visualCases.map(c=>c.id));
+        const frames=qaFrames(functional,artifacts.root);
+        const frameIndex=frames.length?JSON.stringify({directory:artifacts.root,cases:frames}):'';
+        const externalIndex=Buffer.byteLength(frameIndex)>8192;
         const instructions = [
-          ...functional.filter(row=>visualIds.has(row.id)).map(row=>{
-            const paths=artifacts.root?(row.frames||[]).filter(f=>f.type==='image/png'&&/^[a-f0-9]{64}$/.test(f.sha256))
-              .map(f=>path.join(artifacts.root,f.sha256)):[];
-            return JSON.stringify({caseId:row.id,inspectScreenshots:[...new Set(paths)]})+' View relevant images for visual claims. If unavailable, report missing evidence.';
-          }),
+          ...(frames.length?['For visual claims inspect relevant images by joining directory and png filename. If unavailable report missing evidence. Do not infer fidelity from text.',
+            externalIndex?'Screenshot index: '+path.join(artifacts.root,artifacts.put('qa/frames',frames.map(r=>({...r,directory:artifacts.root}))).sha256):frameIndex]:[]),
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
@@ -615,11 +618,11 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
         // External evidence and visual checks can require tools. Never put them
         // into a text-only session or equate a screenshot digest with an image.
-        const packetOnly = perCase && !visualCases.length && !prompt.includes('"details":') &&
+        const packetOnly = perCase && !externalIndex && !prompt.includes('"details":') &&
           cases.every(test=>test.check==='functional') &&
           !checks.some(row=>config.checks?.[row.check]?.mode==='visual');
         const qa = await invokeAgent(config, qaAgent, prompt, {
-          packetOnly,
+          packetOnly, qaImages:frames.length>0,
           ...(perCase && {schema:path.join(__dirname,'qa.schema.json')}),
           cwd: directory, signal, onTool, readOnly: true, role: 'qa'
         }).catch(error => {
@@ -670,4 +673,4 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   };
 }
 
-module.exports = { testing, webCases, resourceQueue, publicChecks, needsImages };
+module.exports = { testing, webCases, resourceQueue, publicChecks, qaFrames };

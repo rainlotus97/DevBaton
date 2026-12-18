@@ -68,7 +68,14 @@ test('[public] Incremental review uses a previous candidate and falls back to sc
   const history={previousCandidateSha:prev};
   request.deliveryHistory=history;
   assert.equal((await reviewPacket(dir,request)).mode,'incremental');
-  history.supplements=[{sha:candidateSha}];
+  fs.writeFileSync(path.join(dir,'control.js'),'const observed=123;');
+  git('add','control.js');
+  request.candidateSha=commit('third');
+  history.cited=[{path:'control.js',line:1},{path:'../secret.js',line:2}];
+  const cited=await reviewPacket(dir,request,undefined,'codex');
+  assert.match(cited.text,/Current source excerpt control.js/);
+  assert.doesNotMatch(cited.text,/secret.js/);
+  history.supplements=[{sha:request.candidateSha}];
   history.previousNotes=['proof missing'];
   assert.equal((await reviewPacket(dir,request)).mode,'evidence');
   fs.writeFileSync(path.join(dir,'more'),'B'.repeat(36000));
@@ -162,13 +169,14 @@ test('[public] Coverage excludes repeated assertions and duplicate scripts but k
 
 test('[public] Recovery requires a failure before retry and success, visual QA retains image access',()=>{
   const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
-  const {needsImages}=require('../delivery/testing.cjs');
+  const {qaFrames}=require('../delivery/testing.cjs');
   const status=value=>[{action:'click',testId:'save'},{action:'text',testId:'state',value}];
   const check=(...values)=>enforce(coverage([{id:'x',type:'异常',steps:values.flatMap(status)}],[{id:'s',cases:['x'],risks:['recovery']}]));
   assert.throws(()=>check('ok','saved','offline'),/失败恢复/);
   assert.throws(()=>check('失败','错误'),/失败恢复/);
   check('冲突','已保存');
-  assert.equal(needsImages({expected:'文字颜色与设计稿一致'}),true);
-  assert.equal(needsImages({expected:'verify the layout'}),true);
-  assert.equal(needsImages({expected:'显示保存成功'}),false);
+  const sha256='3'.repeat(64);
+  const frames=[{type:'image/png',sha256},{type:'image/png',sha256},{type:'image/png',sha256:'../secret'}];
+  assert.deepEqual(qaFrames([{id:'x',expected:'与设计稿一致',frames}],'images'),[{id:'x',png:[sha256]}]);
+  assert.deepEqual(qaFrames([{id:'x',frames:[]}],'images'),[]);
 });

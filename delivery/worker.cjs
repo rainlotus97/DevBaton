@@ -101,18 +101,18 @@ async function invokeAgent(config, profile, prompt, options) {
 
 // Only standalone questions and self-contained audit packets qualify. Do not
 // change the user's config, login, sandbox, writable tasks or resumable sessions.
-function packetArgs(args,planning=false) {
+function packetArgs(args,planning=false,images=false) {
   const settings = ['skills.include_instructions=false','web_search="disabled"',
     ...[...(planning?[]:['shell_tool']),'apps','plugins','computer_use','browser_use','in_app_browser',
-      'in_app_local_automation','in_app_chat','goals','image_generation','view_image']
+      'in_app_local_automation','in_app_chat','goals','image_generation',...(images?[]:['view_image'])]
       .map(name=>'features.'+name+'=false')];
   if (!args.some(arg=>arg.includes('model_instructions_file'))) {
-    settings.push('model_instructions_file='+JSON.stringify(path.join(__dirname,planning?'planning-instructions.md':'packet-instructions.md')));
+    settings.push('model_instructions_file='+JSON.stringify(path.join(__dirname,planning?'planning-instructions.md':images?'qa-instructions.md':'packet-instructions.md')));
   }
   return [...(args.includes('--ephemeral')?[]:['--ephemeral']), ...settings.flatMap(setting=>['-c',setting])];
 }
 
-async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false,
+async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false, qaImages=false,
   role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
   const options = assertAgentRole(config, profile, role);
   requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
@@ -144,7 +144,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const compact = edit || readOnly && packetOnly && !sessionId && ['qa','review','planner'].includes(role);
     context.contextMode = edit ? 'edit' : compact ? 'packet' : 'workspace';
     commandArgs = ['exec', '--json', '--sandbox', readOnly || edit ? 'read-only' : 'workspace-write', ...common,
-      ...(compact ? packetArgs(common) : role==='planner'&&readOnly&&!sessionId ? packetArgs(common,true) : []),
+      ...(compact ? packetArgs(common,false,role==='qa'&&qaImages) : role==='planner'&&readOnly&&!sessionId ? packetArgs(common,true) : []),
       ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
   } else if (options.provider === 'agy-cli') {

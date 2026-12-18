@@ -39,6 +39,17 @@ function previousReview(run, agent) {
   const check = last.result?.check;
   const blockers = (check?.findings || last.result?.findings || []).filter(f=>f.severity==='blocking');
   const history = {previousBlockers:blockers};
+  // Unresolved issues can span more than one repair. Keep a small index of
+  // previously cited locations even if the last delta did not touch them.
+  const cited=new Map();
+  for(const attempt of [...run.stageAttempts].reverse()){
+    if(attempt.stage!=='review'||attempt.status!=='FAIL')continue;
+    for(const row of attempt.result?.check?.findings||[]){
+      if(!row.path||!Number.isSafeInteger(row.line)||row.line<1||cited.has(row.path))continue;
+      if(cited.size<6)cited.set(row.path,{path:row.path,line:row.line});
+    }
+  }
+  if(cited.size)history.cited=[...cited.values()];
   const ctx = check?.context;
   if (last.result?.status!=='FAIL' || check?.status!=='FAIL' || check.check!=='review' ||
       check.version!==VERSION || check.platform!==run.platform || check.revision!==run.revision ||
@@ -75,7 +86,24 @@ async function reviewPacket(directory, request, signal, provider) {
   if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout) ||
     patch.stdout.split(/^diff --git /m).some(part=>Buffer.byteLength(part)>fileLimit))
     return {mode:'scoped',incremental,text:'Patch omitted (large or binary). Read the required range starting at '+start+' in focused batches, without full file dumps. Return REVIEW for uncovered risk.'};
-  return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout};
+  let context='';
+  if(incremental&&provider==='codex'&&history.cited?.length){
+    const touched=await runProcess('git',['diff','--name-only','-z',request.baseSha,request.candidateSha],{cwd:directory,signal});
+    const names=new Set(touched.code?[]:touched.stdout.split('\0'));
+    for(const ref of history.cited.slice(0,6)){
+      if(!names.has(ref.path)||!require('./source-context.cjs').allowed(ref.path))continue;
+      const result=await runProcess('git',['cat-file','blob',request.candidateSha+':'+ref.path],
+        {cwd:directory,signal,maxCapture:128*1024+1});
+      if(result.code||result.stdout.length>128*1024||result.stdout.includes('\0'))continue;
+      const lines=result.stdout.split('\n');
+      const start=Math.max(0,ref.line-46);
+      const excerpt=lines.slice(start,ref.line+45).join('\n');
+      if(!excerpt||Buffer.byteLength(excerpt)>8192)continue;
+      const next=context+'\nCurrent source excerpt '+ref.path+' from line '+(start+1)+' (not a change):\n'+excerpt+'\n';
+      if(Buffer.byteLength(next)+Buffer.byteLength(patch.stdout)<=limit)context=next;
+    }
+  }
+  return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout+context};
 }
 
 function review(config, stateDir, artifacts) {

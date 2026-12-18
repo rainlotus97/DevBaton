@@ -142,7 +142,7 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     follow.current=true;showHelp(false);
     try{
       const result=await deps.wf.invoke(project.id,'assistant_query',{question:question.trim(),confirmed:true,streamId,
-        history:history.slice(-3).flatMap(h=>[h.question,h.result.answer])},70000);
+        history:history.slice(-3).flatMap(h=>[h.question.slice(0,800),h.result.answer.slice(0,2000)])},70000);
       setHistory(rows=>[...rows.slice(-11),{question:question.trim(),result}]);
       setAnswer(result);setQuestion('');
     }

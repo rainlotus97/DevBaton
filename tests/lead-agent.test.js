@@ -55,7 +55,10 @@ test('project model settings, direct assistant follow-up and read-only planning 
     const content=messages.at(-1).content;
     if(content.includes('一个最需要澄清'))return ['请补充版本要求'];
     if(response_format)return ['{"message":"请补充版本要求"}'];
-    if(content.includes('再确认'))assert.match(content,/recentConversation/);
+    if(content.includes('再确认')){
+      assert.match(content,/recentConversation/);
+      assert.equal(JSON.parse(content.split('\n').at(-1)).recentConversation.at(-1).length,2000);
+    }else return ['回复'.repeat(1500)];
     return ['固定脚本','无需模型。'];
   });
   const socket=http.createServer().listen(0,'127.0.0.1');
