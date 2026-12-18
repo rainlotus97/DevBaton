@@ -141,6 +141,9 @@ export function modelCenter({$,element,request}){
     for(const field of controls.slice(1))selectCli(field,planner.provider.value,planner.model.value);
     change();
   };
+  $('modelsAdvanced').addEventListener('toggle',event=>{
+    if(event.target.open)$('roleAllocation').scrollIntoView({block:'nearest'});
+  });
   function overview(disabled){
     const label=f=>!linked(f)?(snapshot?.modes?.[f.role]==='custom'?'项目接力':'当前会话'):
       providers[f.provider.value]+(f.model.value?' · '+f.model.value:'');
@@ -157,17 +160,24 @@ export function modelCenter({$,element,request}){
         ' · 推理强度 '+levelLabel(planner.effort.value);
     $('leadModelSource').textContent=source;
     const missing=new Set();
+    const allocation=new Map();
     const summary=controls.map((f,i)=>{
       const pi=i===0?direct.checked:i===1?piDevelopment():direct.checked&&piChecks.checked;
       const row=element('span');
       const unavailable=!pi&&linked(f)&&snapshot?.providers?.find(p=>p.id===f.provider.value)?.installed===false;
       if(unavailable)missing.add(providers[f.provider.value]);
-      row.append(element('small',['规划','开发','测试','评审'][i]),
+      const roleName=['规划','开发','测试','评审'][i];
+      const executor=pi?'Pi':linked(f)?providers[f.provider.value]:label(f);
+      if(!allocation.has(executor))allocation.set(executor,[]);
+      allocation.get(executor).push(roleName);
+      row.append(element('small',roleName),
         element('b',pi?'Pi · '+(piModel.value||'待选择'):label(f)));
       if(unavailable)row.append(element('small','未找到 CLI'));
       return row;
     });
     $('leadRoles').replaceChildren(...summary);
+    $('roleAllocation').textContent=Array.from(allocation,([executor,names])=>
+      names.join('、')+'由 '+executor+' 负责').join('。')+'。';
     $('leadHint').textContent=missing.size?[...missing].join('、')+' 未安装。可在下方更换对应角色，已有自动化用例仍可直接复跑。':
       '选择主 Agent 仅调整规划与问答。其他分工单独保存，新任务生效。';
     copy.hidden=direct.checked||migrating||!linked(planner)||!controls.slice(1).some(f=>snapshot?.modes?.[f.role]!=='unbound'&&

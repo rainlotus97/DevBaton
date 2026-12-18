@@ -74,6 +74,9 @@ async function openCenter(page, expected = loaded) {
   assert.equal(await ui(page,'developer.model').isVisible(),false);
   await ui(page,'advanced').click();
   await ui(page,'roles.title').waitFor();
+  const allocation=ui(page,'roles.allocation');
+  assert.ok(await allocation.isVisible());
+  for(const role of ['规划','开发','测试','评审'])assert.match(await allocation.innerText(),new RegExp(role));
 }
 
 async function choose(page, field, value) {
@@ -115,6 +118,7 @@ test('M-PERSIST: saved role settings survive a reload and project changes, reset
   const page = await newPage();
   await ui(page, 'developer.model').fill('pilot-small');
   await choose(page, 'qa.provider', 'claude');
+  assert.equal(await ui(page,'roles.allocation').innerText(),'规划、开发、评审由 Codex 负责。测试由 Claude 负责。');
   await choose(page, 'review.effort', 'medium');
   await ui(page, 'save').click();
   await status(page, saved);

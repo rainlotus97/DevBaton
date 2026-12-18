@@ -463,6 +463,8 @@ footer{justify-content:space-between;flex-wrap:wrap}
       </div>
     </section>
     <details id="modelsAdvanced"><summary data-testid="models.advanced">角色分工与备用模型</summary>
+    <h4 data-testid="models.roles.title" aria-describedby="roleAllocation">角色分工</h4>
+    <p class="modelNote" id="roleAllocation" data-testid="models.roles.allocation" data-public-description="true"></p>
     <div id="modelsProviders"></div>
     <details class="provider-guide"><summary data-i18n="dlg.loginHelp">登录与第三方接口</summary>
       <p>DSH 隔离任务使用 DEEPSEEK_API_KEY，限单文件开发和完整文本资料，无法续接。原生 Web 卡片不要求配置此执行器。</p>
@@ -474,7 +476,6 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <datalist id="catalog-agy-cli"></datalist>
     <datalist id="catalog-codex"></datalist>
     <datalist id="catalog-claude"><option value="opus"></option><option value="sonnet"></option><option value="haiku"></option></datalist>
-    <h4 data-testid="models.roles.title">角色分工</h4>
     <div id="modelsFields">
       <div class="modelRow modelHeader" aria-hidden="true"><span data-i18n="dlg.modelsRole">角色</span><span data-i18n="dlg.modelsAgent">执行器</span><span data-i18n="dlg.modelsModel">模型</span><span data-i18n="dlg.modelsEffort">推理强度</span></div>
       <div class="modelRow">
