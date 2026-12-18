@@ -47,7 +47,7 @@ async function pilot({ port = '4180', agent = 'demo', board = false, streamFixtu
     } : { [agent]: { provider: agent, role: 'developer' }, reviewer: { provider: agent, role: 'review' } },
     checks: {
       build: { command: ['node', '--check', 'host.cjs'] },
-      functional: { mode: 'web', origin: 'http://127.0.0.1:' + (Number(port) === 65535 ? 65534 : Number(port) + 1),
+      functional: { mode: 'web', origin: board?'http://127.0.0.1:0':'http://127.0.0.1:' + (Number(port) === 65535 ? 65534 : Number(port) + 1),
         start: ['node', 'host.cjs', '{port}'] }
     }
   };

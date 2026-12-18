@@ -454,8 +454,11 @@ footer{justify-content:space-between;flex-wrap:wrap}
         <button type="button" id="leadDetect" data-testid="models.pi.detect">重新检测</button>
         <small id="leadStatus" role="status"></small>
         <small>问题与所选资料发往对应服务并按其规则计费。使用 DSH 时可复用已导出的 DEEPSEEK_API_KEY。</small>
-        <label class="binding"><input type="checkbox" id="piDeveloper" data-testid="models.pi.developer"> 同一连接承担独立单文件开发</label>
-        <small id="piScope">仅发送已批准的单个源码文件（最多 12 KiB）和任务说明。依赖其他文件、返修或超限时暂停，需切换开发执行器。测试和评审仍独立。</small>
+        <label class="binding"><input type="checkbox" id="piDeveloper" data-testid="models.pi.developer"> 同一连接承担独立开发</label>
+        <label class="binding" hidden><input type="checkbox" id="piMulti" data-testid="models.pi.multi"> 允许发送同一任务内最多四个文件（合计 24 KiB）</label>
+        <small id="piScope">默认仅发送已批准的单个源码文件（最多 12 KiB）和任务说明。依赖其他文件、返修或超限时暂停，需切换开发执行器。</small>
+        <label class="binding"><input type="checkbox" id="piChecks" data-testid="models.pi.checks"> 使用 Pi 分别执行功能核验与独立评审</label>
+        <small>两个独立上下文。仅发送功能断言、相关变更和核验资料。图片保留在本机，缺少必要证据时暂停。</small>
       </div>
     </section>
     <details id="modelsAdvanced"><summary data-testid="models.advanced">角色分工与备用模型</summary>

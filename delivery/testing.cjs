@@ -178,6 +178,15 @@ async function webCases(spec, cases, context, artifacts) {
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
   requireThat(cases.length, 'No approved Web cases');
+  if(origin.port==='0'){
+    requireThat(spec.start?.some(arg=>arg.includes('{port}')),'动态端口需要 {port} 占位符');
+    const socket=require('node:net').createServer();
+    const ready=require('node:events').once(socket,'listening');
+    socket.listen(0,origin.hostname);
+    await ready;
+    origin.port=String(socket.address().port);
+    await new Promise(resolve=>socket.close(resolve));
+  }
   cases.forEach(validateWeb);
   context.signal.throwIfAborted();
   const reachable = () => fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(750) })
@@ -612,12 +621,13 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       if (includeQA && qaAgent && !verifyGate(request, checks, requested).length) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
         const functional=checks.find(c=>c.check==='functional')?.cases||[];
-        const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
+        const qaProvider=require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider;
+        const perCase=functional.length>0 && ['codex','agy-cli','pi'].includes(qaProvider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
         const {images,externalIndex,guidance}=qaScreenshots(functional,artifacts);
         const instructions = [
-          guidance,
+          qaProvider==='pi'?'Only audit functional controls. Screenshots stay local. Reject unsupported visual claims. Return only JSON {"cases":[{"id":"...","lastControl":"...","status":"PASS|FAIL","reason":"..."}],"status":"PASS|FAIL","summary":"...","caseId":null}.':guidance,
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),

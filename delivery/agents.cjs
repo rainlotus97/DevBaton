@@ -73,6 +73,8 @@ function validAgentReceipt(config, role, agent, row, assignments) {
     }
     if (row.check !== role || context.mode !== 'fresh' || context.resumed || context.resumeRequested ||
         row.sessionId !== undefined || context.sessionId !== undefined) return false;
+    if((spec.provider==='pi'||context.provider==='pi')&&
+      (spec.provider!=='pi'||context.provider!=='pi'||spec.model!==context.model||context.contextMode!=='packet'))return false;
     const log = artifactRef(row.log);
     if (role === 'qa') return log.type === 'test/qa-log' && typeof row.summary === 'string' && !!row.summary.trim() &&
       (row.cases === undefined || (Array.isArray(row.cases) && !row.cases.length));

@@ -35,7 +35,7 @@ export function useRoleModels(id:string, deps:WorkbenchViewDeps, initial?:Projec
     const entry=(run ? run.modelRoles : policy?.modelRoles)?.[role];
     if(!entry || run?.sessionMode || mode==='unbound' || (mode==='custom' && entry.binding!=='cli'))return '';
     const provider=names[entry.provider] || entry.provider;
-    if(entry.provider==='pi')return provider+' · '+entry.model+' · 单文件';
+    if(entry.provider==='pi')return provider+' · '+entry.model+(role==='developer'?(entry.multiFile?' · 多文件':' · 单文件'):' · 独立核验');
     return provider+' · '+(entry.model || bi('默认模型','CLI default'))+' · '+entry.effort;
   };
 }

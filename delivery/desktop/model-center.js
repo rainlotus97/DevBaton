@@ -119,7 +119,7 @@ export function modelCenter({$,element,request}){
   let project,snapshot,serial=0,saving=false;
   const direct=$('leadUsePi'),service=$('leadService'),piModel=$('leadModel'),detect=$('leadDetect');
   const useProject=$('leadUseProject');
-  const piDev=$('piDeveloper'),quick=$('leadQuick'),copy=$('leadCopy');
+  const multi=$('piMulti'),piChecks=$('piChecks'),piDev=$('piDeveloper'),quick=$('leadQuick'),copy=$('leadCopy');
   const planner=controls[0];
   const piDevelopment=()=>direct.checked&&piDev.checked;
   const linked=f=>snapshot?.modes?.[f.role]!=='unbound'&&(snapshot?.modes?.[f.role]!=='custom'||f.binding.checked);
@@ -141,7 +141,7 @@ export function modelCenter({$,element,request}){
     $('leadSummary').textContent=migrating?'请选择主 Agent':direct.checked?'内置 Pi · '+(piModel.value||'选择模型服务'):'当前主 Agent · '+label(planner);
     const missing=new Set();
     const summary=controls.map((f,i)=>{
-      const pi=i===0?direct.checked:i===1&&piDevelopment();
+      const pi=i===0?direct.checked:i===1?piDevelopment():direct.checked&&piChecks.checked;
       const row=element('span');
       const unavailable=!pi&&linked(f)&&snapshot?.providers?.find(p=>p.id===f.provider.value)?.installed===false;
       if(unavailable)missing.add(providers[f.provider.value]);
@@ -308,6 +308,8 @@ export function modelCenter({$,element,request}){
     $('leadMigration').hidden=!snapshot.needsLeadChoice;
     useProject.checked=false;
     direct.checked=!!lead;
+    multi.checked=!!lead&&!!snapshot.piMulti;
+    piChecks.checked=!!lead&&!!snapshot.piChecks;
     piDev.checked=!!lead&&!!snapshot.piDeveloper;
     piProviders=[];
     service.value=lead?.provider||'deepseek';
@@ -334,7 +336,7 @@ export function modelCenter({$,element,request}){
     }]));
   }
   function dirty(){
-    return !!snapshot&&(piDevelopment()!==!!snapshot.piDeveloper||snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
+    return !!snapshot&&((piDevelopment()&&multi.checked)!==!!snapshot.piMulti||(direct.checked&&piChecks.checked)!==!!snapshot.piChecks||piDevelopment()!==!!snapshot.piDeveloper||snapshot.needsLeadChoice&&useProject.checked||JSON.stringify(read())!==JSON.stringify(snapshot.roles)||
       JSON.stringify(connection())!==JSON.stringify(snapshot.piLead||null));
   }
   function lock(busy){
@@ -346,6 +348,10 @@ export function modelCenter({$,element,request}){
     $('leadConnection').hidden=!direct.checked;
     for(const input of [direct,piModel,service,detect])input.disabled=disabled;
     useProject.disabled=disabled;
+    piChecks.parentNode.hidden=['qa','review'].some(role=>snapshot?.modes?.[role]==='unbound');
+    piChecks.disabled=disabled||piChecks.parentNode.hidden;
+    multi.parentNode.hidden=!piDevelopment();
+    multi.disabled=disabled||!piDevelopment();
     piDev.disabled=disabled||snapshot?.modes?.developer==='unbound';
     piDev.parentNode.hidden=snapshot?.modes?.developer==='unbound';
     $('piScope').hidden=piDev.parentNode.hidden;
@@ -354,7 +360,7 @@ export function modelCenter({$,element,request}){
     for(const field of controls){
       const {provider,model,effort,binding,detail,role}=field;
       const mode=snapshot?.modes?.[role];
-      const usingPi=role==='planner'&&direct.checked||role==='developer'&&piDevelopment();
+      const usingPi=role==='planner'&&direct.checked||role==='developer'&&piDevelopment()||['qa','review'].includes(role)&&direct.checked&&piChecks.checked;
       field.hint.hidden=usingPi;
       field.provider.closest('.modelRow').hidden=usingPi;
       binding.parentNode.hidden=usingPi||mode!=='custom';
@@ -400,6 +406,8 @@ export function modelCenter({$,element,request}){
     // Role edits alone must never migrate a local-only model to a remote provider.
     if(write&&(direct.checked||snapshot.piLead||(snapshot.needsLeadChoice&&useProject.checked))){
       payload.piLead=connection();
+      if(piChecks.checked||snapshot.piChecks)payload.piChecks=direct.checked&&piChecks.checked;
+      if(multi.checked||snapshot.piMulti)payload.piMulti=piDevelopment()&&multi.checked;
       payload.piDeveloper=piDevelopment();
     }
     lock(true);

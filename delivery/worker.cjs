@@ -131,7 +131,17 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
     return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
   }
-  requireThat(options.provider!=='pi','Pi 仅允许受限的单文件开发');
+  if(options.provider==='pi'){
+    requireThat(packetOnly&&readOnly&&['qa','review'].includes(role)&&mode==='fresh'&&!sessionId&&schema&&
+      Buffer.byteLength(prompt)<=131072&&!/-----BEGIN .*PRIVATE KEY|(?:api[_-]?key|password|secret|access[_-]?token)\s*[:=]\s*["']?[^\s"']{8}/i.test(prompt),
+      'Pi 独立核验需完整、脱敏、可内联的文本证据。请改用可读取工件的独立执行器。');
+    const [provider,id]=model.split('/');
+    const result=await require('./lead-agent.cjs').run({provider,model:id},prompt,{audit:role,signal});
+    result.message=result.message.trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
+    result.context.agent=profile;
+    result.log=JSON.stringify({role,model,answer:result.message});
+    return result;
+  }
   const command = options.provider === 'agy-cli' ? 'agy' : options.command || options.provider;
   const common = options.args || [];
   // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
@@ -346,11 +356,11 @@ function worker(config, stateDir, artifacts) {
         !request.sourceContext?.references?.length && !request.sourceContext?.dependencies?.length &&
         !request.sourceContext?.partial && !request.task.readPaths?.length && !request.failure && !prompt.includes('"details":') &&
         Buffer.byteLength(config.projectRules||'')<=4096 &&
-        await compactEdit.prepare(directory,checkpoint.inputSha,request.task,signal);
+        await (embedded&&options.multiFile?compactEdit.prepareGroup:compactEdit.prepare)(directory,checkpoint.inputSha,request.task,signal);
       if(embedded){
         if(!edit||dependencies.length|| (await changedFiles(directory,checkpoint.inputSha,signal)).length){
           return {status:'REVIEW',code:'PI_SCOPE',agent:provider,
-            message:'Pi 仅处理独立的单个已跟踪源码文件（最多 12 KiB）。当前任务需要常规开发执行器，未发送源码。'};
+            message:'任务超出 Pi 已授权的文件或上下文范围。请核对多文件设置或切换执行器，未发送源码。'};
         }
         const [service,model]=options.model.split('/');
         try{
@@ -379,7 +389,7 @@ function worker(config, stateDir, artifacts) {
           } catch {
             signal.throwIfAborted();
             return {status:'REVIEW',code:'EDIT_NOT_APPLIED',agent:provider,context:result.context,
-              message:'单文件修改无法安全应用。请核对工作区与修改范围，再用常规开发会话接手。',
+              message:'修改无法安全应用。请核对工作区与修改范围，再用常规开发会话接手。',
               log:artifacts.put('development/log',Buffer.from(result.log))};
           }
         }

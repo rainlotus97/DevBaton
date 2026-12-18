@@ -432,7 +432,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   }
   function evidenceGaps(run, checks, componentOnly=false) {
     const gaps = verifyGate(common(run), run.evidence, checks);
-    for (const role of independentGaps(config, checks, run.evidence, run, run.agentRoles)) {
+    for (const role of independentGaps({...config,modelRoles:run.modelRoles}, checks, run.evidence, run, run.agentRoles)) {
       if (!gaps.includes(role)) gaps.push(role);
     }
     if (!componentOnly && run.requiredChecks.includes('review')) gaps.push(...baselineGaps(run));

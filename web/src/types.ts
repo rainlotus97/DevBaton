@@ -54,7 +54,7 @@ export interface ProjectPolicy {
 }
 
 export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
-  provider:string; model:string; effort:string; binding?:'cli';
+  provider:string; model:string; effort:string; binding?:'cli'; multiFile?:boolean;
 }>>;
 export interface ProjectInfo {
   piLeadModel?:string;

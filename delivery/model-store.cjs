@@ -31,12 +31,14 @@ function read(file,defaults){
   // Never convert an earlier loopback-only choice into a network destination.
   // Keep the file untouched until the operator selects a replacement.
   if(data.localLead)return {version:data.version,roles:validateRoles(data.roles),needsLeadChoice:true};
-  return {version:data.version,roles:validateRoles(data.roles),...(data.piLead&&data.piDeveloper===true&&{piDeveloper:true}),...(data.piLead && {piLead:require('./lead-agent.cjs').validate(data.piLead)})};
+  return {version:data.version,roles:validateRoles(data.roles),...(data.piLead&&data.piDeveloper&&data.piMulti===true&&{piMulti:true}),...(data.piLead&&data.piChecks===true&&{piChecks:true}),...(data.piLead&&data.piDeveloper===true&&{piDeveloper:true}),...(data.piLead && {piLead:require('./lead-agent.cjs').validate(data.piLead)})};
 }
 // Keep CLI preferences intact when switching back. Freeze the effective model at approval.
-function effective({roles,piLead,piDeveloper}){
-  if(!piDeveloper||!piLead)return roles;
-  return {...roles,developer:{provider:'pi',model:piLead.provider+'/'+piLead.model,effort:'medium',binding:'cli'}};
+function effective({roles,piLead,piDeveloper,piChecks,piMulti}){
+  if(!piLead)return roles;
+  const model=piLead.provider+'/'+piLead.model;
+  const embedded=()=>({provider:'pi',model,effort:'medium',binding:'cli'});
+  return {...roles,...(piDeveloper&&{developer:{...embedded(),...(piMulti&&{multiFile:true})}}),...(piChecks&&{qa:{...embedded(),readOnly:true},review:{...embedded(),readOnly:true}})};
 }
 function snapshot(config){
   const file=policyPath(config);
@@ -47,17 +49,19 @@ function piLead(config){
   const policy=file&&read(file);
   return policy?.needsLeadChoice?{needsChoice:true}:policy?.piLead;
 }
-function save(file,version,roles,piLead,piDeveloper){
+function save(file,version,roles,piLead,piDeveloper,piChecks,piMulti){
   requireThat(file,'当前项目未开启模型管理');
   const normalized=validateRoles(roles);
   const latest=read(file);
   requireThat(latest.version===version,'配置已更新，请重新加载后再保存。');
   requireThat(!latest.needsLeadChoice||piLead!==undefined,'旧版主 Agent 已停用，请明确选择内置 Pi 或项目执行器');
   const lead=piLead===undefined?latest.piLead:require('./lead-agent.cjs').validate(piLead);
-  requireThat(normalized.developer.provider!=='pi','请通过主 Agent 连接启用 Pi 开发');
+  requireThat(Object.values(normalized).every(r=>r.provider!=='pi'),'请通过主 Agent 连接启用 Pi 开发');
   requireThat(piDeveloper===undefined||typeof piDeveloper==='boolean','请确认开发角色');
+  requireThat(piChecks===undefined||typeof piChecks==='boolean','请确认独立检查角色');
+  requireThat(piMulti===undefined||typeof piMulti==='boolean','请确认多文件范围');
   const usePi=piDeveloper??latest.piDeveloper;
-  const data={version:randomUUID(),roles:normalized,...(lead&&{piLead:lead}),...(lead&&usePi&&{piDeveloper:true})};
+  const data={version:randomUUID(),roles:normalized,...(lead&&{piLead:lead}),...(lead&&usePi&&{piDeveloper:true,...((piMulti??latest.piMulti)&&{piMulti:true})}),...(lead&&(piChecks??latest.piChecks)&&{piChecks:true})};
   writeAtomic(file,JSON.stringify(data,null,2)+'\n');
   return data;
 }
@@ -93,11 +97,11 @@ async function modelCenter(registry,input){
     requireThat(project.info.modelPolicyFile,'当前项目未开启模型管理');
     return require('./model-catalog.cjs').catalog(input.provider);
   }
-  requireThat(typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','version','roles','piLead','piDeveloper'].includes(k)),'请检查项目和模型参数');
+  requireThat(typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','version','roles','piLead','piDeveloper','piChecks','piMulti'].includes(k)),'请检查项目和模型参数');
   const project=await registry.resolve(projectId);
   const file=project.info.modelPolicyFile;
   // Single desktop writer. Compare-and-swap synchronously before yielding.
-  const data=roles!==undefined||version!==undefined?save(file,version,roles,input.piLead,input.piDeveloper):read(file,project.info.modelDefaults);
+  const data=roles!==undefined||version!==undefined?save(file,version,roles,input.piLead,input.piDeveloper,input.piChecks,input.piMulti):read(file,project.info.modelDefaults);
   const modes=project.info.modelDefaults?.modes||{};
   return {...data,editable:!!file,providers:await installed(),modes};
 }
