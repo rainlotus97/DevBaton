@@ -146,6 +146,16 @@ export function modelCenter({$,element,request}){
       providers[f.provider.value]+(f.model.value?' · '+f.model.value:'');
     const migrating=snapshot?.needsLeadChoice&&!direct.checked&&!useProject.checked;
     $('leadSummary').textContent=migrating?'请选择主 Agent':direct.checked?'内置 Pi · '+(piModel.value||'选择模型服务'):'当前主 Agent · '+label(planner);
+    // Only describe the selection mode and public catalog labels. Free-form
+    // model identifiers stay in the heading, outside exported help text.
+    const provider=providers[planner.provider.value];
+    const source=migrating?'尚未选择模型来源':direct.checked?
+      (piModel.value?'主模型由 Pi 使用所选服务提供':'请先选择 Pi 模型'):
+      !linked(planner)?(snapshot?.modes?.planner==='custom'?'主模型由项目接力配置决定':'主模型沿用当前会话'):
+      (planner.model.value.trim()?'主模型已指定，名称见上方':planner.provider.value==='dsh'?
+        '主模型 · deepseek-flash':'主模型 · 沿用 '+provider+' CLI 默认模型')+
+        ' · 推理强度 '+levelLabel(planner.effort.value);
+    $('leadModelSource').textContent=source;
     const missing=new Set();
     const summary=controls.map((f,i)=>{
       const pi=i===0?direct.checked:i===1?piDevelopment():direct.checked&&piChecks.checked;

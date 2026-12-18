@@ -436,7 +436,8 @@ footer{justify-content:space-between;flex-wrap:wrap}
       <b>主 Agent</b>
       <small>负责项目问答与需求规划。已安装的 CLI 可沿用本机登录，无需再配置 Pi。</small>
       <div id="leadQuick" aria-label="沿用本机 CLI"></div>
-      <strong id="leadSummary" data-testid="models.summary"></strong>
+      <strong id="leadSummary" data-testid="models.summary" aria-describedby="leadModelSource"></strong>
+      <span id="leadModelSource" data-testid="models.source" data-public-description="true"></span>
       <button id="leadCopy" type="button" class="subtle" data-testid="models.reuse">开发、测试和评审沿用此 CLI 与模型</button>
       <div id="leadRoles" data-testid="models.resolved"></div>
       <small id="leadHint" role="status"></small>

@@ -61,6 +61,14 @@ async function openCenter(page, expected = loaded) {
   await status(page, expected);
   if(expected===loaded){
     await ui(page,'summary').waitFor();
+    assert.equal(await ui(page,'summary').getAttribute('aria-describedby'),'leadModelSource');
+    const source=ui(page,'source');
+    assert.ok(await source.isVisible());
+    assert.match(await source.innerText(),/模型/);
+    if((await ui(page,'summary').innerText())==='当前主 Agent · Codex'&&
+      (await ui(page,'planner.model').inputValue())===''){
+      assert.match(await source.innerText(),/沿用 Codex CLI 默认模型 · 推理强度/);
+    }
     assert.match(await ui(page,'summary').innerText(),/当前主 Agent · |内置 Pi · /);
   }
   assert.equal(await ui(page,'developer.model').isVisible(),false);
