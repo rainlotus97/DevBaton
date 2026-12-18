@@ -286,7 +286,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               <button type="button" className={canPlan?'':'primary'} disabled={submitting} onClick={()=>handleCreate()}>
                 {savedId?'打开已保存的讨论':bi('保存资料并开始讨论', 'Save & Start Brief')}
               </button>
-              {!savedId&&canPlan&&agent==='devbaton-local'&&<button type="button" data-testid="planner.clarify" disabled={submitting}
+              {!savedId&&canPlan&&agent==='devbaton-pi'&&<button type="button" data-testid="planner.clarify" disabled={submitting}
                 onClick={()=>handleCreate(true,true)}>先澄清需求</button>}
               {!savedId&&canPlan&&agent&&<button type="button" data-testid="planner.create" disabled={submitting}
                 className="primary" onClick={()=>handleCreate(true)}>保存并请主 Agent 规划</button>}
@@ -526,12 +526,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
                 <p>主 Agent 会核对已选资料，梳理业务边界、源码范围和测试场景。确认方案后再派发开发任务。</p>
               </div>}
               {brief.messages?.map((m,i)=><article key={i} className={'db-turn '+m.role}>
-                <small>{m.role==='user'?'你':m.role==='system'?'系统':m.agent==='devbaton-local'?'主 Agent · 本机直连':m.agent||'主 Agent'}
+                <small>{m.role==='user'?'你':m.role==='system'?'系统':m.agent==='devbaton-pi'?'主 Agent · 内置 Pi':m.agent||'主 Agent'}
                   {m.usage?.tokens&&' · '+(m.usage.tokens.input+m.usage.tokens.output).toLocaleString()+' Token'}</small>
                 <Activity tools={m.tools}/><div>{m.text}</div>
               </article>)}
               {busy&&<article className="db-turn" data-testid="planner.running">
-                <small role="status"><span className="db-live-dot"/> {brief.busy==='devbaton-local'?'本机直连':brief.busy} · {stream.live?'正在分析':'正在同步'}</small>
+                <small role="status"><span className="db-live-dot"/> {brief.busy==='devbaton-pi'?'内置 Pi':brief.busy} · {stream.live?'正在分析':'正在同步'}</small>
                 {stream.feed.version===brief.version&&<><Activity active tools={stream.feed.tools}/><div>{stream.feed.text}</div></>}
               </article>}
               {brief.error&&<aside role="alert" className="asset-warn"><Activity tools={brief.errorTools}/>{brief.error}</aside>}
@@ -559,7 +559,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             {busy?<button disabled={submitting} data-testid="planner.stop" onClick={stop}>停止规划</button>:canPlan&&<>
               {available.length>1?<select aria-label="主 Agent" value={agent} onChange={e=>choose(e.target.value)}>
                 {available.map(a=><option key={a}>{a}</option>)}</select>:<small className="wb-sub">{model||agent||'请配置主 Agent'}</small>}
-              {agent==='devbaton-local'&&<button type="button" data-testid="planner.clarify" disabled={submitting}
+              {agent==='devbaton-pi'&&<button type="button" data-testid="planner.clarify" disabled={submitting}
                 onClick={()=>handleSaveReply(true,true)}>只澄清需求</button>}
               <button type="button" data-testid="planner.send" disabled={submitting||!agent}
                 className={brief.proposed?'':'primary'} onClick={()=>handleSaveReply(true)}>
@@ -575,7 +575,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             }}>打开已采纳草案 →</button>}
           </div>
           {riskBlocked&&<small role="alert">已声明的业务风险仍缺验证，请补充提案中的用例后再采纳。</small>}
-          {canPlan&&<small className="wb-sub">⌘ / Ctrl + Enter 发送 · 使用本机模型额度 · 只读规划，不会开工</small>}
+          {canPlan&&<small className="wb-sub">⌘ / Ctrl + Enter 发送 · 使用所选服务额度 · 只读规划，不会开工</small>}
           {status && <small className="wb-sub">{status}</small>}
         </div>
       </section>

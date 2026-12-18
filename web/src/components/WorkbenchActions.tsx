@@ -114,7 +114,7 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     catch(e){setError(String(e))}
   }
   const model=useRoleModels(project.id,deps)('planner');
-  const direct=model.startsWith('本机直连');
+  const direct=model.startsWith('内置 Pi');
   useEffect(()=>{
     const el=log.current;
     if(follow.current&&el)el.scrollTop=el.scrollHeight;
@@ -170,13 +170,13 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
         {history.length>0&&<button type="button" className="subtle" disabled={busy} onClick={()=>{setHistory([]);setAnswer(undefined)}}>新话题</button>}
         {deps.openModels&&<button type="button" className="subtle" disabled={busy} onClick={()=>{close();deps.openModels?.()}}>模型设置</button>}
       </div>
-      {!history.length&&!busy&&<small>{direct?'通过本机模型服务回答，无需 Agent CLI。':'可以在模型设置中直连本机模型，无需 Agent CLI。当前执行器可能加载额外上下文。'}</small>}
+      {!history.length&&!busy&&<small>{direct?'Pi 可按需查询本项目任务，不会代你启动或验收。':'模型设置中可启用内置 Pi，无需安装 Agent CLI。'}</small>}
       {(!!history.length||busy)&&<div ref={log} className="db-assistant-log" role="log"
         onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<44}}>
         {history.map(({question:q,result:r},i)=><React.Fragment key={i}>
           <article className="db-turn user">{q}</article>
           <article className="db-turn" data-testid="assistant.answer">
-            <small>{r.provider==='local'?'本机直连':r.provider} · {r.model||'默认模型'}</small>
+            <small>{r.provider==='pi'?'内置 Pi':r.provider} · {r.model||'默认模型'}</small>
             <Activity tools={r.tools}/><div>{r.answer}</div>
             <details className="db-assistant-usage"><summary>{r.tokens?(r.tokens.input+r.tokens.output).toLocaleString()+' Token':'用量未上报'}</summary>
               {r.tokens&&<small>输入 {r.tokens.input.toLocaleString()}（含缓存读取 {(r.tokens.cacheRead??0).toLocaleString()}） · 输出 {r.tokens.output.toLocaleString()}

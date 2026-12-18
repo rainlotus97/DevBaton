@@ -8,59 +8,43 @@ const {pilot}=require('../delivery/examples/local-pilot.cjs');
 const {bridge}=require('../delivery/desktop.cjs');
 const {launchBrowser}=require('../packages/verifier/playwright-collector');
 const lead=require('../delivery/lead-agent.cjs');
-async function serve(t,reply){
-  const server=http.createServer(async(req,res)=>{
-    if(req.url==='/v1/models')return res.end(JSON.stringify({data:[{id:'local-test'}]}));
-    assert.equal(req.url,'/v1/chat/completions');
-    let body='';
-    for await(const data of req)body+=data;
-    const next=reply(JSON.parse(body));
-    res.writeHead(200,{'Content-Type':'text/event-stream'});
-    if(!next)return res.flushHeaders();
-    for(const content of next)res.write('data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
-    res.end('data: {"choices":[],"usage":{"prompt_tokens":30,"completion_tokens":6}}\n\ndata: [DONE]\n\n');
-  }).listen(0,'127.0.0.1');
-  await once(server,'listening');
-  t.after(()=>{server.closeAllConnections();server.close()});
-  return server.address().port;
-}
-
-test('native lead only reads selected files, limits tool rounds and propagates cancellation',async t=>{
+test('Pi can read only selected material and cannot specify its own service endpoint',t=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'lead-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   fs.writeFileSync(path.join(dir,'cases-1.json'),'case-body');
-  let mode='allowed';
-  const port=await serve(t,({messages})=>{
-    if(mode==='hang')return null;
-    if(mode==='escape')return ['{"read":"../secret"}'];
-    if(mode==='repeat'||messages.length===2)return ['{"read":"cases-1.json"}'];
-    assert.match(messages.at(-1).content,/case-body/);
-    return ['{"message":"完成','核对","openQuestions":[]}'];
-  });
-  const events=[];
-  const run=signal=>lead.run({port,model:'local-test'},'test',{dir,signal,onEvent:e=>events.push(e)});
-  const result=await run();
-  assert.equal(result.context.tokens.input,60);
-  assert.equal(events.map(e=>e.text).join(''),'完成核对');
-  assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','done']);
-  mode='escape';await assert.rejects(run(),/已选资料/);
-  mode='repeat';await assert.rejects(run(),/读取上限/);
-  mode='hang';await assert.rejects(run(AbortSignal.timeout(100)));
-  await assert.rejects(lead.catalog('11434@elsewhere'),/端口/);
+  const read=lead.materials(dir);
+  assert.equal(read({file:'cases-1.json'}).part,'case-body');
+  assert.throws(()=>read({file:'../secret'}),/已选资料/);
+  assert.throws(()=>read({file:'cases-1.json'}),/读取上限/);
+  assert.throws(()=>lead.validate({provider:'localhost',model:'xyz'}),/Pi/);
+  const expected={provider:'deepseek',model:'deepseek-flash'};
+  assert.deepEqual(lead.validate({...expected,apiKey:'fake',baseUrl:'http://elsewhere'}),expected);
 });
 
-test('project model settings, direct assistant follow-up and read-only planning work without an agent CLI',{timeout:150000},async t=>{
-  const live=process.env.DEVBATON_TEST_LOCAL_PORT;
-  const target=live?Number(live):await serve(t,({messages,response_format})=>{
-    const content=messages.at(-1).content;
-    if(content.includes('一个最需要澄清'))return ['请补充版本要求'];
-    if(response_format)return ['{"message":"请补充版本要求"}'];
-    if(content.includes('再确认')){
-      assert.match(content,/recentConversation/);
-      assert.equal(JSON.parse(content.split('\n').at(-1)).recentConversation.at(-1).length,2000);
-    }else return ['回复'.repeat(1500)];
-    return ['固定脚本','无需模型。'];
-  });
+test('Pi settings stay project scoped, no silent CLI fallback or saved keys',async t=>{
+  const state=fs.mkdtempSync(path.join(os.tmpdir(),'lead-policy-'));
+  t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+  const api=require('../delivery/model-store.cjs');
+  const config={state,modelCenter:true};
+  const file=api.policyPath(config);
+  const registry={resolve:async()=>({info:{modelPolicyFile:file}})};
+  const connection={provider:'deepseek',model:'deepseek-flash'};
+  const saved=await api.modelCenter(registry,{projectId:'demo',version:'initial',
+    roles:api.snapshot(config),piLead:{...connection,apiKey:'fake-secret'}});
+  assert.deepEqual(api.piLead(config),connection);
+  assert.doesNotMatch(fs.readFileSync(file,'utf8'),/fake-secret/);
+  assert.equal(api.piLead({...config,state:path.join(state,'other')}),undefined);
+  const key=process.env.DEEPSEEK_API_KEY;
+  delete process.env.DEEPSEEK_API_KEY;
+  try{await assert.rejects(lead.run(connection,'sample'),/DEEPSEEK_API_KEY/)}
+  finally{if(key!==undefined)process.env.DEEPSEEK_API_KEY=key}
+  await api.modelCenter(registry,{projectId:'demo',version:saved.version,roles:saved.roles,piLead:null});
+  assert.equal(api.piLead(config),undefined);
+});
+
+test('Pi reads board, answers follow-up and clarifies in browser without an agent CLI',
+  {timeout:210000,skip:process.env.DEVBATON_TEST_PI!=='1'},async t=>{
+  const live=true;
   const socket=http.createServer().listen(0,'127.0.0.1');
   await once(socket,'listening');
   const port=socket.address().port;
@@ -90,26 +74,26 @@ test('project model settings, direct assistant follow-up and read-only planning 
   await page.goto(url+'&view=home');
   await ui('workspace.more').click();
   await ui('models.open').click();
-  await ui('models.local.enable').check();
-  await ui('models.local.port').fill(String(target));
-  await ui('models.local.detect').click();
-  await page.locator('#leadStatus').filter({hasText:'发现'}).waitFor();
-  await capture('local-settings');
+  await ui('models.pi.enable').check();
+  await page.locator('#leadStatus').filter({hasText:'已检测到 DEEPSEEK_API_KEY'}).waitFor({timeout:10000});
+  assert.equal(await page.locator('#leadModel').inputValue(),'deepseek-flash');
+  await capture('pi-settings');
   await ui('models.save').click();
   await ui('models.status').filter({hasText:'已保存'}).waitFor();
   await ui('models.cancel').click();
-  assert.deepEqual((await call('list_briefs')).planners,['devbaton-local']);
+  assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
   await ui('assistant.open').click();
-  for(const [n,prompt] of ['固定脚本复跑需要调用模型吗？','再确认一下，固定脚本需要模型吗？'].entries()){
+  for(const [n,prompt] of ['请查询任务看板，当前有能直接启动的任务吗？','那固定脚本复跑需要调用模型吗？'].entries()){
     await ui('assistant.question').fill(prompt);
     await ui('assistant.ask').click();
     const row=ui('assistant.answer').nth(n);
     await row.waitFor({timeout:65000});
-    assert.match(await row.innerText(),/本机直连/);
-    if(live)console.log(await row.innerText());
+    assert.match(await row.innerText(),/内置 Pi/);
+    if(!n)assert.match(await row.textContent(),/查询任务看板/);
+    console.log(await row.innerText());
   }
-  await page.locator('.db-assistant-head label').filter({hasText:'本机直连'}).waitFor();
-  await capture('local-assistant');
+  await page.locator('.db-assistant-head label').filter({hasText:'内置 Pi'}).waitFor();
+  await capture('pi-assistant');
   await page.goto(url+'&view=plan');
   await page.getByRole('button',{name:/新需求讨论/}).click();
   await page.getByPlaceholder(/描述需要解决/).fill('需要补充设备告警功能，不同版本的设备支持不同类型。');
@@ -117,15 +101,8 @@ test('project model settings, direct assistant follow-up and read-only planning 
   await ui('planner.send').waitFor({timeout:70000});
   const brief=await call('get_brief',{briefId:(await call('list_briefs')).briefs[0].id});
   if(live)console.log(brief.error,JSON.stringify(brief.messages.at(-1)??null).slice(0,350));
-  await capture('local-brief');
-  assert.equal(brief.messages.at(-1).usage.provider,'local');
+  await capture('pi-brief');
+  assert.equal(brief.messages.at(-1).usage.provider,'pi');
   assert.equal(brief.proposed,false);
-  if(!live){
-    await ui('planner.send').click();
-    await page.getByText('请补充版本要求',{exact:true}).waitFor();
-    const updated=await call('get_brief',{briefId:brief.briefId});
-    assert.equal(updated.messages.at(-1).usage.provider,'local');
-    assert.equal(updated.proposed,false);
-  }
   assert.equal((await call('list_runs')).runs.length,0);
 });

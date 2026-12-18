@@ -28,23 +28,23 @@ function read(file,defaults){
   if(!file||!fs.existsSync(file))return {version:'initial',roles:defaults||defaultRoles()};
   const data=JSON.parse(fs.readFileSync(file,'utf8'));
   requireThat(typeof data.version==='string'&&data.version,'模型配置版本无效');
-  return {version:data.version,roles:validateRoles(data.roles),...(data.localLead && {localLead:require('./lead-agent.cjs').validate(data.localLead)})};
+  return {version:data.version,roles:validateRoles(data.roles),...(data.piLead && {piLead:require('./lead-agent.cjs').validate(data.piLead)})};
 }
 function snapshot(config){
   const file=policyPath(config);
   return file?read(file,initialRoles(config)).roles:undefined;
 }
-function localLead(config){
+function piLead(config){
   const file=policyPath(config);
-  return file&&read(file).localLead;
+  return file&&read(file).piLead;
 }
-function save(file,version,roles,localLead){
+function save(file,version,roles,piLead){
   requireThat(file,'当前项目未开启模型管理');
   const normalized=validateRoles(roles);
   const latest=read(file);
   requireThat(latest.version===version,'配置已更新，请重新加载后再保存。');
-  const lead=localLead===undefined?latest.localLead:require('./lead-agent.cjs').validate(localLead);
-  const data={version:randomUUID(),roles:normalized,...(lead&&{localLead:lead})};
+  const lead=piLead===undefined?latest.piLead:require('./lead-agent.cjs').validate(piLead);
+  const data={version:randomUUID(),roles:normalized,...(lead&&{piLead:lead})};
   writeAtomic(file,JSON.stringify(data,null,2)+'\n');
   return data;
 }
@@ -70,22 +70,22 @@ function installed(){
 }
 async function modelCenter(registry,input){
   const {projectId,version,roles}=input;
-  if(input.localCatalog===true&&typeof projectId==='string'){
+  if(input.piCatalog===true&&typeof projectId==='string'){
     const project=await registry.resolve(projectId);
     requireThat(project.info.modelPolicyFile,'当前项目未开启模型管理');
-    return require('./lead-agent.cjs').catalog(input.port);
+    return require('./lead-agent.cjs').catalog();
   }
   if(input.catalog===true&&typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','catalog','provider'].includes(k))){
     const project=await registry.resolve(projectId);
     requireThat(project.info.modelPolicyFile,'当前项目未开启模型管理');
     return require('./model-catalog.cjs').catalog(input.provider);
   }
-  requireThat(typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','version','roles','localLead'].includes(k)),'请检查项目和模型参数');
+  requireThat(typeof projectId==='string'&&Object.keys(input).every(k=>['projectId','version','roles','piLead'].includes(k)),'请检查项目和模型参数');
   const project=await registry.resolve(projectId);
   const file=project.info.modelPolicyFile;
   // Single desktop writer. Compare-and-swap synchronously before yielding.
-  const data=roles!==undefined||version!==undefined?save(file,version,roles,input.localLead):read(file,project.info.modelDefaults);
+  const data=roles!==undefined||version!==undefined?save(file,version,roles,input.piLead):read(file,project.info.modelDefaults);
   const modes=project.info.modelDefaults?.modes||{};
   return {...data,editable:!!file,providers:await installed(),modes};
 }
-module.exports={localLead,initialRoles,read,snapshot,policyPath,modelCenter};
+module.exports={piLead,initialRoles,read,snapshot,policyPath,modelCenter};

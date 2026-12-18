@@ -1199,7 +1199,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         testChecks, checkModes, caseChecks, nativeCaseChecks,
         hasExampleTasks: !!tools.example_tasks, isOpenHarmonyPilot: config.openHarmonyPilot === true,
         arkuiDevice: config.arkui?.device === 'unconfigured' ? '' : config.arkui?.device,
-        hasTestIds: !!config.testIds, hasPlanning: true, localLeadModel:require('./model-store.cjs').localLead(config)?.model, plannerAgent:config.planningAgent||info.modelRoles?.planner?.provider, workspaceKey:workspaceKey(config),
+        hasTestIds: !!config.testIds, hasPlanning: true, piLeadModel:require('./model-store.cjs').piLead(config)?.model, plannerAgent:config.planningAgent||info.modelRoles?.planner?.provider, workspaceKey:workspaceKey(config),
         resumeAgents: agentChoices('developer').filter(name => supportsResume(config.agents[name])),
         developmentAgents: agentChoices('developer'), qaAgents: agentChoices('qa'), reviewAgents: agentChoices('review'),
         git:gitInfo, baseSha:gitInfo?.baseSha };

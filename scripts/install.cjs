@@ -17,7 +17,7 @@ function prepare(dir=root, run=spawnSync, platform=process.platform){
   if(ready && fs.existsSync(stamp) && fs.readFileSync(stamp,'utf8')===hash)return 'ready';
   // Preserve an existing developer installation. Do not delete node_modules.
   const args=[...(fs.existsSync(modules)?['install','--no-save']:['ci']),
-    '--include=dev','--prefer-offline','--no-audit','--no-fund'];
+    ...(manifest.name==='devbaton-pi-runtime'?['--ignore-scripts']:[]),'--include=dev','--prefer-offline','--no-audit','--no-fund'];
   const win=platform==='win32';
   const result=run(win?'cmd.exe':'npm',win?['/d','/s','/c','npm.cmd '+args.join(' ')]:args,
     {cwd:dir,stdio:'inherit',windowsHide:true});
@@ -31,6 +31,8 @@ async function install(){
   if(args.some(a=>!['--no-open','--no-codex'].includes(a)))throw Error('可选参数 --no-open --no-codex');
   console.log('准备本机依赖…');
   prepare();
+  try{prepare(path.join(root,'delivery','pi'))}
+  catch{console.warn('Pi 依赖未安装。仍可使用本地规则、桌面协同或已有 CLI。')}
   const service=require('../delivery/desktop/service.cjs');
   const file=service.activeRegistry()||process.env.UIFORGE_PROJECTS||require('../delivery/desktop/projects.cjs').defaultFile;
   const cli=path.join(root,'delivery/desktop.cjs');

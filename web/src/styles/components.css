@@ -1240,7 +1240,7 @@ dialog.db-replay[open] {
 .db-guide-actions [aria-pressed=true] {background:var(--db-blue-bg);color:var(--db-blue-fg);border-color:var(--db-blue-border)}
 .db-guide,.db-ask {margin-top:16px;padding:18px}
 .db-guide p {margin:0;line-height:1.65;white-space:pre-wrap}
-.db-ask {border-top:1px solid var(--line);padding:16px 0 0}
+.db-ask {border:1px solid var(--line);border-radius:16px;padding:16px;grid-template-columns:minmax(0,1fr)}
 .db-ask textarea {width:100%;resize:vertical}
 .db-ask .db-guide-actions {justify-content:space-between}
 @media(max-width:760px){.db-task-lanes {grid-template-columns:1fr}}

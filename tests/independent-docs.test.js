@@ -180,3 +180,41 @@ test('[public] Recovery requires a failure before retry and success, visual QA r
   assert.deepEqual(qaFrames([{id:'x',expected:'与设计稿一致',frames}],'images'),[{id:'x',png:[sha256]}]);
   assert.deepEqual(qaFrames([{id:'x',frames:[]}],'images'),[]);
 });
+
+test('[public] Long assistant replies allow a follow-up without losing the current question and reported usage',async t=>{
+  const db=new (require('node:sqlite').DatabaseSync)(':memory:');
+  t.after(()=>db.close());
+  const modelRoles=require('../delivery/model-policy.cjs').defaultRoles();
+  const ask=require('../delivery/workbench.cjs').assistant({modelRoles},db);
+  const calls=t.mock.method(require('../delivery/worker.cjs'),'invokeAgent',async()=>({
+    code:0,message:'x'.repeat(3000),context:{provider:'codex',promptBytes:600,tokens:{input:1200,output:50}}
+  }));
+  const first=await ask({confirmed:true,question:'hello'},[]);
+  assert.equal(first.answer.length,2000);
+  assert.equal(first.usage.total,1250);
+  const second=await ask({confirmed:true,question:'how to start?',history:['hello',first.answer]},[]);
+  assert.equal(second.usage.total,2500);
+  assert.match(calls.mock.calls[1].arguments[2],/how to start/);
+});
+
+test('[public] QA identifies unavailable screenshots and hands off an intact oversized index for inspection',()=>{
+  const {qaScreenshots}=require('../delivery/testing.cjs');
+  const root='/tmp/case-evidence';
+  const missing=qaScreenshots([{id:'previous',frames:[]}],{root});
+  assert.equal(missing.images,false);
+  assert.match(missing.guidance,/missing evidence/);
+  const frames=Array.from({length:160},(_,i)=>({type:'image/png',sha256:i.toString(16).padStart(64,'0')}));
+  const small=qaScreenshots([{id:'visual',frames:frames.slice(0,1)}],{root});
+  assert.equal(small.images,true);
+  assert.equal(small.externalIndex,false);
+  assert.ok(small.guidance.includes(frames[0].sha256));
+  let saved;
+  const index=qaScreenshots([{id:'visual',frames}],{root,put(type,rows){
+    assert.equal(type,'qa/frames');
+    saved=rows;
+    return {sha256:'a'.repeat(64)};
+  }});
+  assert.equal(index.externalIndex,true);
+  assert.ok(index.guidance.includes('a'.repeat(64)));
+  assert.deepEqual(saved,[{id:'visual',directory:root,png:frames.map(f=>f.sha256)}]);
+});

@@ -461,8 +461,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
   const { providers } = require('./model-policy.cjs');
   const profile = config.planningAgent;
   const plannerRoles = () => require('./model-store.cjs').snapshot(config) ?? config.modelRoles;
-  const connection=()=>require('./model-store.cjs').localLead(config);
-  const planners = (roles,local=connection()) => local?['devbaton-local']:roles ? [profile || roles.planner.provider] :
+  const connection=()=>require('./model-store.cjs').piLead(config);
+  const planners = (roles,local=connection()) => local?['devbaton-pi']:roles ? [profile || roles.planner.provider] :
     [...new Set([...(profile ? [profile] : []), ...providers])];
   async function run(item, agent, controller, modelRoles, local, discussOnly) {
     const onEvent=stream.start(item);
@@ -483,8 +483,10 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       const answer = discussOnly?await require('./lead-agent.cjs').run(local,
         '根据以下需求和已有决定，只提出一个最需要澄清的具体问题，不生成代码或计划。使用中文回答。\n'+
         json({note:card.note,messages:card.messages,decisions:card.decisions,openQuestions:card.openQuestions,
-          previews:card.sources.map(s=>s.preview)}),{signal:controller.signal,onEvent}):
-        local?await require('./lead-agent.cjs').run(local,json(card),{dir,signal:controller.signal,onEvent}):
+          previews:card.sources.map(s=>s.preview)}),{signal:controller.signal,onEvent,clarify:true}):
+        local?await require('./lead-agent.cjs').run(local,json(card)+(item.plan?
+          '\n当前为修订，只能返回 {"message":"说明","changes":{"behaviors":[完整改动行],"cases":[新增或改动行]}} 或只返回 message 澄清。changes 与 message 同级，禁止输出 plan。省略未改动的集合，保留每个改动行原有细节。':''),
+          {dir,signal:controller.signal,onEvent}):
         await require('./worker.cjs').invokeAgent(turn,agent,prompt,
         { role:'planner',readOnly:true,cwd:dir,signal:controller.signal,onEvent });
       if (controller.signal.aborted) return;
@@ -596,7 +598,7 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         if (agent==='desktop') return save(item);
         const modelRoles=plannerRoles(),local=connection();
         requireThat(planners(modelRoles,local).includes(agent), '规划执行器已变更或未配置，请刷新');
-        requireThat(!args.discussOnly||local,'仅本机直连支持单独澄清');
+        requireThat(!args.discussOnly||local,'仅内置 Pi 支持单独澄清');
         item.busy=agent;
         const pending=save(item);
         const controller=new AbortController();

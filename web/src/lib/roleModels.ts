@@ -28,7 +28,7 @@ export function useRoleModels(id:string, deps:WorkbenchViewDeps, initial?:Projec
   },[id,deps]);
   const policy = current?.id===id ? current.info : initial;
   return (role:keyof RoleModels, run?:RunSummary|null)=>{
-    if(!run&&role==='planner'&&policy?.localLeadModel)return '本机直连 · '+policy.localLeadModel;
+    if(!run&&role==='planner'&&policy?.piLeadModel)return '内置 Pi · '+policy.piLeadModel;
     const mode=policy?.modelModes?.[role];
     const entry=(run ? run.modelRoles : policy?.modelRoles)?.[role];
     if(!entry || run?.sessionMode || mode==='unbound' || (mode==='custom' && entry.binding!=='cli'))return '';

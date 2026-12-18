@@ -18,7 +18,9 @@ async function main() {
   await once(socket,'listening');
   const port = socket.address().port;
   await new Promise(resolve => socket.close(resolve));
-  const host = await pilot({port, agent:'codex', board:true});
+  // --pi additionally authorizes sending the synthetic fixture to DeepSeek.
+  const usePi=process.argv[3]==='--pi';
+  const host = await pilot({port, agent:'codex', board:true,modelCenter:usePi});
   const work = path.dirname(host.config);
   console.log('Isolated workspace',work);
   let browser, server;
@@ -26,6 +28,14 @@ async function main() {
     const client = new Client(host.mcp,host.instance);
     const call = (name,args={}) => client.call(name,args);
     const info = await call('project_info');
+    if(usePi){
+      const store=require('../model-store.cjs');
+      const config=JSON.parse(fs.readFileSync(host.config,'utf8'));
+      info.modelPolicyFile=store.policyPath(config);
+      await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles:store.snapshot(config),
+        version:'initial',piLead:{provider:'deepseek',model:'deepseek-flash'}});
+      assert.deepEqual((await call('list_briefs')).planners,['devbaton-pi']);
+    }
     const {draftId} = host;
     const initial=await call('get_draft',{draftId});
     const followUp=[
@@ -66,6 +76,7 @@ async function main() {
       const proposal=await call('get_brief',{briefId});
       console.log('Planner',proposal.error,JSON.stringify(proposal.messages.at(-1)));
       assert.ok(proposal.proposed && !proposal.error);
+      if(usePi)assert.equal(proposal.messages.at(-1).usage.provider,'pi');
       assert.equal(proposal.testCoverage.unique,4);
       assert.equal(proposal.plan.cases.filter(c=>c.projectCaseSource).length,2);
       assert.equal(proposal.sourceCards.settings.entries[0].path,'host.cjs');

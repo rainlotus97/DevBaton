@@ -428,13 +428,12 @@ footer{justify-content:space-between;flex-wrap:wrap}
   </header>
   <div id="modelsBody" hidden>
     <section class="lead-setup">
-      <label><input type="checkbox" id="leadUseLocal" data-testid="models.local.enable"> 工作台主 Agent · 直连本机模型</label>
-      <small id="leadExplain">无需安装 Agent CLI。仅影响项目问答和需求规划，开发与评审单独配置。</small>
+      <label><input type="checkbox" id="leadUsePi" data-testid="models.pi.enable"> 工作台主 Agent · 内置 Pi</label>
+      <small>无需安装 Agent CLI。Pi 可查询任务、阅读所选资料并规划。发送时由所选服务处理问题和相关资料，按服务计费。开发和评审单独配置。</small>
       <div id="leadConnection" hidden>
-        <label>本机端口<input type="number" min="1024" max="65535" id="leadPort" data-testid="models.local.port" value="11434"></label>
-        <label>模型<input id="leadModel" data-testid="models.local.model" list="leadModels" placeholder="选择或填写模型名" autocomplete="off"></label>
-        <datalist id="leadModels"></datalist>
-        <button type="button" id="leadDetect" data-testid="models.local.detect">检测模型</button>
+        <label>模型服务<select id="leadService" data-testid="models.pi.provider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option></select></label>
+        <label>模型<select id="leadModel" data-testid="models.pi.model"></select></label>
+        <button type="button" id="leadDetect" data-testid="models.pi.detect">重新检测</button>
         <small id="leadStatus" role="status"></small>
       </div>
     </section>

@@ -23,6 +23,18 @@ function qaFrames(rows,root){
   });
 }
 
+function qaScreenshots(rows,artifacts){
+  const frames=qaFrames(rows,artifacts.root);
+  if(!frames.length)return {images:false,externalIndex:false,
+    guidance:'No functional screenshots. Audit control assertions separately. Report missing evidence for any unsupported visual claim.'};
+  const index=JSON.stringify({directory:artifacts.root,cases:frames});
+  const externalIndex=Buffer.byteLength(index)>8192;
+  const source=externalIndex?'Screenshot index: '+path.join(artifacts.root,
+    artifacts.put('qa/frames',frames.map(r=>({...r,directory:artifacts.root}))).sha256):index;
+  return {images:true,externalIndex,guidance:
+    'For visual claims inspect relevant images by joining directory and png filename. If unavailable report missing evidence. Do not infer fidelity from text.\n'+source};
+}
+
 function execute(command, context, variables = {}) {
   requireThat(Array.isArray(command) && command.length && command.every(part => typeof part === 'string'), 'Trusted command configuration is missing');
   const [exe, ...args] = command.map(part => part.replace(/\{([a-zA-Z]+)\}/g, (pattern, name) =>
@@ -603,12 +615,9 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
-        const frames=qaFrames(functional,artifacts.root);
-        const frameIndex=frames.length?JSON.stringify({directory:artifacts.root,cases:frames}):'';
-        const externalIndex=Buffer.byteLength(frameIndex)>8192;
+        const {images,externalIndex,guidance}=qaScreenshots(functional,artifacts);
         const instructions = [
-          ...(frames.length?['For visual claims inspect relevant images by joining directory and png filename. If unavailable report missing evidence. Do not infer fidelity from text.',
-            externalIndex?'Screenshot index: '+path.join(artifacts.root,artifacts.put('qa/frames',frames.map(r=>({...r,directory:artifacts.root}))).sha256):frameIndex]:[]),
+          guidance,
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
@@ -622,7 +631,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           cases.every(test=>test.check==='functional') &&
           !checks.some(row=>config.checks?.[row.check]?.mode==='visual');
         const qa = await invokeAgent(config, qaAgent, prompt, {
-          packetOnly, qaImages:frames.length>0,
+          packetOnly, qaImages:images,
           ...(perCase && {schema:path.join(__dirname,'qa.schema.json')}),
           cwd: directory, signal, onTool, readOnly: true, role: 'qa'
         }).catch(error => {
@@ -673,4 +682,4 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   };
 }
 
-module.exports = { testing, webCases, resourceQueue, publicChecks, qaFrames };
+module.exports = { testing, webCases, resourceQueue, publicChecks, qaFrames, qaScreenshots };
