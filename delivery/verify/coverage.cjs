@@ -3,13 +3,7 @@ const {normalized,controls}=require('../blackbox.cjs');
 const {revisionFor,requireThat}=require('../protocol.cjs');
 
 // These checks describe the plan, never a verdict on the running application.
-const rules={
-  persistence:['持久化',/持久化|重启后|重新进入|刷新后|保存后重进|persist/i,'同一客户端写入后重进，核对原控件的值变化或回读输入值'],
-  conflict:['并发冲突',/并发|两个客户端|版本冲突|旧版本|stale write/i,'验证旧写入被拒绝及冲突后的页面状态'],
-  permission:['权限',/越权|无权限|拒绝访问|未授权|forbidden/i,'验证拒绝访问及操作受限的结果'],
-  boundary:['输入边界',/上下限|最大长度|非法输入|最小值|最大值/,'分别验证有效值和边界外输入'],
-  recovery:['失败恢复',/失败后重试|断线重连|网络恢复/,'同一客户端先断言失败提示，重试相同操作，再断言同一控件的成功提示']
-};
+const {rules,version}=require('../core/risks.cjs');
 const mutation=s=>['click','fill','select'].includes(s.action)||s.action==='response'&&s.method==='PATCH';
 const state=s=>controls.includes(s.action)&&s.action!=='visible';
 const client=s=>s.client||'main';
@@ -132,7 +126,7 @@ function coverage(cases,behaviors=[]) {
     else if(linked.length&&!distinct.some(r=>r.result))gaps.push('未检查最终业务值');
     return {id:b.id,title:b.requirement,count:distinct.length,gaps,required};
   });
-  return {cases:rows.length,unique:seen.size,duplicates,groups,
+  return {version,cases:rows.length,unique:seen.size,duplicates,groups,
     assertions:uniqueRows.reduce((n,r)=>n+r.assertions,0),negative:uniqueRows.filter(r=>r.negative).length,
     weak:rows.filter(r=>!r.result).map(r=>r.id)};
 }

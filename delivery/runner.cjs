@@ -1171,8 +1171,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       args=>require('./project-memory.cjs').memory(db,config,args?.version!==undefined?args:undefined)),
     project_usage: tool('Project token counters by local day, role and model.',object(),()=>require('./project-usage.cjs').projectUsage(db,config)),
     task_board: tool('List approved tasks or explicitly release one ready manual task group.',
-      object({action:{type:'string',enum:['list','start','confirm']},permission:string,runId:string,unitId:string,revision:string},['action']),
+      require('./core/contract.cjs').boardSchema,
       args=>{
+        require('./core/contract.cjs').boardRequest(args);
         if(args.action==='list')return {cards:board()};
         if(args.action==='confirm')require('./project-memory.cjs').verify(db,config,args);
         else requireThat(args.action==='start','未知看板操作');

@@ -91,7 +91,7 @@ function planningRules(platform, style, paths) {
     '按用户可验收的结果写 story，包含角色、价值、前置条件、正常/异常流程、边界和来源。将多稿、状态变体和同页面小控件合并。已有组件优先复用。独立可演示且可单测的组件或页面才单列，禁止一个按钮一个任务。',
     '功能用例按行为关联。precondition 写适用环境、角色和初值。逐项问“动作未生效也会通过吗”。用与目标不同的初值，动作后核对业务结果。visible 只能证明可见。保存后重进查值，取消后验证原值。区分模拟预览与正式执行环境。',
     '按风险补独立可复跑场景。输入取上下限和相邻非法值；权限、冲突、异步失败要验证拒绝、原状态不被破坏及恢复。按需标 type 功能或异常。主流程、失败和边界分例，不靠重复点击凑数。小修复聚焦复现和防回归。未知规则、接口或不可执行的步骤列入 openQuestions，不能编造证据。',
-    '写入范围 task.paths 与只读参考 task.readPaths 分开。只引用 paths 索引中已有的必要源码。功能涉及持久化、冲突、权限、输入边界、失败恢复时用 behavior.risks 数组声明适用项 persistence/conflict/permission/boundary/recovery，并关联可执行用例。持久化需在同一客户端重进后回读写入字段，枚举要读原控件 value，开关核对 checked 前后变化。风险按单条行为与其关联用例核对，不跨行为借证。非法输入被拒绝且原值不变是边界保护。recovery 需要同一客户端先断言失败提示，再次点击同一操作并检查同一控件的成功提示，仅刷新或还原原值不算重试。缺口先列入待确认问题。项目用例用 {id,owner,projectCaseId} 引用，复用前按 more 核对实际步骤。',
+    '写入范围 task.paths 与只读参考 task.readPaths 分开。只引用 paths 索引中已有的必要源码。'+require('./core/risks.cjs').guidance()+'项目用例用 {id,owner,projectCaseId} 引用，复用前按 more 核对实际步骤。',
     '按文件边界和依赖拆任务，无依赖可并行。共用文件只归一个任务。需要胶合代码时安排最后的 assembly 依赖各部分并拥有接线文件，否则由系统自动集成。小改动优先合并或用轻量开发配置，复杂集成用主力。遵守用户给定的分工与排期。',
     '独立组件用真实展示页和稳定 ID 验状态，无需依赖业务全流程。组合场景另写端到端验收。覆盖异常及最终可见结果。保留已有手改内容、接口、设计和用例来源。禁止虚构测过。',
     '优先复用 library 中匹配的真实用例，写 {id,owner,libraryId} 由系统补齐步骤。新任务默认 execution.mode=manual，入池不执行，时间只按用户安排。task.execution.mode 可选 auto/manual/skip/scheduled，定时需 execution.notBefore 为带时区 ISO 时间。只交修改行前先读取该行。',
