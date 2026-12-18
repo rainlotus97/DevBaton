@@ -24,7 +24,8 @@ async function verify(file) {
     const config = file ? parseConfig(file) : { platform: 'web', repo: path.join(__dirname, 'examples/demo'),
       caseLibrary: { demo: true, path: 'page-cases.json' } };
     protectEnvironment(config);
-    const sha = await git(config.repo, ['rev-parse', 'HEAD']);
+    const sha = file ? await git(config.repo, ['rev-parse', 'HEAD']) :
+      revisionFor(['host.cjs','delivery-options.json','page-cases.json'].map(name=>fs.readFileSync(path.join(config.repo,name),'utf8')));
     const suite = await readLibrary(config, sha);
     report = { ...report, source: suite.source, platform: config.platform, candidateSha: sha };
     if (!file) {
@@ -77,5 +78,8 @@ async function verify(file) {
   }
 }
 
+module.exports={verify};
+if(require.main===module){
 const { values } = parseArgs({ options: { config: { type: 'string', short: 'c' } } });
 verify(values.config).catch(error => { console.error(error.message); process.exitCode = 1; });
+}

@@ -1,5 +1,5 @@
 'use strict';
-const { id, isRecord, requireThat, SHA } = require('../protocol.cjs');
+const { revisionFor, id, isRecord, requireThat, SHA } = require('../protocol.cjs');
 const { normalized, controls, isBlackbox } = require('../blackbox.cjs');
 const { parseCases } = require('../page-cases.cjs');
 
@@ -66,6 +66,8 @@ function manage(db,config,args,run) {
   const describe = cases => ({suite:{version,platform,cases},audit:cases.map(audit),coverage:require('./coverage.cjs').coverage(cases)});
   if (action === 'inspect') return describe(compile(args.suite,platform));
   db.exec('CREATE TABLE IF NOT EXISTS test_assets (project TEXT, platform TEXT, revision INTEGER, data TEXT, PRIMARY KEY(project,platform))');
+  db.exec('CREATE TABLE IF NOT EXISTS test_import_undo (project TEXT, platform TEXT, revision INTEGER, data TEXT, PRIMARY KEY(project,platform))');
+  const undo=()=>db.prepare('SELECT revision,data FROM test_import_undo WHERE project=? AND platform=?').get(project,platform);
   const read = () => db.prepare('SELECT revision,data FROM test_assets WHERE project=? AND platform=?').get(project,platform);
   const current = read();
   const revision = current?.revision ?? 0;
@@ -79,11 +81,15 @@ function manage(db,config,args,run) {
     }));
     return {revision,runnable,platform,total:cases.length,items,next:offset+25<cases.length?offset+25:null};
   }
-  const list = () => ({revision,runnable,...describe(cases)});
+  const list = () => ({revision,runnable,canUndo:undo()?.revision===revision,...describe(cases)});
   if (action === 'list') return list();
   requireThat(args.revision === revision,'项目用例已变化，请重新打开后核对');
   const ids = args.ids;
-  if (action === 'save') {
+  if(action==='undo_import'){
+    const backup=undo();
+    requireThat(backup?.revision===revision,'没有可撤回的导入');
+    cases.splice(0,cases.length,...JSON.parse(backup.data));
+  }else if (action === 'save') {
     const incoming = compile(args.suite,platform);
     const byId = new Map(cases.map(row=>[row.id,row]));
     for (const row of incoming) {
@@ -91,6 +97,7 @@ function manage(db,config,args,run) {
       byId.set(row.id,row);
     }
     const merged = [...byId.values()];
+    if(revisionFor(merged)===revisionFor(cases))return {...list(),unchanged:true};
     compile({version,platform,cases:merged},platform);
     cases.splice(0,cases.length,...merged);
   } else {
@@ -108,11 +115,20 @@ function manage(db,config,args,run) {
     ids.forEach(key=>byId.delete(key));
     cases.splice(0,cases.length,...byId.values());
   }
-  const result = db.prepare(`INSERT INTO test_assets VALUES(?,?,?,?)
-    ON CONFLICT(project,platform) DO UPDATE SET revision=excluded.revision,data=excluded.data WHERE revision=?`)
-    .run(project,platform,revision+1,JSON.stringify(cases),revision);
-  requireThat(result.changes === 1,'项目用例已变化，请重新打开后核对');
-  return {...list(),revision:revision+1};
+  db.exec('SAVEPOINT import_cases');
+  try{
+    const result = db.prepare(`INSERT INTO test_assets VALUES(?,?,?,?)
+      ON CONFLICT(project,platform) DO UPDATE SET revision=excluded.revision,data=excluded.data WHERE revision=?`)
+      .run(project,platform,revision+1,JSON.stringify(cases),revision);
+    requireThat(result.changes === 1,'项目用例已变化，请重新打开后核对');
+    db.prepare('DELETE FROM test_import_undo WHERE project=? AND platform=?').run(project,platform);
+    if(action==='save')db.prepare('INSERT INTO test_import_undo VALUES(?,?,?,?)').run(project,platform,revision+1,current?.data||'[]');
+    db.exec('RELEASE import_cases');
+  }catch(error){
+    db.exec('ROLLBACK TO import_cases; RELEASE import_cases');
+    throw error;
+  }
+  return {...list(),revision:revision+1,canUndo:action==='save'};
 }
 
 module.exports = {manage,compile,audit};

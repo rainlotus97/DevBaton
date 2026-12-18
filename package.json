@@ -7,6 +7,9 @@
     "devbaton": "delivery/desktop/open.cjs"
   },
   "scripts": {
+    "local": "node scripts/local.cjs",
+    "dsh:web": "node scripts/dsh-web.cjs",
+    "verify:dsh": "node scripts/verify-dsh.cjs",
     "design:inspect": "node scripts/design-inspect.cjs",
     "setup": "node scripts/install.cjs",
     "build:brand": "node scripts/brand.cjs",

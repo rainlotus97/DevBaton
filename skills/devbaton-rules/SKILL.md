@@ -23,3 +23,12 @@ description: 按 DevBaton 开发接力规则在本地梳理需求、准备任务
 ## 可选的多任务交接
 
 Git 项目有多个任务时，先由主会话选定必要文件及用途，再按 [任务输入格式](references/tasks.md) 调用随附脚本一次。每个执行者只读取自己的完整任务卡，按选定路径打开本地源码，省去重复扫描目录。单个修复直接使用上述规则即可。
+
+## 不启动服务的执行入口
+
+使用安装包根目录的 `node scripts/local.cjs info` 核对版本。脚本路径相对安装包，数据和输出相对用户项目，可用绝对路径。项目无安装包时只按规则执行现有命令，明确标注未验证项。
+
+- `design file.svg` 先读摘要。也支持 PNG、HTML、CSS。后两种按静态资料阅读。缺少像素基准时仅验证结构和行为。
+- `plan plan.json new-directory` 在明确需要两份文档时校验详设、风险和用例，导出 Story、IR/SR 表格与自动化库。用 `verify new-directory/manifest.json` 核对文件完整性。导出不表示已确认。
+- `inspect page-cases.json` 检查步骤。仅用已信任的本地项目配置执行 `run project.json`，不带参数只测内置示例。结果与截图在 reports/page-cases。已有自动化直接复跑。
+- `visual design.png actual.png report [comparison.json]` 比较真实截图。不同状态分别采集，记录条件和结构断言。设备用 `board local.json` 探测，已授权时加 `--run`。

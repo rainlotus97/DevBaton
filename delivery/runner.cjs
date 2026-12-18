@@ -1251,7 +1251,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       };
     }),
     test_assets: tool('Inspect or manage project-scoped declarative UI tests. Run selected IDs on pinned HEAD without agents.',
-      object({action:{type:'string',enum:['summary','read','inspect','list','save','remove','run']},offset:integer,
+      object({action:{type:'string',enum:['summary','read','inspect','list','save','undo_import','remove','run']},offset:integer,
         revision:integer,suite:record,ids:{type:'array',items:string},replace:{type:'boolean'},baseSha:string},[]),
       args => require('./verify/assets.cjs').manage(db, config, args, runAssets)),
     test_draft: tool('Test the saved draft against the displayed project HEAD. Machine checks only, no agents or publishing.',
