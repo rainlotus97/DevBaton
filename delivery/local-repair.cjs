@@ -1,12 +1,12 @@
 'use strict';
 const {requireThat,revisionFor}=require('./protocol.cjs');
 const {git,commitExists}=require('./git.cjs');
-const {snapshot}=require('./model-store.cjs');
+const {validateRoles}=require('./model-policy.cjs');
 const {settingsFor}=require('./plan.cjs');
 
 // An operator correction is a new immutable commit, not a rewrite of the
 // rejected candidate. Keep its review and require every gate again.
-async function localRepair(config,run,previous,candidate) {
+async function localRepair(config,run,previous,candidate,restoreChecks=false) {
   // Legacy desktop handoffs keep the historical delivery profile, but are
   // restricted to local acceptance even after all independent gates pass.
   const localHandoff=run.profile==='delivery' && run.legacyLocalOnly===true &&
@@ -14,17 +14,26 @@ async function localRepair(config,run,previous,candidate) {
   const disputedQA=run.phase==='test' && run.hold?.stage==='test' && run.hold.code==='QA_DISAGREEMENT' &&
     run.evidence?.some(e=>e.check==='functional' && e.status==='PASS' && e.candidateSha===previous) &&
     run.evidence.some(e=>e.check==='qa' && e.status==='FAIL' && e.candidateSha===previous);
+  const prior=run.corrections?.at(-1);
+  const offline=['test','review'].includes(run.phase) && run.hold?.stage===run.phase &&
+    run.hold.code==='DESKTOP_OFFLINE' && run.hold.result?.status==='UNAVAILABLE';
+  const restoring=offline && restoreChecks && prior?.candidate===previous && prior?.previousRoles &&
+    prior.previousRoles[run.phase==='test'?'qa':'review']?.binding==='cli';
+  const failed=run.hold?.result?.status==='FAIL' && ((run.phase==='review' && run.hold.stage==='review') || disputedQA);
   requireThat((run.profile==='local' || localHandoff) && !run.testOnly && !run.autoDraftPR && !run.decision && !run.pr &&
-    run.paused && !Object.keys(run.jobs).length && ((run.phase==='review' && run.hold?.stage==='review') || disputedQA) &&
-    run.hold.result?.status==='FAIL' && run.candidateSha===previous && run.settings===settingsFor(config),
+    run.paused && !Object.keys(run.jobs).length && (restoreChecks?restoring:failed) &&
+    run.candidateSha===previous && run.settings===settingsFor(config),
     'Only a paused local review or QA dispute can accept a follow-up commit');
   const needsPreflight=!!(run.qualityChecks?.length && run.qualityChecks.some(name=>
     !(run.preflightEvidence||[]).some(e=>e.check===name && e.status==='PASS' && e.candidateSha===run.baseline?.baseSha)));
   requireThat(run.attempts+2+(needsPreflight?1:0)<=run.policy.maxAttempts,'Insufficient verification budget');
   const files=await correctionFiles(config,run,previous,candidate,localHandoff);
-  const modelRoles=snapshot(config);
-  const planHash=revisionFor([run.id,run.planHash,run.round,run.settings,previous,candidate,files,modelRoles||null]);
-  return {previous,candidate,files,modelRoles,planHash,needsPreflight};
+  // A correction must not silently import another window's latest settings.
+  // Explicit recovery is restricted to the last snapshot of these checks.
+  const modelRoles=restoring?validateRoles({...run.modelRoles,
+    qa:prior.previousRoles.qa,review:prior.previousRoles.review}):run.modelRoles;
+  const planHash=revisionFor([run.id,run.planHash,run.round,run.settings,previous,candidate,files,restoreChecks,modelRoles||null]);
+  return {previous,candidate,files,modelRoles,restoreChecks,planHash,needsPreflight};
 }
 async function correctionFiles(config,run,previous,candidate,allowSeries=false) {
   await commitExists(config.repo,candidate);

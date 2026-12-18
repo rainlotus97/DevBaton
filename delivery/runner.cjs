@@ -1376,18 +1376,18 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       requireThat(!['complete', 'manual', 'awaiting_acceptance'].includes(run.phase), 'No active dispatch');
       run.paused = true; syncBudget(run); save(run, 'PAUSED'); return display(run);
     }),
-    verify_local_repair: tool('Preview a local correction (linear commits allowed for local-only desktop handoffs). Supply the verified plan hash to repeat all gates.',
-      object({runId:string,previous:string,candidate:string,approval:string},['runId','previous','candidate']),
-      async ({runId,previous,candidate,approval})=>{
+    verify_local_repair: tool('Preview a local correction (linear commits allowed for local-only desktop handoffs). Supply the verified plan hash to repeat all gates. On DESKTOP_OFFLINE only, restoreChecks can recover the previous correction’s QA/review roles.',
+      object({runId:string,previous:string,candidate:string,approval:string,restoreChecks:{type:'boolean'}},['runId','previous','candidate']),
+      async ({runId,previous,candidate,approval,restoreChecks=false})=>{
         const run=load(runId);
-        const fix=await require('./local-repair.cjs').localRepair(config,run,previous,candidate);
+        const fix=await require('./local-repair.cjs').localRepair(config,run,previous,candidate,restoreChecks);
         if(!approval)return fix;
         requireThat(approval===fix.planHash,'Correction changed since validation');
         const ref='refs/delivery/'+runId+'/'+candidate;
         await git(config.repo,['update-ref',ref,candidate]);
-        requireThat(json(load(runId))===json(run) && json(fix.modelRoles||null)===json(require('./model-store.cjs').snapshot(config)||null),'Stale repair');
+        requireThat(json(load(runId))===json(run),'Stale repair');
         (run.corrections ||= []).push({previous, candidate, files:fix.files,previousPlanHash:run.planHash,
-          previousRoles:run.modelRoles, previousChecks:run.preflightEvidence,planHash:approval,at:new Date().toISOString()});
+          restoreChecks,previousRoles:run.modelRoles, previousChecks:run.preflightEvidence,planHash:approval,at:new Date().toISOString()});
         run.planHash=approval;
         run.modelRoles=fix.modelRoles;
         run.roleCursors={};

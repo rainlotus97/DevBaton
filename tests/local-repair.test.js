@@ -28,6 +28,17 @@ test('local repair pins the parent and scope, and requires enough attempts for a
   assert.deepEqual((await localRepair(config,qa,previous,candidate)).files,['file']);
   for(const patch of [{evidence:[]},{testOnly:true},{paused:false},{hold:{...qa.hold,code:'OTHER'}}])
     await assert.rejects(localRepair(config,{...qa,...patch},previous,candidate),/paused local/);
+  const roles=require('../delivery/model-policy.cjs').defaultRoles();
+  const offline={...qa,modelRoles:roles,hold:{stage:'test',code:'DESKTOP_OFFLINE',result:{status:'UNAVAILABLE'}},
+    corrections:[{candidate:previous,previousRoles:{...roles,qa:{...roles.qa,binding:'cli'},review:{...roles.review,binding:'cli'}}}]};
+  assert.deepEqual((await localRepair(config,{...qa,modelRoles:roles},previous,candidate)).modelRoles,roles);
+  await assert.rejects(localRepair(config,offline,previous,candidate),/paused local/);
+  await assert.rejects(localRepair(config,{...offline,corrections:[]},previous,candidate,true),/paused local/);
+  const restored=await localRepair(config,offline,previous,candidate,true);
+  assert.equal(restored.modelRoles.qa.binding,'cli');
+  assert.equal(restored.modelRoles.review.binding,'cli');
+  assert.equal(restored.modelRoles.developer.binding,undefined);
+  assert.equal(offline.modelRoles.qa.binding,undefined);
   run.policy.maxAttempts=6;
   await assert.rejects(validate(),/budget/);
   run.policy.maxAttempts=7;run.baseline.tasks[0].paths=['other'];
