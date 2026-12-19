@@ -238,7 +238,7 @@ test('reviewInput and review pass incrementalDiff and re-review guidance when pr
     const fs = require('node:fs');
     const prompt = fs.readFileSync(0, 'utf8');
     fs.writeFileSync(${JSON.stringify(promptFile)}, prompt);
-    console.log(JSON.stringify({ status: 'PASS', findings: [{ severity: 'note', path: null, line: null, summary: 'ok', behavior: null }] }));
+    console.log(JSON.stringify(require(${JSON.stringify(require.resolve("../delivery/examples/demo/review-fixture.cjs"))}).demoReview(prompt)));
   `);
   const store = traceFixture(t);
   const inline = reviewInput({ baseSha, candidateSha: currSha, deliveryHistory: { previousCandidateSha: prevSha } }, '1 file changed', [], store, 'app.js | 2 +-');
@@ -413,7 +413,7 @@ test('failed lint, missing receipt, incomplete review or changed plan cannot adv
   assert.equal(read().previousCandidateSha,undefined);
   result.check=evidence({revision,platform,candidateSha},'review','FAIL',{
     agent:'r',findings,evidenceGaps:[],log:{type:'review/log',version:VERSION,sha256:'2'.repeat(64)},
-    context:{role:'review',mode:'fresh',resumed:false,resumeRequested:false,promptBytes:100,reviewMode:'full'}});
+    context:{coverage:{complete:true},role:'review',mode:'fresh',resumed:false,resumeRequested:false,promptBytes:100,reviewMode:'full'}});
   assert.equal(read().previousCandidateSha,candidateSha);
   assert.deepEqual(read().previousBlockers,findings);
   assert.equal(previousReview(run,'another').previousCandidateSha,undefined);

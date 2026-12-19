@@ -156,7 +156,7 @@ test('read-only QA and review propagate quota exhaustion and accept a configured
       if (!['[standards]', '[memory]', '[performance]', 'peak RSS'].every(tag => text.includes(tag)) ||
         !data.evidence[0].metrics.peakRssMiB || !data.evidence[0].limits.maxRssMiB ||
         data.baselineEvidence[0].candidateSha !== data.base) process.exitCode=1;
-      console.log(JSON.stringify({status:'PASS',findings:[]}));
+      console.log(JSON.stringify(require(${JSON.stringify(require.resolve("../delivery/examples/demo/review-fixture.cjs"))}).demoReview(text)));
     })`)
   };
   config.reviewNeeds = [];

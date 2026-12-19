@@ -260,7 +260,6 @@ function compactReview(data){
   }
   for(const row of [...data.baselineEvidence,...data.evidence]){
     if(row.candidateSha&&row.candidateSha===data.candidate)row.candidateSha='$candidate';
-    else if(row.candidateSha&&row.candidateSha===data.base)row.candidateSha='$base';
   }
   return data;
 }

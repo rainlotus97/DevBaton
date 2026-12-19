@@ -159,9 +159,9 @@ async function scenarios() {
       requireThat(log === 'M\t' + filename, '候选包含非预期文件');
       fs.writeFileSync(path.join(root, id + '.review'), log);
       request.evidence = [evidence(request, 'build', 'PASS'), evidence(request, 'review', 'PASS', {
-        agent: config.reviewAgent, context: { role: 'review', mode: 'fresh', resumed: false, resumeRequested: false,
+        agent: config.reviewAgent, context: { coverage:{complete:true}, role: 'review', mode: 'fresh', resumed: false, resumeRequested: false,
           promptBytes: Buffer.byteLength(args.join(' ')) },
-        findings: [], evidenceGaps: [], log: { version: VERSION, type: 'review/log', sha256: hash(log) }
+        findings: [{severity:'note',summary:'Controlled receipt for isolated runner test'}], evidenceGaps: [], log: { version: VERSION, type: 'review/log', sha256: hash(log) }
       })];
       const planHash = revisionFor({ revision, id });
       const key = acceptanceKey({ ...request, id, planHash });

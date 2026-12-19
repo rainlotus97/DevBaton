@@ -62,6 +62,15 @@ test('DSH connects once, inherits subdirectories and isolates nested repos and s
   await assert.rejects(session.inspect('one',alpha,current.tests));
   const library=await session.inspect('two',dir,current.tests);
   assert.ok(Array.isArray(library.cases));
+  const {settings}=await session.inspect('two',dir,current.settings);
+  const configPreview=await session.act('two',dir,settings.ticket,{'workflow.concurrency':3});
+  assert.ok(configPreview.confirm);
+  await assert.rejects(session.act('one',alpha,configPreview.confirm));
+  const saved=await session.act('two',dir,configPreview.confirm);
+  assert.equal(saved.saved,true);
+  await assert.rejects(session.act('two',dir,configPreview.confirm));
+  const after=await session.inspect('two',dir,(await read('two',dir)).settings);
+  assert.equal(after.settings.current['workflow.concurrency'],3);
   const loose=await read('one',beta);
   assert.equal(loose.binding.git,false);
   const second=await session.act('one',beta,loose.binding.ticket);

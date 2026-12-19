@@ -134,7 +134,10 @@ async function prepare(home) {
         console.log('Host',receipt.detail?.phase,run.candidateSha,run.evidence.map(e=>[e.check,e.status]),
           run.promptHistory.map(p=>[p.role,p.provider,p.model,p.promptBytes,p.tokens]),run.tokenSummary.total);
         console.log('Usage',receipt.detail?.usage,'Hold',run.hold?.message);
+        const review=run.evidence.find(e=>e.check==='review');
+        console.log('Review receipt',JSON.stringify({coverage:review?.context?.coverage,findings:review?.findings,hold:run.hold?.code}));
         assert.equal(receipt.detail?.phase,'awaiting_acceptance');
+        assert.ok(review?.context?.coverage?.complete);
         assert.ok(!run.decision&&!run.paused&&draft.baseSha!==run.candidateSha);
         const files=execFileSync('git',['diff','--name-only',draft.baseSha,run.candidateSha],{cwd:config.repo,encoding:'utf8'}).trim().split('\n');
         assert.deepEqual(files,['host.cjs','page.cjs']);
@@ -155,6 +158,23 @@ async function prepare(home) {
         console.log('Verified actions and assertions',results);
         for(const role of ['developer','qa','review'])assert.ok(run.promptHistory.some(p=>p.role===role&&p.provider==='dsh'));
         for(const check of ['build','functional','qa','review'])assert.ok(run.evidence.some(e=>e.check===check&&e.status==='PASS'));
+        if(process.argv.includes('--local-decision')){
+          // The profile is a fresh disposable local project, never a delivery project.
+          assert.equal(run.profile,'local');
+          assert.ok(actual.decision.ticket);
+          assert.equal((await post(actual.decision.ticket,{}, {action:'local'})).status,200);
+          assert.equal((await post(actual.decision.ticket,{}, {action:'local'})).status,409);
+          assert.equal((await call('run_status',{runId})).decision.action,'local');
+          console.log('Verified isolated local acceptance and replay rejection');
+          const settings=await view(receipt.settings);
+          const response=await post(settings.settings.ticket,{}, {'workflow.concurrency':1});
+          assert.equal(response.status,200);
+          const preview=await response.json();
+          assert.ok(preview.confirm);
+          assert.equal((await post(preview.confirm)).status,200);
+          assert.equal((await call('workflow_settings',{})).effective.workflow.concurrency,1);
+          console.log('Verified project settings preview and explicit save');
+        }
       }};
   }catch(err){stop();throw err}
 }

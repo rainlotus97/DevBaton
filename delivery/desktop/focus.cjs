@@ -230,8 +230,14 @@ function focusedTools(registry,shared,origin,initial,options={}){
         requireThat(owner.identity===scope.identity&&owner.directory===scope.directory,mismatch);
         return shared.read.call(args);
       }
+      // Applying YAML intentionally invalidates the configuration fingerprint.
+      // Keep checking the exact directory, repo, workflow and binding generation.
+      const saving=name==='workflow'&&args.action==='workflow_settings'&&args.input?.apply===true;
+      const binding=()=>registry.bindings.match(scope.directory,{bindingOnly:true})?.identity;
+      const before=saving&&binding();
       const result=await scopedTools(scope)[name].call({...args,projectId:scope.projectId});
-      check(registry,scope);
+      if(saving&&result?.applied)requireThat(before&&binding()===before,changed);
+      else check(registry,scope);
       return result;
     };
   }

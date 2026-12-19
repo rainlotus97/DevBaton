@@ -105,6 +105,25 @@ async function verify(){
         await status.getByText('sample-orders',{exact:true}).waitFor({timeout:45000});
         assert.equal(registry.bindings.match(src).projectId,'sample-orders');
         assert.equal(await connect.count(),0);
+        if(!i){
+          await status.getByTestId('baton.settings').click();
+          const form=status.getByRole('dialog',{name:'项目设置'});
+          const parallel=form.getByLabel('最大并发');
+          await parallel.waitFor();
+          assert.equal(await form.locator('iframe, a[href]').count(),0);
+          await parallel.fill('3');
+          if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'settings.png')});
+          await form.getByRole('button',{name:'预览更改'}).click();
+          await form.getByText('保存以下配置？').waitFor();
+          const file=path.join(repo,'.devbaton/config.yaml');
+          assert.ok(!fs.existsSync(file));
+          const saved=p.waitForResponse(r=>r.url().includes('/api/devbaton?')&&r.request().method()==='POST');
+          await form.getByRole('button',{name:'确认操作'}).click();
+          console.log('Save response',(await saved).status(),fs.existsSync(file));
+          await status.getByText(/已保存项目配置/).waitFor({timeout:5000}).catch(async e=>{console.log('Status',(await status.innerText()).slice(-250));throw e});
+          assert.equal(require('yaml').parse(fs.readFileSync(file,'utf8')).workflow.concurrency,3);
+          console.log('Native settings preview writes nothing until explicit save');
+        }
         console.log(i?'Auto resolved on reload in nested folder':'Bound from native confirmation in nested folder');
         if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'connected.png')});
         continue;

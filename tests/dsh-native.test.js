@@ -108,7 +108,7 @@ test('native discussion preserves the selected project and version, rejects sile
   await assert.rejects(s.discuss('a','dir',reply),/版本/);
   assert.deepEqual(calls,['compose_brief','design_turn']);
 });
-test('native confirmation pins the adopted revision and queues only manual plans with no automatic publication',async()=>{
+test('native confirmation pins the adopted revision and identifies automatic tasks with no automatic publication',async()=>{
   let autoDraftPR=true,mode='manual',adopted=false,started=0;
   const s=sessions(()=>({call:async(name,args)=>{
     if(name==='open_workspace')return {projectId:'p'};
@@ -138,10 +138,50 @@ test('native confirmation pins the adopted revision and queues only manual plans
   assert.equal((await view()).discussion.queue,undefined);
   autoDraftPR=false;
   mode='auto';
-  assert.equal((await view()).discussion.queue,undefined);
+  const planned=(await view()).discussion;
+  assert.equal(planned.immediate,1);
+  assert.ok(planned.queue);
   mode='manual';
   const ticket=(await view()).discussion.queue;
   assert.equal((await click(ticket)).queued,'run');
   await assert.rejects(click(ticket));
   assert.equal(started,1);
+});
+test('native decisions recheck the candidate, bind feedback to an approved case and enforce explicit waivers',async()=>{
+  let key='first',blocked=false;
+  const writes=[];
+  const api=sessions(()=>({call:async(name,{action,input})=>{
+    if(name==='open_workspace')return {projectId:'p'};
+    if(name==='design_catalog')return {items:[],briefs:[]};
+    switch(action){
+      case 'task_board':return {cards:[]};
+      case 'list_runs':return {runs:[{id:'one',candidateSha:'sha'}]};
+      case 'run_status':return {phase:'awaiting_acceptance',candidateSha:'sha'};
+      case 'test_assets':return {total:0};
+      case 'acceptance_packet':return {runId:'one',candidateSha:'sha',acceptanceKey:key,
+        cases:[{id:'save'}],actions:['local'],blocks:blocked?[{summary:'no camera'}]:[]};
+      default:writes.push([action,input]);return {phase:'done'};
+    }
+  }}));
+  const frame=await api.read('tab','dir',{},true);
+  const open=async()=>(await api.inspect('tab','dir',frame.runs[0].view)).decision.ticket;
+  const post=(k,form)=>api.act('tab','dir',k,form);
+  const stale=await open();key='second';
+  await assert.rejects(post(stale,{action:'local'}));
+  await assert.rejects(post(await open(),{action:'return',caseId:'unknown',feedback:'bad'}));
+  await assert.rejects(post(await open(),{action:'return',caseId:'save',feedback:'   '}));
+  await assert.rejects(post(await open(),{action:'draft_pr'}));
+  blocked=true;
+  await assert.rejects(post(await open(),{action:'local'}));
+  assert.equal(writes.length,0);
+  const once=await open();
+  await post(once,{action:'local',waive:true,candidateSha:'different'});
+  await assert.rejects(post(once,{action:'local',waive:true}));
+  assert.deepEqual(writes[0],['accept_candidate',{runId:'one',candidateSha:'sha',acceptanceKey:key,action:'local',waiveBlocks:true}]);
+  await post(await open(),{action:'retest'});
+  assert.equal(writes[1][0],'retest_candidate');
+  await post(await open(),{action:'return',caseId:'save',feedback:'After reload the value is missing.'});
+  assert.equal(writes[2][0],'request_changes');
+  assert.equal(writes[2][1].caseId,'save');
+  console.log('observation rejected stale candidate, unknown case, blank feedback, unsupported publish, unwaived BLOCK and replay. Retest and case return routed separately.');
 });

@@ -83,7 +83,8 @@ function validAgentReceipt(config, role, agent, row, assignments) {
     const log = artifactRef(row.log);
     if (role === 'qa') return log.type === 'test/qa-log' && typeof row.summary === 'string' && !!row.summary.trim() &&
       (row.cases === undefined || (Array.isArray(row.cases) && !row.cases.length));
-    return log.type === 'review/log' && Array.isArray(row.findings) &&
+    return log.type === 'review/log' && Array.isArray(row.findings) && row.findings.length>0 &&
+      context.coverage?.complete===true &&
       row.findings.every(item => item?.severity === 'note' && typeof item.summary === 'string' && item.summary.trim()) &&
       Array.isArray(row.evidenceGaps) && !row.evidenceGaps.length;
   } catch { return false; }

@@ -77,7 +77,8 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     const project=await resolve(id,cwd);
     const target=project.entry.views.get(key);
     if(!project.projectId||!target||target.until<=clock())throw Error('详情已失效');
-    const data=await require('./session-detail.cjs').inspect(project,target,viewer(project.entry));
+    const data=await require('./session-detail.cjs').inspect(project,target,viewer(project.entry),(action,input)=>
+      ticket(project.entry.tickets,{action,input},clock()+600000));
     const current=await resolve(id,cwd);
     if(current.entry!==project.entry||current.projectId!==project.projectId)throw Error('项目已切换');
     return data;
@@ -113,15 +114,17 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       const view=viewer(entry);
       result.inbox=entry.inbox;
       result.label=entry.label;
-      const {runs}=entry.inbox?{runs:[]}:await wf('list_runs');
+      const [{runs},{briefs,items},library]=await Promise.all([
+        entry.inbox?{runs:[]}:wf('list_runs'),call('design_catalog',{limit:6}),
+        entry.inbox?{total:0}:wf('test_assets',{action:'summary'})
+      ]);
+      if(entries.get(id)!==entry||entry.projectId!==projectId)throw Error('项目已切换');
       result.runs=runs.filter(r=>!r.closed).slice(0,8).map(({id,title,phase,candidateSha,tokens})=>
         ({id,title,phase,candidate:candidateSha?.slice(0,10),tokens:tokens?.total,view:view('run',{runId:id,candidate:candidateSha})}));
-      const {briefs,items}=await call('design_catalog',{limit:6});
       result.briefs=briefs.slice(0,6).map(({id,title,version})=>({id,title,version,view:view('brief',{id,version})}));
       result.designs=items.slice(0,6).map(({id,name,title})=>({id,title:name||title||id,view:view('design',{id})}));
-      const library=entry.inbox?{total:0}:await wf('test_assets',{action:'summary'});
       result.cases=library.total;
-      if(!entry.inbox)result.tests=view('cases',{});
+      if(!entry.inbox){result.tests=view('cases',{}); result.settings=view('settings',{})}
       for(const [ticket,row] of entry.tickets)if(row.until<=clock())entry.tickets.delete(ticket);
       function issue(action,input){
         return ticket(entry.tickets,{action,input},clock()+90000);
@@ -147,11 +150,11 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
             if(item.adopted){
               const {draft,draftVersion}=await wf('get_draft',{draftId:item.draftId});
               if(draftVersion!==item.draftVersion)item.warning='草案已更新，请重新讨论';
-              else if(!draft.tasks.length||draft.tasks.some(t=>t.execution?.mode!=='manual'))
-                item.warning='有任务会自动启动，请先改为手动派发或到工作台复核调度策略';
+              else if(!draft.tasks.length)item.warning='请先补充开发任务';
               else try{
-                const plan=await wf('validate_draft',{draft});
-                if(plan.autoDraftPR)item.warning='此项目启用了自动提审，请到工作台复核发布权限';
+                const plan=await wf('validate_draft',{draft,autoDraftPR:false});
+                item.immediate=draft.tasks.filter(t=>t.execution?.mode!=='manual').length;
+                if(plan.autoDraftPR)item.warning='请在项目设置关闭自动提审后重新校验';
                 else if(plan.revision&&plan.planHash)item.queue=issue('queue',{target,start:{
                   draftId:item.draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash
                 }});
@@ -191,12 +194,22 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     }
     return result;
   }
-  async function act(id,cwd,ticket){
+  async function act(id,cwd,key,form={}){
     const project=await resolve(id,cwd);
-    const intent=project?.entry.tickets.get(ticket);
+    const intent=project?.entry.tickets.get(key);
     if(!intent||intent.until<=clock())throw Error('请重新核对任务');
     const {entry,wf,call}=project;
     entry.tickets.clear();
+    if(['decide','settings','saveSettings'].includes(intent.action)){
+      const guard=(action,input)=>{
+        if(entries.get(id)!==entry||entry.projectId!==project.projectId)throw Error('项目已切换');
+        return wf(action,input);
+      };
+      const result=await require('./session-actions.cjs').act(guard,intent,form,(action,input)=>
+        ticket(entry.tickets,{action,input},clock()+90000));
+      if(result.saved)entry.projectId=undefined;
+      return result;
+    }
     if(intent.action==='bind'){
       const now=bindingTarget(cwd);
       if(project.projectId||!now||now.identity!==intent.input.identity||now.directory!==intent.input.directory)

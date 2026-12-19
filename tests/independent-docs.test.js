@@ -78,10 +78,13 @@ test('[public] Incremental review uses a previous candidate and falls back to sc
   request.candidateSha=commit('third');
   history.cited=[{path:'control.js',line:1},{path:'../secret.js',line:2}];
   const cited=await reviewPacket(dir,request,undefined,'codex');
-  assert.match(cited.text,/Current source excerpt control.js/);
+  assert.doesNotMatch(cited.text,/Current source excerpt control.js/);
+  assert.match(cited.text,/observed=123/);
   assert.doesNotMatch(cited.text,/secret.js/);
   history.supplements=[{sha:request.candidateSha}];
   history.previousNotes=['proof missing'];
+  assert.notEqual((await reviewPacket(dir,request)).mode,'evidence');
+  history.reaudit=false;
   assert.equal((await reviewPacket(dir,request)).mode,'evidence');
   fs.writeFileSync(path.join(dir,'more'),'B'.repeat(36000));
   git('add','more');
@@ -353,8 +356,8 @@ test('[public] Review reuse requires a matching accepted snapshot, original code
   const current={project:'a',platform:'web',settings:'settings',contracts:{review:'contract'},baseline:{baseSha:'1'.repeat(40)}};
   const candidateSha='2'.repeat(40);
   const check={check:'review',agent:'critic',version:VERSION,status:'PASS',candidateSha,platform:'web',revision:'r',
-    log:{version:VERSION,type:'review/log',sha256:'3'.repeat(64)},evidenceGaps:[],findings:[],
-    context:{role:'review',mode:'fresh',reviewMode:'full',promptBytes:4000,resumed:false,resumeRequested:false}};
+    log:{version:VERSION,type:'review/log',sha256:'3'.repeat(64)},evidenceGaps:[],findings:[{severity:'note',summary:'Accepted fixture review'}],
+    context:{coverage:{complete:true},role:'review',mode:'fresh',reviewMode:'full',promptBytes:4000,resumed:false,resumeRequested:false}};
   const old={...current,id:'prior',candidateSha,phase:'complete',requiredChecks:['review'],evidence:[check],revision:'r',
     stageAttempts:[{candidateSha,stage:'review',status:'PASS',result:{check}}]};
   old.decision={action:'local',candidateSha,acceptanceKey:acceptanceKey(old)};

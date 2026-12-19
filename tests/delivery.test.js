@@ -199,7 +199,7 @@ test('independent MCPs deliver through quota takeover, real test failure, rework
     let input = ''; process.stdin.on('data', d => {input += d;});
     process.stdin.on('end', () => {
       if (mode === 'quota') { console.error('usage limit reached'); process.exitCode = 1; return; }
-      if (mode === 'review') return console.log(JSON.stringify({status:'PASS',findings:[]}));
+      if (mode === 'review') return console.log(JSON.stringify(require(${JSON.stringify(require.resolve("../delivery/examples/demo/review-fixture.cjs"))}).demoReview(input)));
       if (mode === 'qa') return console.log(JSON.stringify({status:'PASS',summary:'Evidence exercised'}));
       const file = fs.readFileSync('server.cjs', 'utf8');
       const card = JSON.parse(input.slice(input.indexOf('\\n{') + 1));

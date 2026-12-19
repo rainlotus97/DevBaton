@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 function fingerprint(){
   const hash=createHash('sha256');
   for(const name of ['./index.js','./client.js','../../delivery/core/session.cjs',
-    '../../delivery/core/session-detail.cjs','../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
+    '../../delivery/core/session-detail.cjs','../../delivery/core/session-actions.cjs','../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
     hash.update(readFileSync(new URL(name,import.meta.url)));
   }
   return hash.digest('hex');
@@ -76,7 +76,17 @@ export function apply(ctx){
       if(!cwd)return send(409,{error:'请打开本地项目会话'});
       if(req.method==='POST'){
         if(!desktop&&req.headers['sec-fetch-site']!=='same-origin')return send(403,{error:'仅限本机卡片'});
-        const result=await session.act(id,cwd,req.headers['x-baton-ticket']);
+        let form={};
+        if(req.headers['x-baton-form']==='1'){
+          const chunks=[];let size=0;
+          for await(const chunk of req){
+            size+=Buffer.byteLength(chunk);
+            if(size>98304)return send(413,{error:'内容过长，请精简后重试'});
+            chunks.push(Buffer.from(chunk));
+          }
+          form=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        }
+        const result=await session.act(id,cwd,req.headers['x-baton-ticket'],form);
         if(result.checkUpdate){
           const script=fileURLToPath(new URL('../../scripts/check-update.cjs',import.meta.url));
           const {stdout}=await promisify(execFile)(process.execPath,[script],{

@@ -22,8 +22,9 @@ async function artifact(wf,runId,ref,limit){
   return bytes;
 }
 
-async function inspect({wf,call,entry,projectId},target,issue){
+async function inspect({wf,call,entry,projectId},target,issue,authorize){
   const {kind,runId}=target;
+  if(kind==='settings')return require('./session-actions.cjs').settings(wf,authorize);
   if(kind==='design'){
     if(!entry.selectionId)throw Error('请重新打开项目');
     const response=await fetch((entry.client.endpoint?.origin||origin)+'/card',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
@@ -66,9 +67,10 @@ async function inspect({wf,call,entry,projectId},target,issue){
   const decision=run.acceptance;
   return {title:run.title,sha:run.candidateSha,phase:run.phase,review:run.evidenceReview,
     behaviors:decision?.behaviors,cases:decision?.cases,files:decision?.changedFiles,blocks:decision?.blocks?.length,
-    checks:(run.evidence||[]).map(c=>({check:c.check,summary:c.summary,status:c.status,findings:c.findings,
+    checks:(run.evidence||[]).map(c=>({check:c.check,summary:c.summary,status:c.status,findings:c.findings,coverage:c.context?.coverage,
       cases:c.cases?.map(row=>({id:row.id,status:row.status,summary:row.summary,
         trace:row.trace&&issue('trace',{runId,trace:row.trace,frames:row.frames})}))})),
+    ...(run.phase==='awaiting_acceptance'&&{...await require('./session-actions.cjs').acceptance(wf,runId,target.candidate,authorize)}),
     usage:(run.promptHistory||[]).map(({role,model,tokens,reviewMode})=>({role,model,tokens,reviewMode}))};
 }
 module.exports={inspect};

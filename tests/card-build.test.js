@@ -1,0 +1,24 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const path=require('node:path'),fs=require('node:fs'),os=require('node:os');
+const {bundle}=require('../delivery/desktop/card-build.cjs');
+test('warm bridge cache validates dependencies and rebuilds after same-size edits or corruption',t=>{
+  const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'card-')));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'source.js'),entry=path.join(root,'main.js');
+  const cache=path.join(root,'cache','card.json');
+  fs.mkdirSync(path.dirname(cache));
+  fs.writeFileSync(file,'export default "one"');
+  fs.writeFileSync(entry,'import x from "./source";console.log(x)');
+  const read=()=>bundle(root,{entryPoints:[entry],bundle:true},cache);
+  assert.match(read(),/one/);
+  const ino=fs.statSync(cache).ino;
+  assert.match(read(),/one/);
+  assert.equal(fs.statSync(cache).ino,ino);
+  fs.writeFileSync(file,'export default "two"');
+  assert.match(read(),/two/);
+  const hit=JSON.parse(fs.readFileSync(cache,'utf8'));
+  fs.writeFileSync(cache,JSON.stringify({...hit,code:'corrupt'}));
+  assert.match(read(),/two/);
+  console.log('observation stable cache reused, same-size imported change and damaged bundle invalidated');
+});

@@ -1,0 +1,84 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {review}=require('../delivery/review.cjs');
+const {artifacts,VERSION}=require('../delivery/protocol.cjs');
+const {git}=require('../delivery/git.cjs');
+const {contract,ranges,evaluate,locate,compact}=require('../delivery/review-coverage.cjs');
+const patch=['diff --git a/server.js b/server.js','@@ -31,3 +31,5 @@ fn',' unchanged','+reject(staleRevision);','+persist(value);',' done'].join('\n');
+const request={behaviors:[{id:'save'}],cases:[{id:'save-1'}],evidence:[{check:'functional',cases:[{id:'save-1',lastAssertion:{testId:'status.ok'}}]}]};
+const rows=[
+ {path:'server.js',severity:'note',line:32,behavior:'save',summary:'[behavior] save-1 returns status.ok after persist, rejects stale requests.'},
+ {summary:'[standards] Guard precedes storage writes.'},
+ {summary:'[performance] No loop on save.'},
+ {summary:'[memory] No retained callbacks.'}];
+test('changed file and line, actual final control, all behaviors and risk areas are independently required',()=>{
+ const spec=contract(request,ranges(patch),'full').spec;
+ assert.deepEqual(spec.files,{'server.js':[32,33]});
+ assert.ok(evaluate(spec,rows).complete);
+ for(const invalid of [[],[{summary:'ok'}],rows.slice(1),rows.slice(0,3),...[
+  {path:'other.js'},{line:31},{behavior:'wrong'},{summary:'[behavior] save-10 status.ok'}, {summary:'[behavior] save-1 status.fake'}
+ ].map(ch=>[{...rows[0],...ch},...rows.slice(1)])])assert.equal(evaluate(spec,invalid).complete,false);
+});
+test('a guessed line, fabricated quote or piled-up tags cannot certify the patch',()=>{
+ const source=new Map(),spec=contract(request,ranges(patch,source),'full').spec;
+ const check=(quote,rest=rows.slice(1))=>evaluate(spec,[{...rows[0],summary:rows[0].summary+' `'+quote+'`'},...rest],source).complete;
+ assert.equal(check('persist(value)'),false);
+ assert.equal(check('reject(wrongRevision)'),false);
+ assert.equal(check('reject(staleRevision)',[{summary:'[memory][standards][performance] looks good.'}]),false);
+ assert.equal(check('reject(staleRevision)'),true);
+});
+test('only a unique literal in that changed file can resolve a misnumbered note',()=>{
+ const src=new Map();ranges(patch,src);
+ const note={...rows[0],line:34,summary:'guard uses '+String.fromCharCode(96)+'reject(staleRevision)'+String.fromCharCode(96)};
+ for(const other of [{...note,path:'other.js'},{...note,severity:'blocking'},{...note,summary:'line: 34'}])assert.equal(locate([other],src).length,0);
+ assert.deepEqual(locate([note],src),[{path:'server.js',from:34,to:32}]);
+ const dup=new Map();ranges(patch.replace('persist(value)','reject(staleRevision)'),dup);
+ assert.equal(locate([{...note,line:34}],dup).length,0);
+});
+test('receipt compaction references same-file changed lines only, preserving new observations',()=>{
+ const source=new Map();ranges(patch,source);
+ const row={file:'server.js',assertions:['persist(value);','unknown()'],observations:['actual']};
+ const req={deliveryHistory:{supplements:[{rows:[row,{...row,file:'other.js'}]}]}};
+ const [a,b]=compact(req,{source,anchors:{}}).deliveryHistory.supplements[0].rows;
+ assert.deepEqual(a.alsoExecutedAtChangedLines,[33]);
+ assert.deepEqual(a.assertions,['unknown()']);
+ assert.deepEqual(a.observations,['actual']);
+ assert.deepEqual(b.assertions,row.assertions);
+});
+async function candidate(t,profile){
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'baton-review-')),repo=path.join(root,'repo');
+ fs.mkdirSync(repo);t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const g=(...args)=>git(repo,args);
+ await g('init','-b','dev');
+ fs.writeFileSync(path.join(repo,'client.js'),'exports.payload = mode => ({mode});\n');
+ fs.writeFileSync(path.join(repo,'save.js'),'exports.save = (state, update) => {state.mode = update.mode; return 200};\n');
+ await g('add','.');await g('commit','-m','baseline');
+ const baseSha=await g('rev-parse','HEAD');
+ fs.writeFileSync(path.join(repo,'client.js'),'exports.payload = (mode, revision) => ({mode, revision});\n');
+ fs.writeFileSync(path.join(repo,'save.js'),[
+ 'exports.save = (state, update) => {','  state.mode = update.mode;','  if(state.revision !== update.revision) return 409;',
+ '  state.revision++;','  return 200;','};',''].join('\n'));
+ await g('commit','-am','Save mode with optimistic concurrency');
+ const candidateSha=await g('rev-parse','HEAD');
+ const state={revision:2,mode:'off'};
+ assert.equal(require(path.join(repo,'save.js')).save(state,{mode:'all',revision:1}),409);
+ assert.equal(state.mode,'all');
+ const cfg={repo,project:'probe',platform:'web',agents:{critic:profile},reviewAgent:'critic',requiredChecks:['review']};
+ const audit=review(cfg,path.join(root,'inspect'),artifacts(path.join(root,'logs')));
+ return audit({project:cfg.project,platform:'web',version:VERSION,runId:'probe',revision:'3'.repeat(64),
+   baseSha,candidateSha,agent:'critic',requiredChecks:[],cases:[],evidence:[],baselineEvidence:[],
+   behaviors:[{id:'save',requirement:'The client must include the revision. The server must return 409 for a stale update without changing the mode or revision. A successful update increments revision exactly once.'}]},
+   {key:'probe',signal:new AbortController().signal});
+}
+test('empty JSON PASS from an actual reviewer process stops at REVIEW',async t=>{
+ const result=await candidate(t,{readOnly:true,command:process.execPath,args:['-e','process.stdin.resume();console.log(JSON.stringify({status:"PASS",findings:[]}))']});
+ assert.equal(result.status,'REVIEW');
+ assert.ok(result.context.coverage.missing.includes('改动行 save.js'));
+});
+test('live DSH detects the demonstrated stale save defect before acceptance',{skip:process.env.DEVBATON_LIVE_DSH!=='1'},async t=>{
+ const r=await candidate(t,{provider:'dsh',role:'review',model:'deepseek-flash',effort:'off'});
+ console.log('observation Live defect result',JSON.stringify([r.status,r.context?.tokens,r.findings,r.failure]));
+ assert.equal(r.status,'FAIL');
+ assert.ok(r.findings.some(f=>f.severity==='blocking'&&f.path==='save.js'&&[2,3].includes(f.line)));
+});

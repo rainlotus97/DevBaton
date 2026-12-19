@@ -5,9 +5,7 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', chunk => { prompt += chunk; });
 process.stdin.on('end', () => {
   if (process.argv[2] === 'qa') return console.log(JSON.stringify({ status: 'PASS', summary: '演练检查：机器证据已生成' }));
-  if (process.argv[2] === 'review') return console.log(JSON.stringify({ status: 'PASS', findings: [
-    { severity: 'note', summary: '演练评审使用受控适配器，候选的浏览器与接口用例实际运行。' }
-  ] }));
+  if (process.argv[2] === 'review') return console.log(JSON.stringify(require('./review-fixture.cjs').demoReview(prompt)));
   const card = JSON.parse(prompt.slice(prompt.indexOf('\n{') + 1));
   if (card.task.id === 'guide' && card.task.paths.includes('usage.md')) {
     fs.writeFileSync('usage.md', '# 告警设置\n\n选择告警模式，点击保存。重新打开页面后，检查当前模式与选择一致。\n');

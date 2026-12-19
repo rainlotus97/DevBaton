@@ -76,7 +76,7 @@ async function verify(){
     assert.equal(response.status,200);
     const data=await response.json();
     assert.equal(data.projectId,live?.projectId||'devbaton');
-    const post=(ticket,other={})=>fetch(endpoint,{method:'POST',headers:{...headers,'X-Baton-Ticket':ticket,...other},redirect:'error',signal:AbortSignal.timeout(12000)});
+    const post=(ticket,other={},form)=>fetch(endpoint,{method:'POST',body:form&&JSON.stringify(form),headers:{...headers,'X-Baton-Ticket':ticket,...(form&&{'X-Baton-Form':'1','Content-Type':'application/json'}),...other},redirect:'error',signal:AbortSignal.timeout(12000)});
     assert.equal((await post('invalid')).status,409);
     if(data.briefs.length){
       const other=url+'api/devbaton?session='+encodeURIComponent(fs.readFileSync(path.join(profile,'other'),'utf8'));

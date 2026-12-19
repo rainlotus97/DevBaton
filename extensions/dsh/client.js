@@ -55,6 +55,13 @@ window.__ModuleLoader__.load({
       .db-space .db-sheet .db-head{font-size:15px;padding:14px 22px;border-bottom:1px solid var(--line)}
       .db-space .db-sheet .db-body{padding:16px clamp(8px,2vw,30px);overflow:auto;overscroll-behavior:contain;flex:1}
       .db-space .db-sheet input{padding:8px 12px;border-radius:9px;background:var(--soft);border:1px solid var(--line);color:inherit;max-width:100%}
+      .db-space .db-form{max-width:760px;margin:auto}
+      .db-space .db-field{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 16px;gap:10px}
+      .db-space .db-field select,.db-space .db-field textarea{font:inherit;color:inherit;padding:8px 10px;background:var(--soft);border:1px solid var(--line);border-radius:9px;max-width:100%}
+      .db-space .db-field textarea{width:100%;resize:vertical;line-height:1.6}
+      .db-space .db-field input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
+      .db-space .db-field input[type=number]{width:118px}
+      .db-space .db-submit{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line)}
       .db-space .db-frame{overflow:auto;max-height:58dvh;background:var(--soft)}
       .db-space .db-frame button{padding:0;display:block;min-width:100%;cursor:zoom-in}
       .db-space .db-frame img{display:block;margin:auto}
@@ -98,12 +105,88 @@ window.__ModuleLoader__.load({
         h('button',{disabled:index===steps.length-1,onClick:()=>select(index+1)},'下一步')),
         s.image?h(Frame,{key:index,url,src:s.image,alt:'第 '+(index+1)+' 步截图'}):line('none',grow(muted('该步未采集截图，操作轨迹已保留。')),steps.some((v,i)=>i>index&&v.image)&&h('button',{className:'db-mini',onClick:()=>select(steps.findIndex((v,i)=>i>index&&v.image))},'跳到下一张截图')));
     }
-    function Sheet({url,title,ticket,close}){
+    const labels={standard:'标准交付',light:'轻量开发',fidelity:'高保真 UI',device:'设备交付',hybrid:'桌面协同',cli:'独立执行',desktop:'桌面会话',
+      checkpoints:'关键步骤',all:'每一步',off:'关闭',auto:'按需求判断',required:'必须生成',local_branch:'仅保留本地分支',push:'仅推送分支',draft_pr:'创建草稿 PR',ready_pr:'创建正式 PR'};
+    const label=v=>typeof v==='boolean'?(v?'开启':'关闭'):Object.hasOwn(labels,v)?labels[v]:v??'未设置';
+    function Operation({url,data,done}){
+      const config=data.settings,d=data.decision;
+      const [edits,edit]=useState({}),[pending,ask]=useState(null),[message,notify]=useState(''),[busy,lock]=useState(false);
+      const [feedback,reason]=useState(''),[id,pick]=useState(data.cases?.[0]?.id||''),[waive,allow]=useState(false);
+      const inFlight=useRef(false);
+      async function send(ticket,form){
+        if(inFlight.current)return;
+        inFlight.current=true;lock(true);notify('');
+        try{
+          const response=await fetch(url,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':ticket,
+            ...(form&&{'Content-Type':'application/json','X-Baton-Form':'1'})},body:form&&JSON.stringify(form)});
+          const value=await response.json();
+          if(!response.ok)return notify('未确认操作。请关闭并重新打开，核对版本、输入和项目权限。');
+          if(value.unchanged)return notify('配置没有变化。');
+          if(value.confirm)return ask({ticket:value.confirm,title:'保存以下配置？',changes:value.changes});
+          done(value.saved?'已保存项目配置。'+(value.restart?'重启项目执行器后生效，正在运行的计划保持不变。':''):
+            value.decision==='return'?'已打回用例 '+id+'，请在任务中查看返修。':value.decision==='retest'?'已安排重新检查。':
+            value.decision==='local'?'已验收并归档到本地。':'已验收，已提交发布请求。');
+        }catch{notify('连接中断。请刷新核对结果，系统不会自动重发。')}
+        finally{inFlight.current=false;lock(false)}
+      }
+      const btn=(title,fn,primary=false,disabled=false)=>h('button',{type:'button',className:primary?'db-primary':'',disabled:busy||disabled,onClick:fn},title);
+      if(message)return line('status',h('p',{role:'status'},message));
+      if(pending)return group('confirm',line('title',h('strong',null,pending.title)),
+        ...(pending.changes||[]).map(c=>line(c.label,grow(c.label),c.updated?'内容已修改':label(c.before)+' → '+label(c.after))),
+        text(pending.form?.feedback),line('controls',btn('取消',()=>pending.changes?done('已取消，未写入配置。'):ask(null)),btn(busy?'处理中…':'确认操作',()=>send(pending.ticket,pending.form),true)));
+      if(config){
+        const {current,options}=config;
+        function field(key,choices){
+          const value=edits[key]??current[key];
+          const set=v=>edit(old=>{const next={...old,[key]:v};if(v===current[key])delete next[key];return next});
+          const props={value:value??'',onChange:e=>set(e.target.value),disabled:busy};
+          const input=choices?h('select',props,...[...new Set([value,...choices])].filter(Boolean).map(v=>h('option',{key:v,value:v},label(v)))):
+            typeof current[key]==='boolean'?h('input',{type:'checkbox',checked:value,disabled:busy,onChange:e=>set(e.target.checked)}):
+            ['rules','documents.storyTemplate'].includes(key)?h('textarea',{...props,rows:key==='rules'?7:3}):
+            ['release.target'].includes(key)?h('input',{...props,type:'text'}):h('input',{...props,type:'number',min:key==='repair.maxRounds'?0:1,
+              onChange:e=>set(e.target.value===''?'':Number(e.target.value))});
+          return h('label',{key,className:'db-field'},config.labels[key],input);
+        }
+        const option=['off','auto','required'];
+        return h('div',{className:'db-form'},
+          muted('按项目生效。保存前可预览差异，当前运行继续使用原配置。'),
+          group('work',line('title',h('strong',null,'工作流与执行器')),
+            field('preset',['standard','light','fidelity','device']),field('workflow.execution',['hybrid','cli','desktop']),
+            field('workflow.concurrency'),options.developer.length>0&&field('workflow.developer',options.developer),
+            options.reviewer.length>0&&field('workflow.reviewer',options.reviewer),field('workflow.componentFirst')),
+          group('test',line('title',h('strong',null,'设计、验证与返修')),
+            field('documents.story',option),field('documents.cases',option),field('documents.storyTemplate'),
+            field('testing.evidence.screenshots',['checkpoints','all']),field('testing.functional.enabled'),field('testing.visual.enabled'),
+            !options.delivery&&field('review.enabled'),field('repair.enabled'),field('repair.maxRounds')),
+          group('rules',line('title',h('strong',null,'用量与评审')),field('usage.runTokens'),field('usage.warnAtPercent'),field('rules')),
+          options.delivery?group('release',line('title',grow(h('strong',null,'交付方式'),muted(config.repository))),
+            field('release.mode',['local_branch','push','draft_pr','ready_pr']),field('release.target'),field('release.autoMerge')):
+            line('local',muted('当前项目仅本地交付，无需远程授权。')),
+          h('div',{className:'db-row db-submit'},grow(muted('已编辑 '+Object.keys(edits).length+' 项')),btn('预览更改',()=>send(config.ticket,edits),true,!Object.keys(edits).length)));
+      }
+      const choose=(action,title)=>ask({title:title+' · '+data.sha.slice(0,12),ticket:d.ticket,
+        form:{action,...(action==='return'?{caseId:id,feedback:feedback.trim()}:{waive})}});
+      const release=label(d.mode)||'提审';
+      return group('decision',
+        line('summary',grow(h('strong',null,'终验决定'),muted('提交 '+data.sha+' · '+data.cases.length+' 条用例'))),
+        ...d.blocked.map((b,i)=>line(i,badge('环境阻塞','db-wait'),grow(b))),
+        d.blocked.length>0&&h('label',{className:'db-field'},'同意豁免上述阻塞，补测前暂停自动合入',h('input',{type:'checkbox',checked:waive,onChange:e=>allow(e.target.checked)})),
+        line('decide',d.actions.includes('local')&&btn('通过并本地归档',()=>choose('local','确认验收并仅本地归档？'),true,!!d.blocked.length&&!waive),
+          d.actions.includes('draft_pr')&&d.mode!=='local_branch'&&btn('通过并'+release,()=>choose('draft_pr','确认推送到 '+d.repo+' 并按 '+d.target+' 的配置执行「'+release+'」？'),false,!!d.blocked.length&&!waive),
+          btn('重新检查',()=>choose('retest','重新执行测试和独立评审？会消耗模型用量，当前验收记录将失效'))),
+        !!data.cases.length&&h('details',null,h('summary',null,'发现问题，打回任务'),
+          h('label',{className:'db-field'},'关联用例',h('select',{value:id,onChange:e=>pick(e.target.value)},...data.cases.map(c=>h('option',{value:c.id,key:c.id},c.id+' · '+c.owner)))),
+          text(data.cases.find(c=>c.id===id)?.expected),
+          h('label',{className:'db-field'},'实际表现',h('textarea',{rows:3,maxLength:3000,value:feedback,placeholder:'说明操作、实际结果和期望结果',onChange:e=>reason(e.target.value)})),
+          line('feedback',btn('打回返修',()=>choose('return','将 '+id+' 打回所属任务并重新检查依赖？'),false,!feedback.trim()))));
+    }
+    function Sheet({url,title,ticket,close,done}){
       const ref=useRef(null),data=useDetail(url,ticket);
       const [trace,play]=useState(''),[query,search]=useState('');
       useEffect(()=>{const el=ref.current;el.showModal();return ()=>el.close()},[]);
       function body(){
         if(!data||data.error)return line('status',muted(data?.error||'正在核对项目与版本…'));
+        if(data.settings)return h(Operation,{url,data,done});
         if(data.image)return h('img',{src:data.image,alt:title,style:{maxWidth:'100%',margin:'auto'}});
         const b=data.brief,plan=b?.plan;
         const cases=data.cases||plan?.cases||[];
@@ -112,10 +195,12 @@ window.__ModuleLoader__.load({
             text(plan?.title),...(plan?.tasks||[]).map(t=>line(t.id,badge(t.id),grow(t.title,muted(t.paths?.join('、')))))),
           data.phase&&line('phase',grow(h('strong',null,data.title),muted(data.sha)),badge(phase[data.phase]||data.phase),
             data.blocks>0&&badge('阻塞 '+data.blocks,'db-wait')),
+          data.decision&&h(Operation,{key:'decision',data,url,done}),
           data.review&&line('limit',muted('同一提交剩余复核 '+data.review.remaining+' 次，重复证据不会触发复核。')),
           ...(data.behaviors||[]).map((v,i)=>line('goal'+i,grow(plain(v)||v.title||v.requirement||v.description))),
           ...(data.checks||[]).map(c=>group(c.check,
             line('main',badge(c.status,c.status==='PASS'?'db-pass':'db-wait'),grow(h('strong',null,checks[c.check]||c.check),muted(plain(c.summary)))),
+            c.coverage&&line('coverage',grow(c.coverage.complete?'已核对 '+c.coverage.files+' 个改动文件 · '+c.coverage.goals+' 项需求 · '+c.coverage.cases+' 条用例':'待核证 · '+c.coverage.missing.join('、'))),
             ...(c.findings||[]).map((f,i)=>line('finding'+i,grow(f.summary,muted([f.path,f.line].filter(Boolean).join(' · '))))),
             ...(c.cases||[]).map(v=>h('div',{key:v.id},
               line('case',grow(v.id,muted(plain(v.summary))),badge(v.status),v.trace&&h('button',{className:'db-mini','data-testid':'baton.trace',
@@ -130,7 +215,7 @@ window.__ModuleLoader__.load({
             h('details',{className:'db-box',key:'c'+i},h('summary',null,[c.id,c.title||plain(c),c.status].filter(Boolean).join(' · ')),
               text(c.precondition),text(c.steps?.map(s=>plain(s)||[s.action,s.testId].join(' ')).join('\n')),
               text(c.expected&&'预期结果 · '+c.expected),text(c.warnings?.join('\n')))),
-          !b&&!data.phase&&!cases.length&&line('empty',muted('暂无用例。'))];
+          !b&&!data.phase&&!data.settings&&!cases.length&&line('empty',muted('暂无用例。'))];
       }
       return h('dialog',{ref,className:'db-sheet','aria-label':title,onCancel:close,onClick:e=>{if(e.target===ref.current)close()}},
         h('div',{className:'db-row db-head'},grow(h('strong',null,title)),h('button',{onClick:close,'aria-label':'关闭详情'},'关闭　×')),
@@ -166,7 +251,7 @@ window.__ModuleLoader__.load({
       const url='/api/devbaton?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
       const headers={'X-DevBaton':'1'};
       useEffect(()=>{
-        if(!sessionId||busy||pending)return;
+        if(!sessionId||busy||pending||sheet)return;
         let timer;
         const ctrl=new AbortController();
         async function sync(){
@@ -182,7 +267,7 @@ window.__ModuleLoader__.load({
         }
         sync();
         return ()=>{ctrl.abort();clearTimeout(timer)};
-      },[url,count,busy,pending]);
+      },[url,count,busy,pending,sheet]);
       useEffect(()=>{select('');open(null);tab('总览')},[row.projectId]);
       async function confirm(){
         lock(true);
@@ -229,7 +314,7 @@ window.__ModuleLoader__.load({
           !d.busy&&line('act',grow(muted(d.plan?'基线 '+(d.plan.baseSha||'').slice(0,10):'可在下方继续讨论')),
             ...(d.generate||[]).map(g=>intent((d.plan?'修订':'生成')+'计划 · '+g.agent,g.ticket,'使用 '+g.agent+' 规划这份需求，将消耗模型用量')),
             d.adopt&&intent('确认计划',d.adopt,'采纳 v'+d.version+' 的任务、依赖及用例，保存为草案'),
-            d.queue&&intent('加入看板',d.queue,'创建运行并等待手动派发，预检可能立即启动')));
+            d.queue&&intent(d.immediate?'确认并启动':'加入看板',d.queue,d.immediate?'将按依赖自动启动 '+d.immediate+' 个任务，可能产生模型费用。本次不自动提审。':'创建运行并等待手动派发，预检可能立即启动')));
       }
       function content(){
         if(view==='总览')return [
@@ -268,7 +353,8 @@ window.__ModuleLoader__.load({
                     ...(c.results||[]).map(v=>line(v.id,badge(v.status),grow(v.id,muted([
                       v.steps!=null&&v.steps+' 步',v.assertions!=null&&v.assertions+' 项断言',v.control].filter(Boolean).join(' · '))))),
                     ...(c.assessments||[]).map(v=>line('qa'+v.id,badge(v.status),grow(v.id,muted(v.reason)))),
-                    ...(c.findings||[]).map((v,i)=>line('issue'+i,badge(v.severity==='blocking'?'阻塞':'意见','db-wait'),
+                    c.coverage&&line('coverage',grow(c.coverage.complete?'已核对 '+c.coverage.files+' 个改动文件 · '+c.coverage.goals+' 项需求 · '+c.coverage.cases+' 条用例':'待核证 · '+c.coverage.missing.join('、'))),
+            ...(c.findings||[]).map((v,i)=>line('issue'+i,badge(v.severity==='blocking'?'阻塞':'意见','db-wait'),
                       grow(v.summary,muted([v.path,v.line].filter(Boolean).join(' · '))))));
                 })]));
         }):empty('暂无运行记录。');
@@ -281,7 +367,7 @@ window.__ModuleLoader__.load({
           comment('运行 '+c.runId+' 任务 '+c.id),c.ticket?button('开始',()=>start({run:c.runId,ticket:c.ticket,label:'启动 '+c.title+(c.units?.length>1?' · 同组 '+c.units.join('、'):'')}),'baton.start','db-primary'):null)):empty('暂无待办。可在需求与设计中关联资料，或查看运行记录。');
       }
       const tasks=()=>[
-        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),button('检查更新',()=>start({ticket:row.checkUpdate,label:'仅查询 GitHub dev，不安装。专用 dev 目录可用 npm run update:apply 更新。'})),reload,create()),
+        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),show('项目设置',row.settings,'项目设置','baton.settings'),button('检查更新',()=>start({ticket:row.checkUpdate,label:'仅查询 GitHub dev，不安装。专用 dev 目录可用 npm run update:apply 更新。'})),reload,create()),
         h('div',{key:'nav',className:'db-nav'},['总览','需求与设计','任务','测试与评审','用例库'].map(v=>
           h('button',{key:v,type:'button','aria-pressed':view===v,disabled:busy,onClick:()=>go(v)},v))),
         h('div',{key:view,className:'db-list'},content())];
@@ -298,7 +384,7 @@ window.__ModuleLoader__.load({
                 row.binding.git?'将为该 Git 仓库启动本地执行器。后续会话自动识别，不会推送代码。':'先保存需求与设计资料，此目录暂不执行开发任务。')),
                 row.binding.ticket&&intent(row.binding.copy?'复制并接入':row.binding.git?'接入本地项目':'绑定资料目录',row.binding.ticket,'绑定到 '+row.binding.directory+'？'))):
             row.projectId?tasks():empty('正在读取当前项目…'),action,
-          sheet&&sheet.project===row.projectId&&h(Sheet,{...sheet,url,close:()=>open(null)})));
+          sheet&&sheet.project===row.projectId&&h(Sheet,{...sheet,key:sheet.ticket,url,close:()=>open(null),done:msg=>{open(null);notify(msg);refresh(x=>x+1)}})));
     }
     // Host adapter. Keep the composer, focus and send action owned by DSH.
     function Conversation({sessionId,useInput,inputActions,openView}){

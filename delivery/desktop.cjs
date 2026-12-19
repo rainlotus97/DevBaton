@@ -12,10 +12,10 @@ const address=require('./desktop/endpoint.cjs');
 
 const uri='ui://uiforge/selection-v2.html',mimeType='text/html;profile=mcp-app';
 const description='Use the current workspace to select designs and documents, then continue in this conversation.';
-let bundled;
+let bundled,encoded;
 function html(){
   if(!bundled){
-    const js=require('esbuild').buildSync({
+    const js=require('./desktop/card-build.cjs').bundle(path.resolve(__dirname,'..'),{
       entryPoints:[path.join(__dirname,'desktop/card.js')],
       bundle:true,
       minify:true,
@@ -25,7 +25,7 @@ function html(){
       loader:{'.css':'empty'},
       define:{'process.env.NODE_ENV':'"production"'},
       write:false
-    }).outputFiles[0].text;
+    });
     const selectCss=fs.readFileSync(path.resolve(__dirname,'../extensions/svg-inbox/select.css'),'utf8');
     const deskCss=fs.readFileSync(path.join(__dirname,'desktop/workbench.css'),'utf8');
     const tokenCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/tokens.css'),'utf8');
@@ -181,7 +181,7 @@ function bridge(registry,port=address.port){
         return res.end(content);
       }
       if(route.split('?')[0]==='/'&&own&&req.method==='GET'){
-        const content=registry.previewProject?html().replace('<body>','<body data-standalone-preview>'):html();
+        const content=registry.previewProject?html().replace('<body>','<body data-standalone-preview>'):(encoded??=Buffer.from(html()));
         // Only the isolated demonstration host opts in to embedding.
         const ancestors=registry.previewProject?'http://127.0.0.1:*':"'none'";
         if(registry.previewProject)res.setHeader('X-DevBaton-Preview-Project',registry.previewProject);
