@@ -259,8 +259,8 @@ function compactReview(data){
     }else if(originals.length<64)originals.push(c);
   }
   for(const row of [...data.baselineEvidence,...data.evidence]){
-    // Only the candidate has a short alias. Baseline measurements retain their exact SHA.
-    if(row.candidateSha&&row.candidateSha===data.candidate)row.candidateSha='$candidate';
+    const matchesCandidate = row.candidateSha && row.candidateSha === data.candidate;
+    if (matchesCandidate) row.candidateSha = '$candidate';
   }
   return data;
 }

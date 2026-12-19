@@ -13,7 +13,12 @@ test('the service alone runs a browser, handles review rejection and rechecks af
   const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'devbaton-detached-'));
   const repo=path.join(root,'repo'), file=path.join(root,'conf.json');
   let started=false;
-  t.after(()=>{if(started){cli('down');started=false}fs.rmSync(root,{recursive:true,force:true})});
+  function stopRunner(){
+    if(!started)return;
+    cli('down');
+    started=false;
+  }
+  t.after(()=>{stopRunner();fs.rmSync(root,{recursive:true,force:true})});
   const servers=[];
   async function port(){
     const server=require('node:net').createServer().listen(0,'127.0.0.1');
@@ -100,5 +105,5 @@ test('the service alone runs a browser, handles review rejection and rechecks af
     console.log('observation native case return reached detached runner',result.phase,packet.cases[0].id,latest.decisions.at(-1).feedback);
     await assert.rejects(actions.act(wf,intent,{action:'local'}));
     assert.equal(await git(repo,['rev-parse','HEAD']),base);
-  } finally {if(started){cli('down');started=false;}}
+  } finally {stopRunner();}
 });

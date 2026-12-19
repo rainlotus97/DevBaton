@@ -1,5 +1,6 @@
 const path = require('node:path');
 const coverage=require('./review-coverage.cjs');
+const continuation=require('./review-focus.cjs');
 const { executionRequest, evidence, requireThat, verifyGate, SHA, artifactRef, VERSION } = require('./protocol.cjs');
 const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { runProcess } = require('./jobs.cjs');
@@ -115,6 +116,8 @@ function reviewHistory(db,run,config,artifacts){
   // all blockers. Never promote the rejected candidate to a trusted baseline.
   const last=run.stageAttempts?.findLast(s=>s.stage==='review');
   const fix=run.corrections?.at(-1);
+  const partial=continuation.prior(run,last,run.reviewAgent||config.reviewAgent,artifacts);
+  if(partial)history.priorAudit=partial;
   if(last?.status==='REVIEW'&&fix&&SHA.test(last.candidateSha)&&fix.previous===last.candidateSha&&fix.candidate===run.candidateSha)
     history.disputedOnParent=last.result?.check?.findings?.filter(f=>f.severity==='blocking');
   const retry=last&&fix&&SHA.test(last.candidateSha)&&['FAIL','REVIEW'].includes(last.status)&&!history.previousCandidateSha&&
@@ -205,6 +208,18 @@ async function reviewPacket(directory, request, signal, provider) {
     }
   }
   const source=new Map();
+  const previousAudit=history.priorAudit;
+  if(!incremental&&previousAudit&&await ancestor(previousAudit.sha,request.candidateSha)){
+    const original=previousAudit.sha===request.candidateSha?patch:
+      await runProcess('git',['-c','core.quotePath=false','diff','--no-color','--no-ext-diff','--no-textconv','--unified=2',start,previousAudit.sha],
+        {cwd:directory,signal,maxCapture:limit+1});
+    if(!original.code&&Buffer.byteLength(original.stdout)<=limit){
+      const names=await git(directory,['diff','--name-only','-z',start,request.candidateSha],signal,true);
+      const part=names.length<2**20&&continuation.focus(request,names.split('\0').filter(Boolean),patch.stdout,original.stdout);
+      if(part)return {mode:'focused',incremental:false,source,anchors:coverage.ranges(part.patch,source),reused:part.reused,blockers:part.blockers,
+        text:'Follow-up. Verified unchanged sections from '+previousAudit.sha+' are indexed in reused.paths. Audit all remaining changes and disputes, including effects on unchanged dependencies. Request missing dependencies if necessary.\n'+compactPatch(part.patch)};
+    }
+  }
   return {mode:incremental?'incremental':'full',incremental,source,anchors:coverage.ranges(patch.stdout,source),text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+compactPatch(patch.stdout)+context};
 }
 
@@ -239,15 +254,16 @@ function review(config, stateDir, artifacts) {
         const start=packet.incremental?history.previousCandidateSha:request.baseSha;
         const names=packet.mode==='evidence'?'':await git(directory,['diff','--name-only','-z',start,request.candidateSha],signal,true);
         requireThat(names.length<2**20,'Review file list truncated');
-        const files=names.split('\0').filter(Boolean);
-        const audit=coverage.contract(request,Object.fromEntries(files.map(f=>[f,packet.anchors?.[f]??null])),packet.mode);
+        const files=names.split('\0').filter(f=>f&&!packet.reused?.paths.includes(f));
+        const audit=coverage.contract(packet.reused?{...request,deliveryHistory:{previousNotes:packet.blockers}}:request,Object.fromEntries(files.map(f=>[f,packet.anchors?.[f]??null])),packet.mode);
         const incrementalDiff = packet.incremental
           ? await git(directory, ['diff', '--stat', history.previousCandidateSha, request.candidateSha], signal)
           : undefined;
         const supplemental=history?.supplements?.length?evidenceContext(request):null;
         const projected=supplemental?.request||request;
         const scopedRequest=history&&!packet.incremental?{...projected,deliveryHistory:{...projected.deliveryHistory,
-          previousCandidateSha:undefined,acceptedRun:undefined,bridge:undefined}}:projected;
+          priorAudit:undefined,previousCandidateSha:undefined,acceptedRun:undefined,bridge:undefined,
+          ...(packet.reused&&{previousNotes:packet.blockers,disputedOnParent:undefined,reused:packet.reused})}}:projected;
         const diff=packet.mode!=='scoped'?undefined:await git(directory,['diff','--stat',request.baseSha,request.candidateSha],signal);
         const packetInput=store=>reviewInput(coverage.compact(scopedRequest,packet),diff,evidenceGaps,store,incrementalDiff,true);
         const input=packetInput();
@@ -294,7 +310,7 @@ function review(config, stateDir, artifacts) {
           report.findings.every(row => row && ['blocking', 'note'].includes(row.severity) && typeof row.summary === 'string' && row.summary.trim())) {
           findings.push(...report.findings);
           const corrected=coverage.locate(findings,packet.source);
-          const receipt={...coverage.evaluate(audit.spec,findings,packet.source),corrected};
+          const receipt={...coverage.evaluate(audit.spec,findings,packet.source),corrected,...(packet.reused&&{reused:packet.reused})};
           if(context)context.coverage=receipt;
           status = report.status==='FAIL'&&!findings.some(row=>row.severity==='blocking')?'REVIEW':report.status !== 'REVIEW' && findings.some(row => row.severity === 'blocking') ? 'FAIL' : report.status;
           if(status==='PASS'&&!receipt.complete){

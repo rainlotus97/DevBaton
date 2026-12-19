@@ -72,6 +72,13 @@ window.__ModuleLoader__.load({
     const grow=(...children)=>h('div',{className:'db-grow'},...children);
     const checks={developer:'开发',planner:'规划',build:'构建',functional:'功能测试',visual:'视觉检查',review:'独立评审',qa:'质量核验',standards:'规范',performance:'性能',memory:'内存'};
     const phase={develop:'开发',preflight:'预检',test:'测试',testing:'测试',review:'独立评审',awaiting_acceptance:'待人工终验',complete:'已结束',integrate:'集成'};
+    function coverageStatus(audit){
+      if(!audit)return null;
+      const reuse=audit.reused?.paths?.length;
+      const scope='已核对 '+audit.files+' 个改动文件'+(reuse?'，复用 '+reuse+' 个未变文件':'');
+      return line('coverage',grow(audit.complete?scope+' · '+audit.goals+' 项需求 · '+audit.cases+' 条用例':
+        '待核证 · '+audit.missing.join('、')));
+    }
     function useDetail(url,ticket){
       const [state,set]=useState(null);
       useEffect(()=>{
@@ -200,7 +207,7 @@ window.__ModuleLoader__.load({
           ...(data.behaviors||[]).map((v,i)=>line('goal'+i,grow(plain(v)||v.title||v.requirement||v.description))),
           ...(data.checks||[]).map(c=>group(c.check,
             line('main',badge(c.status,c.status==='PASS'?'db-pass':'db-wait'),grow(h('strong',null,checks[c.check]||c.check),muted(plain(c.summary)))),
-            c.coverage&&line('coverage',grow(c.coverage.complete?'已核对 '+c.coverage.files+' 个改动文件 · '+c.coverage.goals+' 项需求 · '+c.coverage.cases+' 条用例':'待核证 · '+c.coverage.missing.join('、'))),
+            coverageStatus(c.coverage),
             ...(c.findings||[]).map((f,i)=>line('finding'+i,grow(f.summary,muted([f.path,f.line].filter(Boolean).join(' · '))))),
             ...(c.cases||[]).map(v=>h('div',{key:v.id},
               line('case',grow(v.id,muted(plain(v.summary))),badge(v.status),v.trace&&h('button',{className:'db-mini','data-testid':'baton.trace',
@@ -353,8 +360,8 @@ window.__ModuleLoader__.load({
                     ...(c.results||[]).map(v=>line(v.id,badge(v.status),grow(v.id,muted([
                       v.steps!=null&&v.steps+' 步',v.assertions!=null&&v.assertions+' 项断言',v.control].filter(Boolean).join(' · '))))),
                     ...(c.assessments||[]).map(v=>line('qa'+v.id,badge(v.status),grow(v.id,muted(v.reason)))),
-                    c.coverage&&line('coverage',grow(c.coverage.complete?'已核对 '+c.coverage.files+' 个改动文件 · '+c.coverage.goals+' 项需求 · '+c.coverage.cases+' 条用例':'待核证 · '+c.coverage.missing.join('、'))),
-            ...(c.findings||[]).map((v,i)=>line('issue'+i,badge(v.severity==='blocking'?'阻塞':'意见','db-wait'),
+                    coverageStatus(c.coverage),
+                    ...(c.findings||[]).map((v,i)=>line('issue'+i,badge(v.severity==='blocking'?'阻塞':'意见','db-wait'),
                       grow(v.summary,muted([v.path,v.line].filter(Boolean).join(' · '))))));
                 })]));
         }):empty('暂无运行记录。');

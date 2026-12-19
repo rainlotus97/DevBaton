@@ -124,7 +124,7 @@ test('native confirmation pins the adopted revision and identifies automatic tas
       case 'list_runs':return {runs:[]};
       case 'test_assets':return {total:0};
       case 'get_draft':return {draftVersion:3,draft:{tasks:[{execution:{mode}}]}};
-      case 'validate_draft':return {planHash:'hash',revision:'r',autoDraftPR};
+      case 'validate_draft':assert.equal(args.input.autoDraftPR,false);return {planHash:'hash',revision:'r',autoDraftPR};
       case 'approve_and_start':
         assert.deepEqual(args.input,{draftId:'d',version:3,approval:'r',planHash:'hash'});
         started++;return {id:'run'};
@@ -141,11 +141,14 @@ test('native confirmation pins the adopted revision and identifies automatic tas
   const planned=(await view()).discussion;
   assert.equal(planned.immediate,1);
   assert.ok(planned.queue);
+  assert.equal((await click(planned.queue)).queued,'run');
+  assert.equal(started,1);
+  await click((await view()).briefs[0].ticket);
   mode='manual';
   const ticket=(await view()).discussion.queue;
   assert.equal((await click(ticket)).queued,'run');
   await assert.rejects(click(ticket));
-  assert.equal(started,1);
+  assert.equal(started,2);
 });
 test('native decisions recheck the candidate, bind feedback to an approved case and enforce explicit waivers',async()=>{
   let key='first',blocked=false;
@@ -184,4 +187,25 @@ test('native decisions recheck the candidate, bind feedback to an approved case 
   assert.equal(writes[2][0],'request_changes');
   assert.equal(writes[2][1].caseId,'save');
   console.log('observation rejected stale candidate, unknown case, blank feedback, unsupported publish, unwaived BLOCK and replay. Retest and case return routed separately.');
+});
+test('native settings enforce field type, ranges, enums, scope and optimistic revision at write time',async t=>{
+ const fs=require('node:fs'),path=require('node:path'),repo=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'settings-test-'));
+ t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ const action=require('../delivery/core/session-actions.cjs');
+ const manage=args=>require('../delivery/workflow-config.cjs').manage({repo,profile:'local'},args);
+ const wf=async(name,args)=>name==='workflow_settings'?manage(args):{profile:'local'};
+ let token;
+ const issue=(action,input)=>{token={action,input};return 'ticket'};
+ await action.settings(wf,issue);
+ const first=token;
+ for(const fields of [{'workflow.concurrency':17},{'workflow.concurrency':'3'},{'workflow.execution':'invalid'},
+   {'release.autoMerge':true},{'__proto__.polluted':true},{'review.enabled':0}])await assert.rejects(action.act(wf,first,fields,issue));
+ const file=path.join(repo,'.devbaton/config.yaml');
+ assert.equal(fs.existsSync(file),false);
+ await action.act(wf,first,{'workflow.concurrency':3},issue);
+ assert.equal(fs.existsSync(file),false);
+ manage({revision:first.input.revision,apply:true,patch:{workflow:{concurrency:4}}});
+ await assert.rejects(action.act(wf,token,{},issue),/配置已更新/);
+ assert.equal(manage({}).effective.workflow.concurrency,4);
+ console.log('observation rejected invalid type, range, enum, autoMerge on local, injected key and stale write; 4 retained');
 });

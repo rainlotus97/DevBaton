@@ -112,3 +112,25 @@ test('a scoped review requires local Git proof even when the model reads files s
  assert.equal(check(1,'reject(staleRevision)'),true);
  console.log('observation 69 kB scoped Git patch: line 999, invented text and missing index rejected; line 1 with exact changed guard verified');
 });
+test('partial continuation reuses only byte-identical verified sections and reopens every unresolved path',()=>{
+ const {focus}=require('../delivery/review-focus.cjs');
+ const paths=['server.js','ui.js','miss.js'];
+ const ui=patch.replaceAll('server.js','ui.js');
+ const original=patch+'\n'+ui+'\n'+patch.replaceAll('server.js','miss.js');
+ const source=new Map(),spec=contract(request,ranges(original,source),'full').spec;
+ const notes=[{...rows[0],summary:rows[0].summary+' `reject(staleRevision)`'},...rows.slice(1),
+   {...rows[0],path:'ui.js',severity:'blocking',summary:'[behavior] verify the `reject(staleRevision)` caller.'}];
+ const audit=evaluate(spec,notes,source);
+ assert.deepEqual(audit.missing,['改动行 miss.js']);
+ const priorAudit={sha:'1'.repeat(40),log:'3'.repeat(64),digest:audit.digest,notes};
+ const run=(text=original,prior=priorAudit)=>focus({...request,deliveryHistory:{priorAudit:prior}},paths,text,original);
+ const result=run();
+ assert.deepEqual(result.reused.paths,['server.js']);
+ assert.deepEqual(result.files,['ui.js','miss.js']);
+ assert.equal(result.blockers.length,1);
+ assert.ok(!result.patch.includes('server.js'));
+ assert.equal(run(original.replace('persist(value)','store(value)')),undefined);
+ assert.equal(run(original,{...priorAudit,digest:'2'.repeat(64)}),undefined);
+ assert.equal(run(original,{...priorAudit,notes:notes.slice(0,-1)}),undefined);
+ console.log('observation 3 sections, reused 1 verified, re-audited disputed + missing, changed bytes and bad digest fall back');
+});

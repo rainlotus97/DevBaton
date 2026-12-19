@@ -41,7 +41,7 @@ function contract(request,files,mode){
   const rows=request.evidence?.find(e=>e.check==='functional')?.cases||[];
   const cases=(request.cases||[]).map(c=>[c.id,rows.find(r=>r.id===c.id)?.lastAssertion?.testId]);
   const unresolved=(request.deliveryHistory?.previousNotes||[]).filter(n=>n.severity==='blocking');
-  const spec={goals,cases,files,areas,disputes:mode==='evidence'?unresolved.length:0};
+  const spec={goals,cases,files,areas,disputes:['evidence','focused'].includes(mode)?unresolved.length:0};
   const examples=Object.entries(files).map(([p,lines])=>[p,lines?.[0]??null]);
   const prompt=[
     'Mandatory review receipt for PASS (also supply coverage on REVIEW to preserve the audit). Use the findings schema. Combine references to keep it short.',
@@ -130,7 +130,7 @@ function evaluate(spec,findings,source){
 function compact(request,packet){
   const history=request.deliveryHistory;
   if(!history)return request;
-  const {stages,units,attempts,...rest}=history;
+  const {stages,units,attempts,priorAudit,...rest}=history;
   if(rest.supplements&&packet.anchors){
     rest.supplements=rest.supplements.map(s=>({...s,rows:s.rows.map(row=>{
       const file=packet.source?.get(row.file);
