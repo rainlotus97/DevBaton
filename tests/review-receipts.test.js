@@ -82,3 +82,12 @@ test('live DSH detects the demonstrated stale save defect before acceptance',{sk
  assert.equal(r.status,'FAIL');
  assert.ok(r.findings.some(f=>f.severity==='blocking'&&f.path==='save.js'&&[2,3].includes(f.line)));
 });
+test('headless worksheet requires real answers and keeps all behavior and file IDs',()=>{
+ const spec=contract(request,ranges(patch),'full').spec;
+ const text=require('../delivery/review-coverage.cjs').worksheet(spec);
+ const draft=JSON.parse(text.split('\n').at(-1));
+ assert.deepEqual(draft.findings.map(f=>f.behavior),['save',null,null,null]);
+ assert.equal(draft.findings[0].path,'server.js');
+ assert.match(text,/save-1.*status.ok/);
+ assert.equal(evaluate(spec,draft.findings).complete,false);
+});

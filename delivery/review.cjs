@@ -258,13 +258,14 @@ function review(config, stateDir, artifacts) {
           ]:[]),
           ...(supplemental?['Supplement rows cannot replace gates. sameProofAs indexes supplements from 1. Keep unresolved risks. PreviouslyReviewed is not resolution. Do not re-request proven facts absent a contradiction.']:[]),
           'Report ALL blocking defects across all changed files in one single response with path, line, impact and behavior. Recheck prior disputes against requirements. Missing proof alone: REVIEW listing all precise gaps, not a code failure.',
-          audit.prompt,
-          'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.',
+          ...(provider==='dsh'?[]:[audit.prompt,
+          'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.']),
           packetOnly ? 'All review material is inline. Do not call tools. If a dependency is essential and absent, return REVIEW with the precise missing path and reason.'
             : 'When details is present, read that scoped evidence file before deciding.',
           ...(input.includes('"sameFirstActionsAs"')?['Prepend the first count actions from the named case to each sameFirstActionsAs row.']:[]),
           packet.text,
-          inline ? input : packetInput(artifacts)
+          inline ? input : packetInput(artifacts),
+          ...(provider==='dsh'?[coverage.worksheet(audit.spec)]:[])
         ].join('\n');
         const answer = await invokeAgent(config, agent, instructions, {
           cwd: directory, signal, onTool, packetOnly, role: 'review', readOnly: true, schema: path.join(__dirname, 'review.schema.json')
