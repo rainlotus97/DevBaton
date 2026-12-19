@@ -1,4 +1,22 @@
 import core from '../../delivery/core/session.cjs';
+import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+
+// A linked checkout can change while DSH retains its backend module in
+// memory. Don't accept even a valid click ticket across those installations.
+function fingerprint(){
+  const hash=createHash('sha256');
+  for(const name of ['./index.js','./client.js','../../delivery/core/session.cjs',
+    '../../delivery/core/contract.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
+    hash.update(readFileSync(new URL(name,import.meta.url)));
+  }
+  return hash.digest('hex');
+}
+const loaded=fingerprint();
+function stale(){
+  try{return fingerprint()!==loaded}catch{return true}
+}
+const restart='DevBaton 插件已更新或文件不完整。请检查安装目录，重启 DSH 后再操作。';
 export const inject=['webServer','connection','sessionController','tools'];
 export function apply(ctx){
   const session=core.sessions();
@@ -9,6 +27,7 @@ export function apply(ctx){
     output:{schema:{type:'object',properties:{summary:{type:'string'}},required:['summary'],additionalProperties:false},
       render:(_,v)=>[{type:'text',text:v.summary}]},
     async execute(args,exec){
+      if(stale())return {summary:restart};
       const header=exec.agent?.session.header;
       const state=await session.read(header?.id??exec.agent?.session.id,header?.cwd,{runId:args.runId,material:true});
       const text=JSON.stringify(state);
@@ -30,6 +49,7 @@ export function apply(ctx){
     if(reject!==undefined||req.headers['x-devbaton']!=='1'||!['GET','POST'].includes(req.method)||
       !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress))return send(reject??403,{error:'需要本机 DSH 会话'});
     try{
+      if(stale())return send(409,{error:restart,restart:true});
       const params=new URL(req.url,'http://localhost').searchParams;
       const id=params.get('session');
       const {items}=await ctx.sessionController.list({},AbortSignal.timeout(3000));

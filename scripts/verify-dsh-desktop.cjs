@@ -78,11 +78,23 @@ async function verify(){
     assert.equal((await post('invalid')).status,409);
     if(live)await live.exercise(data,post,async id=>(await fetch(endpoint+'&run='+encodeURIComponent(id),{headers})).json());
     if(data.briefs.length){
-      const ticket=data.briefs[0].ticket;
+      // Dispatch revokes ALL tickets, including unrelated pre-run pins.
+      if(live)assert.equal((await post(data.briefs[0].ticket)).status,409);
+      const fresh=await (await request(headers)).json();
+      const ticket=fresh.briefs.find(b=>b.id===data.briefs[0].id).ticket;
       assert.equal((await post(ticket,{origin:'https://example.org'})).status,403);
       assert.equal((await post(ticket)).status,200);
       assert.equal((await post(ticket)).status,409);
       console.log('Pinned and rejected reuse');
+    }
+    if(live){
+      // Only modify the disposable copy after all ordinary checks.
+      fs.appendFileSync(path.join(home,'stage/extensions/dsh/client.js'),'\n// simulated update\n');
+      const changed=await request(headers);
+      assert.equal(changed.status,409);
+      assert.equal((await changed.json()).restart,true);
+      assert.equal((await (await post('stale')).json()).restart,true);
+      console.log('Mixed-version reads and writes blocked');
     }
     console.log('Desktop Host · session, authenticated read and anonymous denial passed',data.version);
   }finally{

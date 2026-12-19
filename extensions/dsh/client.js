@@ -56,6 +56,7 @@ window.__ModuleLoader__.load({
             const response=await fetch(url,{headers,signal:ctrl.signal});
             const data=await response.json();
             if(!ctrl.signal.aborted)update({...data,run});
+            if(data.restart)return;
           }catch{if(!ctrl.signal.aborted)update({error:'连接中断，正在重试'})}
           if(!ctrl.signal.aborted)timer=setTimeout(sync,document.hidden?60000:12000);
         }
@@ -119,7 +120,7 @@ window.__ModuleLoader__.load({
             h('path',{d:'M8 21l8 8M13 15l5-5',stroke:'#ffbf35'}),h('path',{d:'M20 25l12-14',stroke:'currentColor'})),'DevBaton'),
         open&&h('div',{'data-testid':'baton.status',className:'db-panel'},
           !sessionId?empty('请先选择工作区并新建会话。'):row.error||row.unbound?
-            line('help',grow(h('strong',null,row.error||'当前目录未绑定项目'),muted(row.error?'请检查本机服务，连接恢复后会自动重试。':'选择已接入的工作区，或在工作台「更多」中绑定当前目录。')),reload,row.url&&link(row.url,'打开工作台')):
+            line('help',grow(h('strong',null,row.error||'当前目录未绑定项目'),muted(row.restart?'未派发新的任务。':row.error?'请检查本机服务，连接恢复后会自动重试。':'选择已接入的工作区，或在工作台「更多」中绑定当前目录。')),reload,row.url&&link(row.url,'打开工作台')):
             row.projectId?tasks():empty('正在读取当前项目…')));
     }
     return {inject:['slots'],apply(ctx){

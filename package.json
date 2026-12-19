@@ -8,6 +8,7 @@
   },
   "scripts": {
     "local": "node scripts/local.cjs",
+    "update:check": "node scripts/check-update.cjs",
     "dsh:web": "node scripts/dsh-web.cjs",
     "verify:dsh": "node scripts/verify-dsh.cjs",
     "design:inspect": "node scripts/design-inspect.cjs",
