@@ -313,7 +313,7 @@ function createDevBatonPanel(React,request=window.fetch.bind(window)){
           h('button',{className:'db-primary',disabled:busy,onClick:update?close:confirm},
             update?'完成':busy?'处理中…':'确认')));
     }
-    function Panel({sessionId,quote,endpoint='/api/devbaton',accessory,revision,discuss='请'}){
+    function Panel({sessionId,quote,endpoint='/api/devbaton',accessory,revision,onDisplay,discuss='请'}){
       // Stay inside the host's resizable conversation column. The handles
       // belong to DSH and should remain draggable along their entire height.
       const panel=useRef(null);
@@ -340,6 +340,9 @@ function createDevBatonPanel(React,request=window.fetch.bind(window)){
       const [sheet,open]=useState(null),[version,showVersion]=useState('');
       const show=(title,ticket,name,test)=>ticket&&button(name,()=>open({title,ticket,project:row.projectId}),test,'db-mini');
       const [view,tab]=useState('总览');
+      useEffect(()=>{
+        if(onDisplay&&!row.error&&(row.projectId||row.unbound))return onDisplay(panel.current,view);
+      },[onDisplay,view,row.error,row.projectId,row.unbound]);
       const url=endpoint+'?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
       const headers={'X-DevBaton':'1'};
       useEffect(()=>{

@@ -1,4 +1,4 @@
-import React,{createElement as h,useState,useRef,useEffect} from 'react';
+import React,{createElement as h,useState,useRef,useEffect,useCallback} from 'react';
 import {createRoot} from 'react-dom/client';
 
 // Keep the opaque view key out of requests for static files, referrers and links.
@@ -26,7 +26,7 @@ function Annotation({target,close}){
         body:JSON.stringify({...target,text})});
       const data=await response.json();
       if(!response.ok)return report(data.error);
-      close(brief?'已保存并关联新需求。可在当前会话继续讨论。':'已关联 '+data.count+' 条批注，在原会话说「读取批注」。');
+      close(brief?{brief:true}:data);
     }catch{report('连接中断，请在原会话核对是否已收到批注。')}
     finally{sending.current=false;lock(false)}
   }
@@ -43,12 +43,54 @@ function Annotation({target,close}){
       h('button',{className:'db-primary',disabled:busy||!text.trim(),onClick:save},busy?'关联中…':brief?'保存并关联':'关联到当前会话')));
 }
 function SidePanel(){
-  const [target,edit]=useState(null),[message,show]=useState(''),[revision,reload]=useState(0);
-  const accessory=target?h(Annotation,{target,close:n=>{edit(null);show(n);if(n)reload(x=>x+1)}}):
-    message?h('div',{role:'status',className:'db-row db-action'},
-      h('span',{className:'db-grow'},message),
-      h('button',{onClick:()=>show(0)},'关闭')):null;
-  return h(Panel,{sessionId:'current',endpoint,accessory,revision,quote:(reference,projectId,metadata)=>{
+  const [target,edit]=useState(null),[status,show]=useState(null),[revision,reload]=useState(0);
+  const [notes,sync]=useState(null);
+  const onDisplay=useCallback((root,tab)=>{
+    let timer,frame,controller,disposed=false;
+    function report(){
+      clearTimeout(timer);
+      controller?.abort();
+      controller=new AbortController();
+      const {signal}=controller;
+      const width=root.clientWidth,height=root.clientHeight;
+      const state=!document.hidden&&width&&height?'visible':'hidden';
+      request(endpoint,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Display':'1','Content-Type':'application/json'},
+        body:JSON.stringify({state,tab,width,height}),signal})
+        .then(async r=>{
+          if(!r.ok)return;
+          const data=await r.json();
+          if(!signal.aborted){
+            sync(data);
+            if(data.pending)show(previous=>previous===null||previous.through<data.through?data:previous);
+          }
+        }).catch(()=>{}).finally(()=>{
+          if(!disposed&&!signal.aborted&&state==='visible')timer=setTimeout(report,notes?.pending?2500:25000);
+        });
+    }
+    function schedule(){
+      cancelAnimationFrame(frame);
+      if(document.hidden)return report();
+      frame=requestAnimationFrame(()=>{frame=requestAnimationFrame(report)});
+    }
+    schedule();
+    document.addEventListener('visibilitychange',schedule);
+    return ()=>{
+      disposed=true;
+      document.removeEventListener('visibilitychange',schedule);
+      clearTimeout(timer);cancelAnimationFrame(frame);controller?.abort();
+    };
+  },[notes?.pending]);
+  const message=status?.brief?'已保存并关联新需求。可在当前会话继续讨论。':
+    notes?.pending?'已关联 '+notes.pending+' 条批注，在原会话说「读取批注」。':'当前会话已收到批注';
+  const accessory=target?h(Annotation,{target,close:data=>{
+    edit(null);
+    if(!data)return;
+    show(data);
+    if(data.brief)reload(x=>x+1);
+    else sync({pending:data.count,through:data.through});
+  }}):status&&!status.dismissed?h('div',{role:'status',className:'db-row db-action'},
+    h('span',{className:'db-grow'},message),h('button',{onClick:()=>show({dismissed:true,through:notes?.through??0})},'关闭')):null;
+  return h(Panel,{sessionId:'current',endpoint,accessory,revision,onDisplay,quote:(reference,projectId,metadata)=>{
     edit({reference,projectId,...metadata});
   }});
 }

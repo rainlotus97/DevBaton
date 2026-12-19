@@ -191,8 +191,16 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now,verifyBinding=
         }))})};
     }
     if(focus.material&&entry.selected){
-      const {note,openQuestions,sources,decisions}=await call('design_context',entry.selected);
-      result.material={...entry.selected,note,openQuestions,decisions,sources:sources?.slice(0,8)};
+      const pinned=entry.selected;
+      try{
+        const {note,openQuestions,sources,decisions}=await call('design_context',pinned);
+        if(entry.selected===pinned)result.material={...pinned,note,openQuestions,decisions,sources:sources?.slice(0,8)};
+        else result.notice='关联已切换，请重新读取';
+      }catch(error){
+        // A stale version must not make pending notes impossible to retrieve.
+        if(!error.message.includes('需求对话已更新'))throw error;
+        result.notice='关联的需求已更新，请核对并重新关联。批注仍指向原版本。';
+      }
     }
     return result;
   }

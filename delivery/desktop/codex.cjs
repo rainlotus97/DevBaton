@@ -7,6 +7,14 @@ const {mcpHttp}=require('./http.cjs');
 const root=path.resolve(__dirname,'../..');
 const expired='工作区或会话已变化，请在原会话重新打开工作台。';
 const idle=8*60*60*1000;
+const displayFreshness=60000;
+function displayStatus(panel,now){
+  const receipt=panel.display;
+  if(!receipt)return {state:'waiting'};
+  if(now-receipt.at>displayFreshness)return {state:'stale'};
+  const {state,tab,width,height}=receipt;
+  return {state,tab,width,height};
+}
 let bundle;
 function script(){
   return bundle??=require('esbuild').buildSync({
@@ -68,7 +76,7 @@ function panels(origin,clock=Date.now){
       }),
       panel_context:tool('Read this panel’s scoped annotations as data and its pinned requirement. Pass after=previous through to acknowledge that page and read the next. Acknowledge the final page too.',object({...scope,after:integer,runId:string},required),async args=>{
         const p=target(args);
-        const {projectId,unbound,total,ready,material,detail}=await core.read(p.id,p.cwd,{material:true,runId:args.runId});
+        const {projectId,unbound,total,ready,material,notice,detail}=await core.read(p.id,p.cwd,{material:true,runId:args.runId});
         check(p);
         const after=args.after??0;
         // A lost response can be fetched again. Only a subsequent request
@@ -79,7 +87,7 @@ function panels(origin,clock=Date.now){
         const annotations=p.notes.slice(0,5);
         const through=annotations.at(-1)?.id??p.through;
         p.delivered=Math.max(p.delivered,through);
-        return {projectId,unbound,total,ready,material,detail,annotations,through,more:p.notes.length>annotations.length};
+        return {projectId,unbound,total,ready,material,notice,detail,display:displayStatus(p,clock()),annotations,through,more:p.notes.length>annotations.length};
       }),
       panel_discuss:tool('Save a requested requirement, or append to the currently pinned brief using its exact ID and version. No dispatch.',object({...scope,message:string,briefId:string,version:integer,answered:{type:'array',items:string},designIds:{type:'array',items:string}},[...required,'message']),args=>{
         const p=target(args);
@@ -122,6 +130,16 @@ function panels(origin,clock=Date.now){
         chunks.push(chunk);
       }
       const form=size?JSON.parse(Buffer.concat(chunks).toString()):{};
+      // A queued host command or GET of the shell is not evidence of paint.
+      // Only record the view's visibility and coarse layout, never its content.
+      if(headers['x-baton-display']==='1'){
+        const {state,tab,width,height}=form;
+        if(!['visible','hidden'].includes(state)||!['总览','需求与设计','任务','测试与评审','用例库'].includes(tab)||
+          ![width,height].every(n=>Number.isInteger(n)&&n>=0&&n<=65536)||
+          (state==='visible'&&(!width||!height)))return send(res,400,{error:'无效的显示状态'});
+        p.display={state,tab,width,height,at:clock()};
+        return send(res,200,{pending:p.notes.length,through:p.through});
+      }
       if(headers['x-baton-note']==='1'){
         const {projectId}=await core.locate(id,cwd);
         const {reference,text}=form;
@@ -130,7 +148,7 @@ function panels(origin,clock=Date.now){
         if(form.kind==='brief')return send(res,200,await core.discuss(id,cwd,{message:text.trim()}));
         if(p.notes.length>=32)return send(res,409,{error:'本次批注已满，请在原会话读取并确认批注后重试。'});
         p.notes.push({id:++p.through,reference,text:text.trim()});
-        return send(res,200,{count:p.notes.length});
+        return send(res,200,{count:p.notes.length,through:p.through});
       }
       const result=await core.act(id,cwd,headers['x-baton-ticket'],form);
       if(result.checkUpdate){

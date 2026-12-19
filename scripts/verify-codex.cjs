@@ -41,6 +41,7 @@ async function verify(directory=process.cwd()){
     assert.ok(url.startsWith('http://127.0.0.1:47653/codex/#')&&panelId);
     const context=await invoke('panel_context',{panelId});
     assert.equal(context.projectId,projectId);
+    assert.equal(context.display.state,'waiting');
     assert.deepEqual(context.annotations,[]);
     console.log({skill:skill.name,projectId,unbound:context.unbound,annotations:context.annotations.length});
     if(process.argv.includes('--browser')){
@@ -60,10 +61,13 @@ async function verify(directory=process.cwd()){
         await page.getByRole('button',{name:'关联到当前会话'}).click();
         await page.getByText(/已关联 1 条批注/).waitFor();
         const result=await invoke('panel_context',{panelId});
+        assert.equal(result.display.state,'visible');
+        assert.equal(result.display.tab,'测试与评审');
         assert.equal(result.annotations[0].text,note);
         assert.ok(result.annotations[0].reference.startsWith('运行 '));
         const next=await invoke('panel_context',{panelId,after:result.through});
         assert.deepEqual(next.annotations,[]);
+        await page.getByText('当前会话已收到批注').waitFor();
         await page.getByRole('button',{name:'关闭',exact:true}).click();
         console.log('Codex tool → browser annotation → same Codex thread; no duplicate notes');
         const rows=page.getByTestId('baton.runView');
