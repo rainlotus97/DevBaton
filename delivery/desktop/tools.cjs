@@ -153,10 +153,11 @@ function workspaceTools(registry){
       }),
     setup_project:tool('预览本地 Git 接入。如返回 migration，用户确认后带 migrationDigest 和 apply:true 复制资产并保留原件 / Auto-detect a local Git repository and onboard into DevBaton without YAML.',
       object({
-        directory:string,id:string,label:string,migrationDigest:string,prUrl:string,repository:string,target:string,
+        directory:string,id:string,label:string,initializedInbox:{type:'boolean'},migrationDigest:string,prUrl:string,repository:string,target:string,
         profile:{type:'string',enum:['local','delivery']},apply:{type:'boolean'},start:{type:'boolean'}
       },['directory']),
-      args=>require('../project-auto.cjs').onboardProject(registry,args)),
+      args=>require('../project-auto.cjs').onboardProject(registry,args.initializedInbox?
+        {...args,sourceProjectId:registry.bindings.initializedInbox(args.directory)}:args)),
     handoff:scoped('跨设备任务与代码交接（文件导出导入 / 局域网点对点接力 / 回滚） / Cross-device task and code handoff (file export/import, LAN P2P transfer, rollback).',
       {
         action:{type:'string',enum:['inspect','export_file','import_file','share_lan','pull_lan','rollback','list']},

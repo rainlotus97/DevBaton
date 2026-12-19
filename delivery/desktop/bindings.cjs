@@ -219,7 +219,18 @@ function bindings({ root, all, designs, refreshManaged }) {
       return {directory:dir,projectId:sourceId,identity:revisionFor([identity(dir),row.version]),stale:true};
     }
   }
-  return { list, set, match, automatic, forUpgrade };
+  // A first git init is the only change allowed here. Never recover a
+  // different directory, replacement checkout, inherited binding or workflow.
+  function initializedInbox(directory){
+    const dir=canonical(directory);
+    const row=records().find(x=>x.location===key(dir));
+    const stat=fs.statSync(dir,{bigint:true});
+    requireThat(row&&!all.has(row.projectId)&&fs.existsSync(path.join(dir,'.git'))&&
+      row.source===revisionFor([String(stat.dev),String(stat.ino),undefined])&&
+      forUpgrade(dir,row.projectId)?.stale,stale);
+    return row.projectId;
+  }
+  return { list, set, match, automatic, forUpgrade, initializedInbox };
 }
 
 module.exports = { bindings };

@@ -38,7 +38,14 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     }
     const {client}=entry;
     try{
-      const {projectId}=await client.call('open_workspace',{directory:cwd,lookupOnly:true});
+      let match;
+      try{match=await client.call('open_workspace',{directory:cwd,lookupOnly:true})}
+      catch(error){
+        if(!error.message.includes('目录绑定已失效'))throw error;
+        if(entry.projectId){entries.delete(id);return resolve(id,cwd)}
+        return {entry,changed:true};
+      }
+      const {projectId}=match;
       if(entries.get(id)!==entry)throw Error('会话已切换');
       if(!projectId){
         if(entry.projectId){entries.delete(id);return resolve(id,cwd)}
@@ -81,8 +88,22 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     if(!projectId){
       const result={version,unbound:true};
       const target=interactive&&bindingTarget(cwd);
-      if(target)result.binding={directory:target.directory,git:target.git,
-        ticket:ticket(entry.tickets,{action:'bind',input:target},clock()+90000)};
+      if(target){
+        const {directory,git}=target;
+        if(project.changed&&!git)throw Error('请核对失效绑定');
+        let migration,hasHead;
+        if(git){
+          const preview=await entry.client.call('setup_project',{directory,profile:'local',apply:false,
+            ...(project.changed&&{initializedInbox:true})});
+          migration=preview.migration;
+          hasHead=preview.detected.git.hasHead;
+          if(project.changed&&!migration)throw Error('不允许继承已失效的绑定');
+        }
+        result.binding={directory,git,hasHead,...(migration&&{copy:{label:migration.sourceLabel,
+          briefs:migration.briefs,designs:migration.designs,tasks:migration.tasks}}),
+          ...(!git||hasHead?{ticket:ticket(entry.tickets,{action:'bind',input:{...target,
+            initializedInbox:!!project.changed,migrationDigest:migration?.digest}},clock()+90000)}:{})};
+      }
       return result;
     }
     const {cards}=entry.inbox?{cards:[]}:await wf('task_board',boardRequest({action:'list'}));
@@ -157,7 +178,7 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
         brief.ticket=issue('pin',{briefId:brief.id,version:brief.version});
       }
     }
-    if(focus.runId&&!entry.inbox){
+    if(focus.runId&&!entry.inbox&&(!interactive||result.runs.some(r=>r.id===focus.runId))){
       const info=await wf('run_brief',{runId:focus.runId,...(interactive&&{details:true})});
       result.detail={phase:info.phase,tasks:info.tasks,dispatches:info.dispatches,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
         ...(interactive&&{usage:Object.entries(info.tokenSummary?.byStage||{}).map(([role,usage])=>({
@@ -182,7 +203,10 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
         throw Error('目录已变化');
       const {directory}=now;
       if(now.git){
-        const result=await entry.client.call('setup_project',{directory,profile:'local',apply:true,start:true});
+        const {initializedInbox,migrationDigest}=intent.input;
+        if(initializedInbox!==!!project.changed)throw Error('目录已变化');
+        const result=await entry.client.call('setup_project',{directory,profile:'local',apply:true,start:true,
+          ...(initializedInbox&&{initializedInbox}),...(migrationDigest&&{migrationDigest})});
         if(!result.projectId)throw Error('接入未完成');
       }else await entry.client.call('open_workspace',{directory});
       const bound=await resolve(id,cwd);

@@ -26,7 +26,7 @@ async function inspect({wf,call,entry,projectId},target,issue){
   const {kind,runId}=target;
   if(kind==='design'){
     if(!entry.selectionId)throw Error('请重新打开项目');
-    const response=await fetch(origin+'/card',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
+    const response=await fetch((entry.client.endpoint?.origin||origin)+'/card',{method:'POST',redirect:'error',signal:AbortSignal.timeout(12000),
       headers:{'Content-Type':'application/json','X-UIForge-Inbox':'1'},
       body:JSON.stringify({name:'design_preview',selectionId:entry.selectionId,arguments:{projectId,id:target.id}})});
     if(!response.ok)throw Error('设计预览不可用');

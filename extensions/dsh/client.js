@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
             const data=await response.json();
             if(!ctrl.signal.aborted)update({...data,run});
             if(data.restart)return;
-            if(!ctrl.signal.aborted)timer=setTimeout(sync,document.hidden?60000:data.discussion?.busy?2200:run?5000:15000);
+            if(!ctrl.signal.aborted)timer=setTimeout(sync,document.hidden||data.unbound?60000:data.discussion?.busy?2200:run?5000:15000);
             return;
           }catch{if(!ctrl.signal.aborted)update({error:'连接中断，正在重试'})}
           if(!ctrl.signal.aborted)timer=setTimeout(sync,document.hidden?60000:12000);
@@ -183,6 +183,7 @@ window.__ModuleLoader__.load({
         sync();
         return ()=>{ctrl.abort();clearTimeout(timer)};
       },[url,count,busy,pending]);
+      useEffect(()=>{select('');open(null);tab('总览')},[row.projectId]);
       async function confirm(){
         lock(true);
         try{
@@ -292,8 +293,10 @@ window.__ModuleLoader__.load({
         h('div',{'data-testid':'baton.status',className:'db-panel'},
           !sessionId?empty('请先选择工作区并新建会话。'):row.error||row.unbound?
             group('help',line('title',grow(h('strong',null,row.error||'接入当前工作区'),muted(row.restart?'未派发新的任务。':row.error?'请检查本机服务，连接恢复后会自动重试。':row.binding?.directory||'请先打开本机目录')),reload),
-              row.binding&&line('binding',grow(muted(row.binding.git?'将为该 Git 仓库启动本地执行器。后续会话自动识别，不会推送代码。':'先保存需求与设计资料，此目录暂不执行开发任务。')),
-                intent(row.binding.git?'接入本地项目':'绑定资料目录',row.binding.ticket,'绑定到 '+row.binding.directory+'？'))):
+              row.binding&&line('binding',grow(muted(row.binding.hasHead===false?'空仓库尚无开发基线。请先完成首次 Git 提交，然后刷新。':
+                row.binding.copy?'将从「'+row.binding.copy.label+'」复制 '+row.binding.copy.briefs+' 条需求、'+row.binding.copy.designs+' 份设计、'+row.binding.copy.tasks+' 项任务并保留原件。':
+                row.binding.git?'将为该 Git 仓库启动本地执行器。后续会话自动识别，不会推送代码。':'先保存需求与设计资料，此目录暂不执行开发任务。')),
+                row.binding.ticket&&intent(row.binding.copy?'复制并接入':row.binding.git?'接入本地项目':'绑定资料目录',row.binding.ticket,'绑定到 '+row.binding.directory+'？'))):
             row.projectId?tasks():empty('正在读取当前项目…'),action,
           sheet&&sheet.project===row.projectId&&h(Sheet,{...sheet,url,close:()=>open(null)})));
     }
