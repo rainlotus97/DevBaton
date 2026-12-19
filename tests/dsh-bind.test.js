@@ -106,3 +106,16 @@ test('DSH connects once, inherits subdirectories and isolates nested repos and s
   assert.equal((await read('two',alpha)).projectId,bound);
   console.log('observation Git binding, native SVG, library, concurrent inbox, retained original design and requirement after git init, expired view rejected and nested repo isolated');
 });
+
+test('onboarding skips another registry listener and preserves a registered port', async t => {
+  const {alpha} = await fixture(t);
+  const {detectProject} = require('../delivery/project-auto.cjs');
+  const port = (await detectProject(alpha)).config.port;
+  const other = require('node:net').createServer().listen(port, '127.0.0.1');
+  await once(other, 'listening');
+  t.after(() => other.close());
+  const free = (await detectProject(alpha)).config.port;
+  assert.notEqual(free, port);
+  assert.equal((await detectProject(alpha, [{id:'orders',repo:alpha,port}])).config.port, port);
+  assert.notEqual((await detectProject(alpha, [{id:'other',port:free}])).config.port, free);
+});

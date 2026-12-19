@@ -135,12 +135,17 @@ function detectStack(dir) {
   };
 }
 
-function nextPort(existingProjects = []) {
+async function nextPort(directory, existingProjects) {
+  // Separate registries can start runners concurrently on the same host.
+  const { available } = require('./desktop/service.cjs');
+  const start = 47870, count = 48999 - start;
+  const offset = require('node:crypto').createHash('sha256').update(directory).digest().readUInt32BE() % count;
   const used = new Set(existingProjects.map(p => Number(p?.port ?? 4180)).filter(Number.isInteger));
-  for (let port = 47870; port < 48999; port++) {
-    if (!used.has(port)) return port;
+  for (let i = 0; i < count; i++) {
+    const port = start + (offset + i) % count;
+    if (!used.has(port) && await available(port)) return port;
   }
-  return 47870;
+  throw Error('没有可用的本地执行端口，请停止闲置的执行服务后重试。');
 }
 
 async function detectProject(directory, existingProjects = [], options = {}) {
@@ -170,7 +175,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const profile = options.profile || 'local';
   requireThat(['local', 'delivery'].includes(profile), 'profile 仅支持 local 或 delivery');
   const target = options.target || gitInfo.target || 'main';
-  const port = existing?.port || nextPort(existingProjects);
+  const port = existing?.port || await nextPort(dir, existingProjects);
 
   const config = {
     project: id,

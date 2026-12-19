@@ -104,9 +104,9 @@ function reviewHistory(db,run,config,artifacts){
   // all blockers. Never promote the rejected candidate to a trusted baseline.
   const last=run.stageAttempts?.findLast(s=>s.stage==='review');
   const fix=run.corrections?.at(-1);
-  if(last?.status==='REVIEW'&&fix?.previous===last.candidateSha&&fix.candidate===run.candidateSha)
+  if(last?.status==='REVIEW'&&fix&&SHA.test(last.candidateSha)&&fix.previous===last.candidateSha&&fix.candidate===run.candidateSha)
     history.disputedOnParent=last.result?.check?.findings?.filter(f=>f.severity==='blocking');
-  const retry=last&&['FAIL','REVIEW'].includes(last.status)&&!history.previousCandidateSha&&
+  const retry=last&&fix&&SHA.test(last.candidateSha)&&['FAIL','REVIEW'].includes(last.status)&&!history.previousCandidateSha&&
     fix?.previous===last.candidateSha&&fix?.candidate===run.candidateSha;
   if(!(run.sessionReport||run.legacyLocalOnly||run.sessionCandidate&&run.sessionCandidate===run.candidateSha)||last&&!retry)return history;
   const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
