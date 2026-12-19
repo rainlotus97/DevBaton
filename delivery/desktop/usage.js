@@ -1,4 +1,4 @@
-const roles={assistant:'项目助手',planner:'需求规划',developer:'开发',review:'代码评审',qa:'独立 QA',other:'其他'};
+const roles={desktop:'桌面协同',assistant:'项目助手',planner:'需求规划',developer:'开发',review:'代码评审',qa:'独立 QA',other:'其他'};
 const format=n=>(n||0).toLocaleString('en-US');
 const iso=date=>[date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
 function make(tag,text,cls){
@@ -118,7 +118,7 @@ export function usagePanel({$,wf}){
     }
     byStage.onclick=()=>list(true);byModel.onclick=()=>list(false);list(true);
     breakdown.append(nav,rows);
-    const note=make('small','仅累计已上报的 Token，缓存读取已计入输入。纯脚本测试不调用模型。桌面协同只统计客户端提供的本次用量。');
+    const note=make('small','仅累计已上报的 Token。纯脚本测试不调用模型。Codex 按任务增量统计，DSH 按调用插件的对话轮次统计。缓存已包含在输入内。');
     note.dataset.testid='usage.note';
     const detail=make('small',total.attempts+' 次调用 · '+total.unknownAttempts+' 次未上报'+
       (days.undated?' · '+days.undated.attempts+' 次缺少日期，仅计入累计':'')+' · 按服务所在地日期统计');

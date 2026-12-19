@@ -1,6 +1,7 @@
 import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {promisify} from 'node:util';
+import {nativeMeter} from './meter.js';
 import core from '../../delivery/core/session.cjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -9,7 +10,7 @@ import {readFileSync} from 'node:fs';
 // memory. Don't accept even a valid click ticket across those installations.
 function fingerprint(){
   const hash=createHash('sha256');
-  for(const name of ['./index.js','./client.js','../../delivery/core/session.cjs',
+  for(const name of ['./index.js','./meter.js','../../delivery/usage.cjs','./client.js','../../delivery/core/session.cjs',
     '../../delivery/core/session-detail.cjs','../../delivery/core/session-actions.cjs','../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
     hash.update(readFileSync(new URL(name,import.meta.url)));
   }
@@ -23,6 +24,7 @@ const restart='DevBaton 插件已更新或文件不完整。请检查安装目�
 export const inject=['webServer','connection','sessionController','tools'];
 export function apply(ctx){
   const session=core.sessions();
+  const track=nativeMeter(ctx,session);
   ctx.tools.register({
     name:'devbaton_status',
     description:'Read the current DevBaton board and explicitly pinned brief. Pass a runId for check evidence. Never approves, dispatches or publishes.',
@@ -33,6 +35,7 @@ export function apply(ctx){
       if(stale())return {summary:restart};
       const header=exec.agent?.session.header;
       const state=await session.read(header?.id??exec.agent?.session.id,header?.cwd,{runId:args.runId,material:true});
+      track(exec.agent?.session,state.projectId);
       const text=JSON.stringify(state);
       return {summary:text.length>5200?text.slice(0,5150)+'…（仅摘要，请到卡片查看完整内容）':text};
     }
@@ -50,6 +53,7 @@ export function apply(ctx){
       const header=exec.agent?.session.header;
       const result=await session.discuss(header?.id??exec.agent?.session.id,header?.cwd,
         {...args,designs:args.designIds?.map(id=>({id}))});
+      track(exec.agent?.session,result.projectId);
       return {summary:JSON.stringify(result)};
     }
   });

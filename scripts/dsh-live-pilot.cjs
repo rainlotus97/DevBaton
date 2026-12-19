@@ -15,6 +15,7 @@ function stage(home,server){
     fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(root,'node_modules'));
     fs.symlinkSync(require.resolve('../delivery/export-xlsx.cjs'),path.join(root,'delivery/export-xlsx.cjs'));
     fs.symlinkSync(require.resolve('../delivery/mcp.cjs'),path.join(root,'delivery/mcp.cjs'));
+    for(const name of ['usage','context'])fs.symlinkSync(require.resolve('../delivery/'+name+'.cjs'),path.join(root,'delivery/'+name+'.cjs'));
     fs.mkdirSync(path.join(root,'delivery/desktop'));
     const endpoint=require.resolve('../delivery/desktop/endpoint.cjs');
     const source=fs.readFileSync(endpoint,'utf8');

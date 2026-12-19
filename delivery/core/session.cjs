@@ -278,13 +278,18 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now,verifyBinding=
     entry.tickets.clear();
     entry.selected={briefId:next.briefId,version:next.version};
     entry.generating=undefined;
-    return {...entry.selected,openQuestions:next.openQuestions};
+    return {...entry.selected,projectId:project.projectId,openQuestions:next.openQuestions};
   }
   // Opening a panel and scoping a note need identity, not a task-board query.
   async function locate(id,cwd){
     const {projectId}=await resolve(id,cwd);
     return projectId?{projectId}:{unbound:true};
   }
-  return {read,act,discuss,inspect,locate,release:id=>entries.delete(id)};
+  async function recordUsage(id,cwd,projectId,input){
+    const project=await resolve(id,cwd);
+    if(!projectId||project.projectId!==projectId||project.entry.inbox)return;
+    return project.wf('desktop_receipt',input);
+  }
+  return {read,act,discuss,inspect,locate,recordUsage,release:id=>entries.delete(id)};
 }
 module.exports={sessions};

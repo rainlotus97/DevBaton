@@ -29,7 +29,7 @@ function identity(directory){
   return {cwd,key:JSON.stringify([cwd,stat.dev,stat.ino])};
 }
 
-function panels(origin,clock=Date.now){
+function panels(origin,clock=Date.now,registry){
   // Browser capabilities and chat handles are separate. No "last project",
   // credentials in query strings, global draft or persistent comment store.
   const live=new Map();
@@ -59,7 +59,7 @@ function panels(origin,clock=Date.now){
       return check(panel,directory);
     };
     const scope={directory:string,panelId:string},required=Object.keys(scope);
-    return dispatcher('devbaton-panel',{
+    const dispatch=dispatcher('devbaton-panel',{
       open_panel:tool('Open DevBaton for the absolute current workspace. Show the returned URL in the Codex right browser. Keep panelId in this conversation.',object({directory:string},['directory']),async({directory})=>{
         const p={...identity(directory),owner,id:randomUUID(),view:randomUUID(),last:clock(),notes:[],through:0,delivered:0};
         for(const [id,item] of live)if(clock()-item.last>=idle)release(id);
@@ -95,6 +95,7 @@ function panels(origin,clock=Date.now){
         return core.discuss(p.id,p.cwd,{...args,designs:args.designIds?.map(id=>({id}))});
       })
     });
+    return registry?packet=>require('./codex-meter.cjs').forRegistry(registry)(packet,dispatch):dispatch;
   });
   return async(req,res)=>{
     const url=new URL(req.url,origin());

@@ -30,13 +30,13 @@ function counters(t,exclusive=false){
   if(!count(input+output+(exclusive?cache:0))||(!exclusive&&cache>input))return;
   return {input,output,...(read!=null&&{cacheRead:read}),...(write!=null&&{cacheWrite:write})};
 }
-const desktopSchema=object({input:integer,output:integer,cacheRead:integer,cacheWrite:integer,model:string});
+const desktopSchema=object({host:{type:'string',enum:['codex','dsh']},input:integer,output:integer,cacheRead:integer,cacheWrite:integer,model:string});
 function desktopContext(usage){
   const tokens=counters(usage);
   const model=modelName(usage?.model);
   requireThat(usage===undefined||((!usage.model||model)&&(tokens||
     (model&&['input','output','cacheRead','cacheWrite'].every(k=>usage[k]===undefined)))),
     '桌面实报需要本次输入、输出和有效模型标识，输入应包含缓存，不能填会话累计值');
-  return {provider:'desktop',...(model&&{model}),...(tokens&&{tokens,source:'desktop'})};
+  return {provider:'desktop',...(['codex','dsh'].includes(usage?.host)&&{desktopHost:usage.host}),...(model&&{model}),...(tokens&&{tokens,source:'desktop'})};
 }
 module.exports={codexDefault,counters,modelName,desktopContext,desktopSchema};

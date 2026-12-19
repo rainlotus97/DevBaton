@@ -8,9 +8,10 @@ function ownerFor(config){return revisionFor([config.project,config.repo,config.
 function init(db,config){
   db.exec('CREATE TABLE IF NOT EXISTS assistant_usage(at TEXT, provider TEXT, model TEXT, promptBytes INTEGER, input INTEGER, output INTEGER, cacheRead INTEGER)');
   const columns=db.prepare('PRAGMA table_info(assistant_usage)').all();
-  for(const [key,type] of Object.entries({cacheWrite:'INTEGER',owner:'TEXT',role:'TEXT',modelSource:'TEXT'})){
+  for(const [key,type] of Object.entries({cacheWrite:'INTEGER',owner:'TEXT',role:'TEXT',modelSource:'TEXT',receipt:'TEXT'})){
     if(!columns.some(col=>col.name===key))db.exec('ALTER TABLE assistant_usage ADD COLUMN '+key+' '+type);
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS desktop_usage_once ON assistant_usage(owner,receipt) WHERE receipt IS NOT NULL');
   if(config)db.prepare('UPDATE assistant_usage SET owner=? WHERE owner IS NULL').run(ownerFor(config));
 }
 // Persist routing and counters only, including failed and interrupted turns.
@@ -26,6 +27,20 @@ function record(db,config,role,ctx){
   }
   return summarizeTokens(rows).total;
 }
+// Native desktop events have no CLI job ID. Their opaque idempotency key
+// survives reconnects and process restarts. Never persist chat identifiers.
+function desktopReceipt(db,config,{host,role,receipt,usage}){
+  const {requireThat}=require('./protocol.cjs');
+  const {desktopContext}=require('./usage.cjs');
+  requireThat(['dsh','codex'].includes(host)&&['developer','desktop','planner'].includes(role)&&
+    /^[a-f0-9]{64}$/.test(receipt),'无效的桌面计量来源');
+  const {tokens:t,model}=desktopContext(usage);
+  requireThat(t&&t.input+t.output>0,'缺少本次桌面计数');
+  const info=db.prepare(`INSERT INTO assistant_usage(at,provider,model,input,output,cacheRead,cacheWrite,owner,role,receipt)
+    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`).run(new Date().toISOString(),host+'-desktop',model||null,
+      t.input,t.output,t.cacheRead??0,t.cacheWrite??0,ownerFor(config),role,receipt);
+  return {recorded:info.changes===1};
+}
 function ledger(){
   const buckets=new Map(),models=new Map(),stages=new Map();
   const empty=()=>({input:0,output:0,cacheRead:0,cacheWrite:0,total:0,attempts:0,unknownAttempts:0});
@@ -39,8 +54,9 @@ function ledger(){
     const date=!when||isNaN(time)?'undated':[time.getFullYear(),String(time.getMonth()+1).padStart(2,'0'),String(time.getDate()).padStart(2,'0')].join('-');
     const day=bucket(buckets,date);
     day.stages??={};
-    const role=['assistant','planner','developer','qa','review'].includes(context.role)?context.role:'other';
-    const model=[context.provider||context.agent||'unknown',context.model].filter(Boolean).join(' · ');
+    const role=['assistant','planner','developer','qa','review','desktop'].includes(context.role)?context.role:'other';
+    const provider=context.desktopHost?context.desktopHost+'-desktop':context.provider||context.agent||'unknown';
+    const model=[provider,context.model].filter(Boolean).join(' · ');
     const row=summarizeTokens([context]).total;
     const stage=bucket(stages,role);
     stage.models??=Object.create(null);
@@ -77,4 +93,4 @@ function projectUsage(db,config){
   }
   return report();
 }
-module.exports={projectUsage,ledger,init,record,ownerFor};
+module.exports={desktopReceipt,projectUsage,ledger,init,record,ownerFor};

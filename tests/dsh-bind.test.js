@@ -58,6 +58,12 @@ test('DSH connects once, inherits subdirectories and isolates nested repos and s
   const current=await read('two',dir);
   assert.equal(current.projectId,bound);
   assert.equal(current.inbox,false);
+  const input={host:'dsh',role:'desktop',receipt:'a'.repeat(64),usage:{model:'deepseek-flash',input:1000,output:250,cacheRead:600}};
+  assert.equal((await session.recordUsage('two',dir,bound,input)).recorded,true);
+  assert.equal((await session.recordUsage('two',dir,bound,input)).recorded,false);
+  assert.equal(await session.recordUsage('two',dir,'different',{...input,receipt:'b'.repeat(64)}),undefined);
+  const usage=await (await registry.resolve(bound)).call('project_usage');
+  assert.equal(usage.stages.desktop.models['dsh-desktop · deepseek-flash'].total,1250);
   assert.equal((await read('one',alpha)).projectId,bound);
   await assert.rejects(session.inspect('one',alpha,current.tests));
   const library=await session.inspect('two',dir,current.tests);
