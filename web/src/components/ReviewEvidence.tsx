@@ -3,9 +3,9 @@ import type { Project, RunSummary, WorkbenchViewDeps } from '../types';
 import { bi } from '../lib/i18n';
 
 type Props = {project:Project; runs:RunSummary[]; deps:WorkbenchViewDeps; reload:()=>void};
-type Link = {sourceId:string; caseId:string; rows:{expected:string;steps:number}[]};
+type Link = {sourceId:string; caseId:string; rows:{expected?:string;steps?:number;id:string;assertions?:string[]}[]};
 type Detail = {caseExpectations:{id:string;expected:string}[];reviewSupplements?:Link[];
-  supplementRevision?:string;lastSupplementRevision?:string};
+  evidenceReview?:{added:number;remaining:number};supplementRevision?:string;lastSupplementRevision?:string};
 const message = (e:unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /,'');
 
 export function ReviewEvidence({project,runs,deps,reload}:Props) {
@@ -77,9 +77,13 @@ function Attachments({project,runs,deps,reload,target}:Props & {target:RunSummar
       onClick={()=>act(stale[0])}>{bi('演练跨提交拦截','Try a stale run')}</button>}
     <span>{bi('已关联','Linked')} <b aria-busy={busy} data-testid="review.evidence.count">{links.length}</b></span>
     <span role="status" data-testid="review.evidence.status">{notice}</span>
-    {links.map(l=><small key={l.caseId+l.sourceId}>{l.caseId} · {l.rows.map(r=>r.expected+' ('+r.steps+bi(' 步',' steps')+')').join(' · ')}</small>)}
+    {links.map(l=><small key={l.caseId+l.sourceId}>{l.caseId} · {l.rows.map(r=>r.assertions?r.id+' · '+r.assertions.length+bi(' 项断言',' assertions'):r.expected+' ('+r.steps+bi(' 步',' steps')+')').join(' · ')}</small>)}
+    {detail?.evidenceReview&&<small>{detail.evidenceReview.remaining===0
+      ?bi('已达同一提交复核上限，请核对争议项。仍待核证。','Limit reached. Resolve outstanding evidence gaps before proceeding.')
+      :bi('新增证据 '+detail.evidenceReview.added+' · 剩余复核 '+detail.evidenceReview.remaining+' 次。请一次关联全部缺口。',
+        detail.evidenceReview.added+' new results · '+detail.evidenceReview.remaining+' reviews left. Link all missing evidence together.')}</small>}
     {!project.preview && detail?.supplementRevision && <button type="button" className="primary"
-      disabled={busy||detail.supplementRevision===detail.lastSupplementRevision}
+      disabled={busy||detail.evidenceReview?.remaining===0||detail.evidenceReview?.added===0||detail.supplementRevision===detail.lastSupplementRevision}
       onClick={()=>act()}>{bi('确认调用 AI 复审一次','Request one AI review')}</button>}
   </>;
 }

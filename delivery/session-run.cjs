@@ -162,11 +162,12 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
           runId: string,
           candidateSha: string,
           caseResults: caseArray,
+          proofs:{type:'array',maxItems:12,items:object({caseId:string,sourceId:string},['caseId','sourceId'])},
           reviewSummary: string
         },
         ['runId', 'candidateSha', 'caseResults']
       ),
-      async ({ runId, candidateSha, caseResults, reviewSummary = '当前会话自检与回归验证完成' }) => {
+      async ({ runId, candidateSha, caseResults, proofs=[], reviewSummary = '当前会话自检与回归验证完成' }) => {
         const run = load(runId);
         requireThat(run.sessionMode === true, 'Only session runs support submit_session_candidate');
         requireThat(SHA.test(candidateSha), 'Invalid candidateSha');
@@ -218,6 +219,17 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         const files=(await git(config.repo,['diff','--name-only','--no-renames','-z',base,candidateSha])).split('\0').filter(Boolean);
         const scopes=run.baseline.tasks.flatMap(task=>task.paths);
         requireThat(files.length && files.every(file=>scopes.some(p=>file===p||file.startsWith(p+'/'))),'候选越过任务范围');
+        // Only the local operator collector can issue a receipt. A session
+        // report, CLI output or caller-provided assertion never counts here.
+        if(proofs.length){
+          const {attach,proofState}=require('./review-evidence.cjs');
+          const target={...run,candidateSha,reviewSupplements:[]};
+          for(const {caseId,sourceId} of proofs){
+            attach(target,require('./local-proof.cjs').readProof(config,target,sourceId,caseId));
+          }
+          run.reviewSupplements=target.reviewSupplements;
+          run.reviewedFacts={sha:candidateSha,keys:proofState(target).keys};
+        }
         run.candidateRef='refs/delivery/'+run.id+'/'+candidateSha;
         await git(config.repo,['update-ref',run.candidateRef,candidateSha]);
         if(!run.workflowSnapshot)run.legacyLocalOnly=true;

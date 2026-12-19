@@ -73,6 +73,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
       ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
+      ...(run.hold?.stage==='review'&&run.hold.result?.status==='REVIEW'&&{
+        evidenceReview:(( {keys,...state} )=>state)(require('./review-evidence.cjs').proofState(run))}),
       ...(run.reviewSupplements?.length && {supplementRevision:require('./protocol.cjs').revisionFor(run.reviewSupplements)}),
       title: baseline.title, tasks: baseline.tasks, promptHistory: history, tokenSummary, costSummary, digest,
       planBehaviors: (baseline.behaviors || []).map(({id,requirement,flow,cases})=>({id,requirement,flow,cases})),
@@ -412,7 +414,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.units[key].rebase = true;
       }
     }
-    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+    delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.candidateSha = undefined;
     run.candidateRef = undefined;
     run.evidence = [];
@@ -556,7 +558,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       run.autoDraftPR=false;
     }
     run.retesting = true;
-    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+    delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.phase = 'test';
     run.testInfrastructureRetries = 0;
     run.evidence = [];
@@ -999,6 +1001,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
           ...require('./review.cjs').reviewHistory(db,run,config,artifacts),
+          verifiedSteps:require('./review-evidence.cjs').verifiedSteps(run,artifacts),
           ...(run.reviewSupplements?.length && {supplements:run.reviewSupplements.filter(r=>r.sha===run.candidateSha),
             previousNotes:run.previousReviewNotes}),
           observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
@@ -1421,7 +1424,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.modelRoles=fix.modelRoles;
         run.roleCursors={};
         run.candidateSha=candidate;
-        delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+        delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
         run.candidateRef=ref;
         const needsPreflight = run.qualityChecks.length && baselineGaps(run).length !== 0;
         run.retesting=true;

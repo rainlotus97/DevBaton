@@ -31,27 +31,32 @@ function priorReceipt(run,agent,artifacts){
 // Omit transport-only locators from the model packet. Full, revalidated
 // receipts stay on the run for the gate, inspection and the next re-review.
 function evidenceContext(request){
-  const {priorProofs,supplements,previousNotes,...history}=request.deliveryHistory;
+  const {priorProofs,supplements,previousNotes=[],...history}=request.deliveryHistory;
   const basis=reviewBasis(request);
   const proofs=supplements.map(revisionFor);
   const seen=new Set(priorProofs?.basis===basis&&priorProofs.proofs.every(h=>proofs.includes(h))
     ?priorProofs.proofs:[]);
   const paths=new Set(previousNotes.map(note=>note.path).filter(Boolean));
   let indexed=0;
+  const unique=new Map();
   const projected=supplements.map(({caseId,rows},i)=>({
     caseId,rows:rows.map(row=>{
       const {traceRef,trace,report,artifacts,source,...content}=row;
-      // Keep replays, failures, cited tests and new observations in full.
-      // Only previously reviewed local PASS rows may become index entries.
+      // A previous REVIEW is not an acknowledgement of every assertion.
+      // Reuse identical content within this packet, never a title from an
+      // earlier model context. Keep the source scope on each reference.
+      const key=revisionFor([caseId,content]);
+      if(row.file&&unique.has(key)&&unique.get(key)!==i+1)return {file:row.file,id:row.id,status:row.status,sameProofAs:unique.get(key)};
+      if(row.file)unique.set(key,i+1);
+      // A marker is metadata only. Keep even previously reviewed PASS rows.
       if(!seen.has(proofs[i])||!row.file||!Array.isArray(row.assertions)||row.status!=='PASS'||
           paths.has(row.file)||previousNotes.some(note=>note.summary?.includes(row.file)))return content;
       indexed++;
-      return {file:row.file,id:row.id,status:row.status,previouslyReviewed:true};
+      return {...content,previouslyReviewed:true};
     })
   }));
   return {
-    request:{...request,deliveryHistory:{runId:history.runId,round:history.round,
-      observations:history.observations,previousBlockers:history.previousBlockers,previousNotes,supplements:projected}},
+    request:{...request,deliveryHistory:{...history,previousNotes,supplements:projected}},
     receipt:{reviewBasis:basis,reviewedProofs:proofs,indexedRows:indexed,proofCount:proofs.length}
   };
 }

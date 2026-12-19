@@ -273,6 +273,7 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff, co
         nameConfirmation:row.supplement?.nameConfirmation,archiveChanges:row.supplement?.archiveChanges,isolatedService:row.supplement?.isolatedService,
         // Include measured status comparisons, not screenshots or full logs.
         ...(row.supplement?.stageInspection && {stageInspection: {
+          scope:'Displayed historical fixture only, separate from candidate QA and verifiedSteps.',
           fixture:row.supplement.stageInspection.fixture, differences:row.supplement.stageInspection.differences,
           panels:row.supplement.stageInspection.observations?.map(({clicked,rows})=>({clicked,rows}))}})
       }))}),

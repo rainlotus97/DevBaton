@@ -66,3 +66,43 @@ test('review transport retains the complete changed lines and exact per-client t
   assert.deepEqual([...a.actions,...b.actions],JSON.parse(encode(false)).cases[1].actions);
   assert.ok(encode(true).length<encode(false).length);
 });
+
+test('review keeps previous real observations, named assertions and uncut output in the fresh model context',()=>{
+  const {request}=scenario();
+  const {request:next}=evidenceContext(request);
+  const first=next.deliveryHistory.supplements[0].rows[0];
+  assert.equal(first.previouslyReviewed,true);
+  assert.deepEqual(first.assertions,['actual === expected']);
+  assert.deepEqual(first.observations,['after restart']);
+  const {proofDetails}=require('../delivery/local-proof.cjs');
+  const observed='告警'.repeat(310);
+  const details=proofDetails("for(const part of ['title','amount'])\n  assert.ok(text.includes(part));", '# observation '+observed);
+  assert.match(details.assertions[0],/amount.*assert.ok/);
+  assert.equal(details.observations[0],observed);
+  console.log('observation referenced list and 620-character output retained, with prior assertion and observation');
+});
+
+test('review deduplicates identical facts across report IDs and stops unresolved follow-ups on the same SHA',()=>{
+  const {attach,proofState,manage}=require('../delivery/review-evidence.cjs');
+  const {request}=scenario();
+  const run={id:'r',phase:'review',paused:true,settings:'s',candidateSha:sha,requiredChecks:['review'],jobs:{},
+    hold:{stage:'review',result:{status:'REVIEW'}},stageAttempts:[]};
+  const item=request.deliveryHistory.supplements[0];
+  assert.equal(attach(run,item),true);
+  const repeat=structuredClone(item);
+  repeat.digest='c'.repeat(64);repeat.sourceId='fresh';repeat.rows[0].report='another TAP duration';
+  assert.equal(attach(run,repeat),false);
+  run.reviewedFacts={sha,keys:proofState(run).keys};
+  assert.equal(proofState(run).added,0);
+  repeat.rows[0].observations.push('actual second client');
+  assert.equal(attach(run,repeat),true);
+  assert.equal(proofState(run).added,1);
+  for(let i=0;i<2;i++)run.stageAttempts.push({stage:'review',candidateSha:sha,result:{check:{context:{reviewMode:'evidence'}}}});
+  assert.equal(proofState(run).remaining,0);
+  assert.throws(()=>manage({load:()=>run,settingsFor:()=>run.settings},
+    {action:'review',candidateSha:sha,confirmed:true,revision:require('../delivery/protocol.cjs').revisionFor(run.reviewSupplements)}),/已复核两次/);
+  assert.equal(run.paused,true);
+  assert.equal(run.hold.result.status,'REVIEW');
+  assert.equal(proofState({...run,candidateSha:'5'.repeat(40)}).remaining,2);
+  console.log('observation same facts rejected, second observation recognized, third review denied, unresolved verdict unchanged');
+});
