@@ -1373,8 +1373,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       save(run,'OBSERVED',point);
       return point;
     }),
-    run_brief: tool('Check progress, next action, first failed case per check and prompt bytes. Up to 20 tasks and 16 checks. No logs.', toolRunId,
-      ({ runId }) => runBrief(load(runId))),
+    run_brief: tool('Check progress, next action, first failed case per check and prompt bytes. Up to 20 tasks and 16 checks. No logs.', object({runId:string,details:{type:'boolean'}},['runId']),
+      ({ runId,details }) => runBrief(load(runId),details)),
     workflow_settings: tool('Inspect, preview or save project workflow configuration and review rules.',
       object({apply:{type:'boolean'}, revision:string, yaml:string, rules:string, patch:record},[]),
       args=>require('./workflow-config.cjs').manage(config,args)),

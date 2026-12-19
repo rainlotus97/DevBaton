@@ -100,7 +100,7 @@ function reviewHistory(db,run,config,artifacts){
   if(prior)history.priorProofs=prior;
   // submit_session_candidate switches sessionMode off before checks start.
   // Only consult accepted snapshots on the first review of a handoff.
-  if(!(run.sessionReport||run.legacyLocalOnly)||run.stageAttempts?.some(s=>s.stage==='review'))return history;
+  if(!(run.sessionReport||run.legacyLocalOnly||run.sessionCandidate&&run.sessionCandidate===run.candidateSha)||run.stageAttempts?.some(s=>s.stage==='review'))return history;
   const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
   for(const {data} of rows.iterate(run.project)){
     const range=acceptedRange(JSON.parse(data),run,config,artifacts);
@@ -109,8 +109,11 @@ function reviewHistory(db,run,config,artifacts){
   return history;
 }
 
-// Avoid accumulating the same prompt on every CLI tool turn. Only label a
-// range complete when git returned it in full, without opaque binary changes.
+// Drop only redundant headers for same-path, regular text edits. Keep every
+// hunk/location, mode change, rename and unusual filename exactly as emitted.
+function compactPatch(text){
+  return text.replace(/^diff --git a\/([\w./-]+) b\/\1\nindex [0-9a-f]+\.\.[0-9a-f]+ 100644\n--- a\/\1\n\+\+\+ b\/\1\n(?=@@ )/gm,'diff --git a/$1 b/$1\n');
+}
 async function reviewPacket(directory, request, signal, provider) {
   const history = request.deliveryHistory || {};
   if (history.supplements?.length && history.previousNotes?.length &&
@@ -148,7 +151,7 @@ async function reviewPacket(directory, request, signal, provider) {
       if(Buffer.byteLength(next)+Buffer.byteLength(patch.stdout)<=limit)context=next;
     }
   }
-  return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+patch.stdout+context};
+  return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+compactPatch(patch.stdout)+context};
 }
 
 function inlineReview(provider,packet,input){
@@ -184,8 +187,8 @@ function review(config, stateDir, artifacts) {
         const supplemental=packet.mode==='evidence'?evidenceContext(request):null;
         const scopedRequest = supplemental?.request || (history && !packet.incremental
           ? { ...request, deliveryHistory:{...history, previousCandidateSha:undefined,acceptedRun:undefined} } : request);
-        const diff=supplemental?undefined:await git(directory,['diff','--stat',request.baseSha,request.candidateSha],signal);
-        const packetInput=store=>reviewInput(scopedRequest,diff,evidenceGaps,store,incrementalDiff);
+        const diff=supplemental||packet.mode==='full'?undefined:await git(directory,['diff','--stat',request.baseSha,request.candidateSha],signal);
+        const packetInput=store=>reviewInput(scopedRequest,diff,evidenceGaps,store,incrementalDiff,true);
         const input=packetInput();
         // Codex receives stdin. An unchanged candidate with additional
         // evidence needs no shell session just because the receipts grew.
@@ -219,6 +222,7 @@ function review(config, stateDir, artifacts) {
           'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.',
           packetOnly ? 'All review material is inline. Do not call tools. If a dependency is essential and absent, return REVIEW with the precise missing path and reason.'
             : 'When details is present, read that scoped evidence file before deciding.',
+          ...(input.includes('"sameFirstActionsAs"')?['Prepend the first count actions from the named case to each sameFirstActionsAs row.']:[]),
           packet.text,
           inline ? input : packetInput(artifacts)
         ].join('\n');
@@ -248,4 +252,4 @@ function review(config, stateDir, artifacts) {
   };
 }
 
-module.exports = { reviewHistory,acceptedRange,inlineReview, review, reviewPacket, previousReview };
+module.exports = { compactPatch,reviewHistory,acceptedRange,inlineReview, review, reviewPacket, previousReview };

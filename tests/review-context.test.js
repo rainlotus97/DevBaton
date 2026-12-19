@@ -50,3 +50,19 @@ test('incomplete log, changed findings, failed or resumed attempts cannot acknow
     const {prior,check}=scenario();assert.ok(prior());edit(check);assert.equal(prior(),undefined);
   }
 });
+test('review transport retains the complete changed lines and exact per-client test actions',()=>{
+  const {compactPatch}=require('../delivery/review.cjs');
+  const patch='diff --git a/src/x.js b/src/x.js\nindex 1111111..2222222 100644\n--- a/src/x.js\n+++ b/src/x.js\n@@ -1 +1 @@\n-return false;\n+return true;\n';
+  assert.equal(compactPatch(patch),patch.split('\n').filter((_,i)=>i===0||i>=4).join('\n'));
+  const rename=patch.replace('b/src/x.js','b/src/y.js');
+  assert.equal(compactPatch(rename),rename);
+  const {reviewInput}=require('../delivery/context.cjs');
+  const steps=Array.from({length:12},(_,i)=>({action:'text',testId:'label',value:'checked '+i}));
+  const request={candidateSha:sha,cases:[{id:'first',steps},{id:'retry',steps:[...steps,{action:'visible',client:'secondary',testId:'done'}]}],
+    evidence:[{check:'functional',candidateSha:sha}]};
+  const encode=short=>reviewInput(request,'',[],null,null,short);
+  const [a,b]=JSON.parse(encode(true)).cases;
+  assert.deepEqual(b.sameFirstActionsAs,{caseId:'first',count:12});
+  assert.deepEqual([...a.actions,...b.actions],JSON.parse(encode(false)).cases[1].actions);
+  assert.ok(encode(true).length<encode(false).length);
+});

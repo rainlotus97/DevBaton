@@ -356,6 +356,9 @@ test('[public] Review reuse requires a matching accepted snapshot, original code
   const db={prepare:()=>({iterate:()=>[{data:JSON.stringify(old)}]})};
   const handoff={...current,sessionMode:false,sessionReport:{cases:[]},stageAttempts:[{stage:'test'}]};
   assert.equal(reviewHistory(db,handoff,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
+  const noReport={...handoff,sessionReport:undefined,candidateSha:"4".repeat(40),sessionCandidate:"4".repeat(40)};
+  assert.equal(reviewHistory(db,noReport,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
+  assert.deepEqual(reviewHistory(db,{...noReport,sessionCandidate:'stale'},config,{}),{});
   handoff.stageAttempts.push({stage:'review',status:'REVIEW'});
   assert.deepEqual(reviewHistory(db,handoff,config,{}),{});
   assert.equal(read({decision:{...old.decision,action:'closed'}}),undefined);

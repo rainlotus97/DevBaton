@@ -239,9 +239,32 @@ function qaPrompt(request, checks, artifacts, instructions, perCase=false) {
   ].filter(Boolean).join('\n');
 }
 
-function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
+// Keep business assertions verbatim. Only earlier, uncompressed cases can be
+// prefix sources, so a reader never has to traverse a chain of references.
+function compactReview(data){
+  const originals=[];
+  for(const c of data.cases||[]){
+    if(!c.actions?.length)continue;
+    let best=0,source;
+    for(const row of originals){
+      let n=0;
+      while(n<row.actions.length&&n<c.actions.length&&row.actions[n]===c.actions[n])n++;
+      if(n>best){best=n;source=row.id}
+    }
+    if(source&&best>=4&&JSON.stringify(c.actions.slice(0,best)).length>100+source.length){
+      c.sameFirstActionsAs={caseId:source,count:best};
+      c.actions=c.actions.slice(best);
+    }else if(originals.length<64)originals.push(c);
+  }
+  for(const row of [...data.baselineEvidence,...data.evidence]){
+    if(row.candidateSha&&row.candidateSha===data.candidate)row.candidateSha='$candidate';
+    else if(row.candidateSha&&row.candidateSha===data.base)row.candidateSha='$base';
+  }
+  return data;
+}
+function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff, concise=false) {
   const summary = { base: request.baseSha, candidate: request.candidateSha, evidenceGaps };
-  return compact({ ...summary, deliveryHistory:request.deliveryHistory, diff: clip(diff, 1600),
+  const data={ ...summary, deliveryHistory:request.deliveryHistory, diff: clip(diff, 1600),
     ...(incrementalDiff ? { incrementalDiff: clip(incrementalDiff, 1600) } : {}),
     ...(request.evidence?.some(e=>e.check==='functional') && {
       observations: request.evidence.find(e=>e.check==='functional').cases?.map(row=>({
@@ -261,7 +284,8 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff) {
           controls.includes(s.action) && s.action!=='visible' ? JSON.stringify(s.value) : undefined
       ].filter(Boolean).join(' ')) })),
     baselineEvidence: (request.baselineEvidence || []).map(checkInfo), evidence: (request.evidence || []).map(checkInfo)
-  }, artifacts, 'review/input', summary);
+  };
+  return compact(concise?compactReview(data):data,artifacts,'review/input',summary);
 }
 
 // Read the attempt history once. Current evidence repeats the latest QA and
@@ -338,7 +362,7 @@ function summarizeTokens(history = [], usage) {
   return { total, byStage, byUnit, byAgent, byModel, hotspots };
 }
 
-function runBrief(run) {
+function runBrief(run,details=false) {
   const history = promptHistory(run);
   const evidence = run.phase === 'preflight' ? run.preflightEvidence : run.evidence;
   const { hold, waiting, candidateSha, phase, paused, round } = run;
@@ -356,9 +380,15 @@ function runBrief(run) {
     tasks: units.sort(([,a],[,b]) => Number(a.state === 'PASS') - Number(b.state === 'PASS'))
       .slice(0, 20).map(([id, unit]) => ({ id, state: unit.state, attempts: unit.attempts.length,
         agent: unit.agent || unit.previous?.agent, error: unit.failure?.code })),
-    checks: (evidence || []).slice(0, 16).map(({ check, status, cases, summary }) => {
+    checks: (evidence || []).slice(0, 16).map(({ check, status, cases, summary, findings, assessments }) => {
       const failed = cases?.find(row => row.status !== 'PASS');
-      return { check, status, ...(failed ? { failure: observation(failed) } :
+      return { check, status, ...(details&&{
+        results:cases?.slice(0,32).map(({id,status,steps,assertions,lastAssertion})=>({
+          id,status,steps,assertions,control:lastAssertion?.testId
+        })),
+        findings:findings?.slice(0,16).map(({severity,path,line,summary})=>({severity,path,line,summary:clip(summary)})),
+        assessments:assessments?.slice(0,32).map(({id,status,reason})=>({id,status,reason:clip(reason)}))
+      }), ...(failed ? { failure: observation(failed) } :
         status !== 'PASS' ? { summary: clip(summary, 180) } : {}) };
     }),
     prompts: { count: history.length, bytes: history.reduce((n, row) => n + (row.promptBytes || 0), 0),

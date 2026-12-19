@@ -226,6 +226,9 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         // once at handoff, never when resuming, retesting or repairing.
         run.deadline=Date.now()+run.policy.maxMinutes*60000;
         run.sessionMode=false;
+        // A report is optional. Bind the handoff itself to the candidate, even
+        // when the caller deliberately left the case results for real QA.
+        run.sessionCandidate=candidateSha;
         run.candidateSha=candidateSha;
         run.phase=run.qualityChecks.length?'preflight':'test';
         run.retesting=true;
