@@ -1,3 +1,6 @@
+import {execFile} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
 import core from '../../delivery/core/session.cjs';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -7,7 +10,7 @@ import {readFileSync} from 'node:fs';
 function fingerprint(){
   const hash=createHash('sha256');
   for(const name of ['./index.js','./client.js','../../delivery/core/session.cjs',
-    '../../delivery/core/contract.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
+    '../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
     hash.update(readFileSync(new URL(name,import.meta.url)));
   }
   return hash.digest('hex');
@@ -34,6 +37,22 @@ export function apply(ctx){
       return {summary:text.length>5200?text.slice(0,5150)+'…（仅摘要，请到卡片查看完整内容）':text};
     }
   });
+  ctx.tools.register({
+    name:'devbaton_discuss',
+    description:'Save a requested DevBaton requirement in this project. For follow-ups pass the pinned briefId and version from devbaton_status. Never starts a planner or dispatches. Ask user to review in the DevBaton tab.',
+    parameters:{message:{type:'string',description:'Requirement or clarification.'},briefId:{type:'string',description:'Selected brief for a follow-up.'},
+      version:{type:'number',description:'Exact pinned version.'},answered:{type:'array',items:{type:'string'},description:'Exact questions answered by the user.'},
+      designIds:{type:'array',items:{type:'string'},description:'Explicit design IDs for a new brief.'}},
+    output:{schema:{type:'object',properties:{summary:{type:'string'}},required:['summary'],additionalProperties:false},
+      render:(_,v)=>[{type:'text',text:v.summary}]},
+    async execute(args,exec){
+      if(stale())return {summary:restart};
+      const header=exec.agent?.session.header;
+      const result=await session.discuss(header?.id??exec.agent?.session.id,header?.cwd,
+        {...args,designs:args.designIds?.map(id=>({id}))});
+      return {summary:JSON.stringify(result)};
+    }
+  });
   ctx.effect(()=>ctx.webServer.register({kind:'exact',auth:'required',path:'/api/devbaton',handler:async(req,res,peer)=>{
     // Desktop 0.3 authenticates before calling a handler and forwards no
     // Origin or Fetch Metadata. Require its authenticated local owner peer.
@@ -57,7 +76,15 @@ export function apply(ctx){
       if(!cwd)return send(409,{error:'请打开本地项目会话'});
       if(req.method==='POST'){
         if(!desktop&&req.headers['sec-fetch-site']!=='same-origin')return send(403,{error:'仅限本机卡片'});
-        return send(200,await session.act(id,cwd,req.headers['x-baton-ticket']));
+        const result=await session.act(id,cwd,req.headers['x-baton-ticket']);
+        if(result.checkUpdate){
+          const script=fileURLToPath(new URL('../../scripts/check-update.cjs',import.meta.url));
+          const {stdout}=await promisify(execFile)(process.execPath,[script],{
+            windowsHide:true,timeout:30000,env:{...process.env,ELECTRON_RUN_AS_NODE:'1'}
+          });
+          return send(200,{update:stdout.trim()});
+        }
+        return send(200,result);
       }
       return send(200,await session.read(id,cwd,{runId:params.get('run')},true));
     }catch{

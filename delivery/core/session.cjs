@@ -23,7 +23,7 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       if(!projectId){entries.delete(id);return}
       if(entry.projectId!==projectId){
         entry.tickets.clear();
-        entry.selected=undefined;
+        entry.selected=entry.generating=undefined;
         const opened=await client.call('open_workspace',{directory:cwd,existingOnly:true,projectId});
         if(opened.projectId!==projectId)throw Error('目录已重新绑定');
         entry.projectId=projectId;
@@ -61,6 +61,40 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
         entry.tickets.set(ticket,{action,input,until:clock()+90000});
         return ticket;
       }
+      result.checkUpdate=issue('updateCheck',{});
+      if(entry.selected){
+        const pinned=entry.selected;
+        try{
+          const item=await call('design_context',{briefId:pinned.briefId,overview:true});
+          if(entry.selected!==pinned)throw Error('资料已切换');
+          // A local planner saves pending and final versions. Never silently
+          // attach edits from another session to this conversation.
+          if(entry.generating===pinned&&item.version===pinned.version+1&&!item.busy&&(item.proposed||item.reply||item.error)){
+            entry.selected={briefId:item.briefId,version:item.version};
+            entry.generating=undefined;
+          }
+          if(item.version!==entry.selected.version)throw Error('版本已变化');
+          result.discussion=item;
+          const target=entry.selected;
+          if(!item.busy){
+            item.generate=(item.planners||[]).map(agent=>({agent,ticket:issue('generate',{...target,agent})}));
+            if(item.proposed&&!item.openQuestions?.length)item.adopt=issue('adopt',target);
+            if(item.adopted){
+              const {draft,draftVersion}=await wf('get_draft',{draftId:item.draftId});
+              if(draftVersion!==item.draftVersion)item.warning='草案已更新，请重新讨论';
+              else if(!draft.tasks.length||draft.tasks.some(t=>t.execution?.mode!=='manual'))
+                item.warning='有任务会自动启动，请先改为手动派发或到工作台复核调度策略';
+              else try{
+                const plan=await wf('validate_draft',{draft});
+                if(plan.autoDraftPR)item.warning='此项目启用了自动提审，请到工作台复核发布权限';
+                else if(plan.revision&&plan.planHash)item.queue=issue('queue',{target,start:{
+                  draftId:item.draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash
+                }});
+              }catch{item.warning='草案校验未通过，请核对基线、依赖和用例'}
+            }
+          }
+        }catch{result.notice='关联的需求已有变化或不可用，请重新关联最新版本'}
+      }
       if(library.runnable&&library.items?.length){
         const {git,baseSha}=await wf('project_info');
         if(baseSha){
@@ -80,10 +114,10 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       }
     }
     if(focus.runId){
-      const info=await wf('run_brief',{runId:focus.runId});
-      result.detail={phase:info.phase,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
+      const info=await wf('run_brief',{runId:focus.runId,...(interactive&&{details:true})});
+      result.detail={phase:info.phase,tasks:info.tasks,dispatches:info.dispatches,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
         ...(interactive&&{usage:Object.entries(info.tokenSummary?.byStage||{}).map(([role,usage])=>({
-          role,calls:usage.attempts,total:usage.hasUsage?usage.total:null,unknown:usage.unknownAttempts
+          role,calls:usage.attempts,input:usage.input,output:usage.output,cache:usage.cacheRead,total:usage.hasUsage?usage.total:null,unknown:usage.unknownAttempts
         }))})};
     }
     if(focus.material&&entry.selected){
@@ -98,10 +132,29 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     if(!intent||intent.until<=clock())throw Error('请重新核对任务');
     const {entry,wf,call}=project;
     entry.tickets.clear();
+    if(intent.action==='updateCheck')return {checkUpdate:true};
     if(intent.action==='pin'){
       await call('design_context',intent.input);
-      entry.selected=intent.input;
+      entry.selected=intent.input;entry.generating=undefined;
       return {selected:true};
+    }
+    if(intent.action==='generate'||intent.action==='adopt'){
+      const generate=intent.action==='generate';
+      const next=await call(generate?'design_turn':'adopt_plan',generate?{...intent.input,message:''}:intent.input);
+      const {briefId}=intent.input;
+      const version=generate?next.version:next.briefVersion;
+      if(!Number.isSafeInteger(version))throw Error('请重新关联最新需求');
+      entry.selected={briefId,version};
+      entry.generating=generate?entry.selected:undefined;
+      return generate?{planning:true}:{adopted:next.draftId};
+    }
+    if(intent.action==='queue'){
+      const {target,start}=intent.input;
+      const item=await call('design_context',{...target,overview:true});
+      if(!item.adopted||item.draftId!==start.draftId||item.draftVersion!==start.version)throw Error('请核对计划');
+      const {id:run}=await wf('approve_and_start',start);
+      entry.selected=undefined;
+      return {queued:run};
     }
     if(intent.action==='test_assets'){
       if((await wf('project_info')).baseSha!==intent.input.baseSha)throw Error('候选提交已变化');
@@ -110,6 +163,19 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     }
     return wf(intent.action,intent.input);
   }
-  return {read,act};
+  async function discuss(id,cwd,{message,version,briefId,answered,designs}){
+    const project=await resolve(id,cwd);
+    if(!project||!message?.trim()||message.length>12000)throw Error('请检查项目和需求内容');
+    const {call,entry}=project;
+    if(briefId&&(!entry.selected||entry.selected.briefId!==briefId||version!==entry.selected.version))
+      throw Error('请先在当前会话中关联需求并核对版本');
+    const next=await (briefId?call('design_turn',{briefId,version,message,answered}):
+      call('compose_brief',{note:message,designs}));
+    entry.tickets.clear();
+    entry.selected={briefId:next.briefId,version:next.version};
+    entry.generating=undefined;
+    return {...entry.selected,openQuestions:next.openQuestions};
+  }
+  return {read,act,discuss};
 }
 module.exports={sessions};

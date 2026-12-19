@@ -577,8 +577,9 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         ...row, ...(createdAt && { createdAt }), ...(updatedAt && { updatedAt })
       }))
     })),
-    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string},['briefId']),async args=>{
+    get_brief:tool('Read planning discussion and current proposal.',object({briefId:string,summaryOnly:{type:'boolean'}},['briefId']),async args=>{
       const item=read(args);
+      if(args.summaryOnly)return item;
       if(item.plan){
         try{item.sourceCards=await require('./source-context.cjs').prepare(config.repo,item.plan)}
         catch(e){item.sourceWarning=e.message}
@@ -699,8 +700,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         try {
           const result=await service('requirements').call(update?'update_draft':'create_draft',{...update,draft,...(!update&&item.createdAt?{createdAt:item.createdAt}:{})});
           if(contract)db.prepare('INSERT OR REPLACE INTO document_receipts(draft,digest) VALUES(?,?)').run(result.draftId,revisionFor(draft));
-          Object.assign(pending,{draftId:result.draftId,draftVersion:result.draftVersion,proposed:false});
-          return result;
+          Object.assign(pending,{adoptedVersion:pending.version+1,draftId:result.draftId,draftVersion:result.draftVersion,proposed:false});
+          return {...result,briefVersion:pending.adoptedVersion};
         } finally {
           delete pending.busy;
           active.delete(item.briefId);

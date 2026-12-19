@@ -85,3 +85,63 @@ test('Desktop overlay preserves profile text and other edits, refuses unmanaged 
   fs.writeFileSync(file,'- name: devbaton-dsh');
   assert.throws(()=>configure(home,'install'),/自定义/);
 });
+test('native discussion preserves the selected project and version, rejects silent cross-session amendments',async()=>{
+  const calls=[];
+  const s=sessions(()=>({call:async(name,args)=>{
+    if(name==='open_workspace')return {projectId:'sample'};
+    calls.push(name);
+    assert.equal(args.projectId,'sample');
+    if(name==='compose_brief'){
+      assert.equal(args.note,'客户端修改模式');
+      assert.deepEqual(args.designs,[{id:'ui'}]);
+      return {briefId:'b',version:1};
+    }
+    assert.equal(name,'design_turn');
+    assert.equal(args.version,1);
+    assert.equal(args.agent,undefined);
+    return {briefId:'b',version:2};
+  }}));
+  const first=await s.discuss('a','dir',{message:'客户端修改模式',designs:[{id:'ui'}]});
+  const reply={...first,message:'并发冲突必须保留现有值'};
+  await assert.rejects(s.discuss('b','dir',reply),/关联/);
+  assert.equal((await s.discuss('a','dir',reply)).version,2);
+  await assert.rejects(s.discuss('a','dir',reply),/版本/);
+  assert.deepEqual(calls,['compose_brief','design_turn']);
+});
+test('native confirmation pins the adopted revision and queues only manual plans with no automatic publication',async()=>{
+  let autoDraftPR=true,mode='manual',adopted=false,started=0;
+  const s=sessions(()=>({call:async(name,args)=>{
+    if(name==='open_workspace')return {projectId:'p'};
+    if(name==='design_catalog')return {items:[],briefs:[{id:'b',version:adopted?4:2}]};
+    if(name==='design_context')return {briefId:'b',version:adopted?4:2,proposed:!adopted,adopted,draftId:'d',draftVersion:3};
+    if(name==='adopt_plan'){
+      assert.equal(args.version,2);
+      adopted=true;
+      return {briefVersion:4,draftId:'d',version:3};
+    }
+    switch(args.action){
+      case 'task_board': return {cards:[]};
+      case 'list_runs':return {runs:[]};
+      case 'test_assets':return {total:0};
+      case 'get_draft':return {draftVersion:3,draft:{tasks:[{execution:{mode}}]}};
+      case 'validate_draft':return {planHash:'hash',revision:'r',autoDraftPR};
+      case 'approve_and_start':
+        assert.deepEqual(args.input,{draftId:'d',version:3,approval:'r',planHash:'hash'});
+        started++;return {id:'run'};
+      default:throw Error(name);
+    }
+  }}));
+  const view=()=>s.read('one','cwd',{},true);
+  const click=t=>s.act('one','cwd',t);
+  await click((await view()).briefs[0].ticket);
+  await click((await view()).discussion.adopt);
+  assert.equal((await view()).discussion.queue,undefined);
+  autoDraftPR=false;
+  mode='auto';
+  assert.equal((await view()).discussion.queue,undefined);
+  mode='manual';
+  const ticket=(await view()).discussion.queue;
+  assert.equal((await click(ticket)).queued,'run');
+  await assert.rejects(click(ticket));
+  assert.equal(started,1);
+});

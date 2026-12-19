@@ -33,7 +33,8 @@ async function verify(){
     assert.ok(url,'DSH Web 未启动，请检查 Profile 和插件版本');
     browser=await launchBrowser(require('playwright-core').chromium);
     const p=await browser.newPage({viewport:{width:1350,height:880}});
-    p.setDefaultTimeout(12000);
+    p.setDefaultTimeout(30000);
+    p.on('pageerror',e=>console.log(e.message.slice(0,180)));
     await p.goto(url);
     for(let i=0;i<2;i++){
       if(i)await p.reload();
@@ -41,12 +42,35 @@ async function verify(){
       const next=p.getByText(label).first();
       if(await next.isVisible()||await next.waitFor({timeout:4500}).then(()=>true,()=>false))await next.click();
       }
-      const button=p.getByTestId('baton.toggle');
-      if(!await button.waitFor({timeout:3000}).then(()=>true,()=>false))await p.getByText(/^(新会话|New Session)$/i).last().click();
+      const button=p.getByText('DevBaton',{exact:true}).first();
+      if(!await button.isVisible()){
+        if(!await p.locator('[contenteditable=true],textarea').last().isVisible())
+          await p.getByText(/^(新会话|New Session)$/i).last().click();
+        const input=p.locator('[contenteditable=true],textarea').last();
+        await input.click();
+        await p.keyboard.type('DevBaton UI smoke test');
+        await p.keyboard.press('Enter');
+        await delay(1000);
+        if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'before.png')});
+      }
       await button.click().catch(async e=>{console.log((await p.locator("body").innerText()).slice(-210));throw e});
       const status=p.getByTestId('baton.status');
-      await status.getByText('devbaton',{exact:true}).waitFor();
+      await status.getByText('devbaton',{exact:true}).waitFor().catch(async error=>{
+        console.log('Panel:',(await status.allTextContents()).join(' ').slice(0,200));
+        if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'failed.png')});
+        throw error;
+      });
       assert.match(await status.innerText(),/任务/);
+      const composer=p.locator('[contenteditable=true],textarea').last();
+      await composer.click();
+      await p.keyboard.type('keep this draft');
+      await status.getByTestId('baton.quote').first().click();
+      const draft=await composer.evaluate(el=>el.innerText||el.value);
+      assert.match(draft,/keep this draft[\s\S]*devbaton_discuss/);
+      await composer.fill('');
+      if(!await status.isVisible())await button.click();
+      await status.getByText('devbaton',{exact:true}).waitFor();
+      if(process.env.DEVBATON_TEST_OUT&&!i)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'overview.png')});
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton').then(r=>r.status)),403);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton?session=invalid',{headers:{'X-DevBaton':'1'}}).then(r=>r.status)),409);
       await status.getByRole('button',{name:'需求与设计',exact:true}).click();
@@ -60,10 +84,12 @@ async function verify(){
         });
         console.log('Pinned version in isolated session');
       }
-      await status.getByRole('button',{name:'运行记录与核验'}).click();
+      await status.getByRole('button',{name:'测试与评审'}).click();
       await status.getByTestId('baton.run').first().click();
       await status.locator('[data-testid="baton.detail"][aria-busy="false"]').waitFor();
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton'+location.search,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':'fake'}}).then(r=>r.status)),409);
+      const panel=await status.boundingBox(),input=await composer.boundingBox();
+      assert.ok(panel.y+panel.height<=input.y,'工作区遮挡输入框 '+JSON.stringify({panel,input}));
       console.log(i?'Reload':'Open',(await status.innerText()).slice(0,32));
     }
     if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'native.png')});

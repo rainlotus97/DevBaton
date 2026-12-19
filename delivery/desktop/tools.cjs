@@ -95,7 +95,20 @@ function workspaceTools(registry){
         return {...summary(item,target.id),sources:item.original.sources.map(({id,name,type})=>({id,name,type}))};
       }),
     design_context:scoped('Read the latest planning inputs, confirmed decisions, open questions, reference index, rules and plan. Pass version to reject stale reads.',
-      {briefId:string,version:integer},['briefId'],async(p,args)=>{
+      {briefId:string,version:integer,overview:{type:'boolean'}},['briefId'],async(p,{overview,...args})=>{
+        if(overview){
+          const [item,{planners}]=await Promise.all([p.call('get_brief',{briefId:args.briefId,summaryOnly:true}),p.call('list_briefs')]);
+          requireThat(args.version===undefined||args.version===item.version,'讨论内容已变化');
+          const plan=item.plan;
+          return {...summary(item,p.id),busy:!!item.busy,planners,error:item.error,adopted:item.adoptedVersion===item.version,
+            draftVersion:item.draftVersion,note:item.original.note,reply:item.messages.at(-1)?.text,
+            sources:item.original.sources.map(({name,type})=>({name,type})),
+            plan:plan&&{title:plan.title,baseSha:plan.baseSha,behaviors:plan.behaviors,
+              tasks:plan.tasks.map(({id,title,paths,dependsOn,execution,agent})=>({id,title,paths,dependsOn,execution,agent})),
+              cases:plan.cases.map(({id,expected,owner,steps,projectCaseSource})=>({
+                id,expected,owner,reused:!!projectCaseSource,steps:steps?.map(({action,testId,client,status})=>[client,action,testId,status].filter(Boolean).join(' '))
+              }))}};
+        }
         const version=args.version??(await p.call('get_brief',{briefId:args.briefId})).version;
         const context=await p.call('brief_context',{...args,version});
         for(const source of context.sources)if(source.more)source.more='read_reference';
@@ -116,7 +129,7 @@ function workspaceTools(registry){
       {briefId:string,version:integer,sourceId:string,name:string,rowId:string,offset:integer,detail:string,node:string,compareSourceId:string},['briefId','version'],
       (p,{sourceId,briefId,version,offset,...args})=>sourceId?p.call('read_brief_source',{briefId,version,sourceId,offset,...args}):p.call('read_brief_section',{briefId,version,offset,...args})),
     design_turn:scoped('Append a user turn. Pass answered with exact resolved questions from this version to remove only those. Pass decisions only to replace the complete confirmed list after explicit user confirmation. Use references, files, or workspace filePaths to supplement.',
-      {...scope,message:string,answered:array(string),decisions:array(string),references:array(record),files:array(record),filePaths:array(string)},['briefId','version','message'],
+      {...scope,message:string,agent:string,answered:array(string),decisions:array(string),references:array(record),files:array(record),filePaths:array(string)},['briefId','version','message'],
       async(p,args)=>{
         guardRefs(args.references||[]);
         const mounted=resolveWorkspaceFiles(p.info?.repo||p.info?.root,args.filePaths);
@@ -129,7 +142,7 @@ function workspaceTools(registry){
     adopt_plan:scoped('Only after explicit human adoption. Saves editable draft. Does not start or publish.',
       scope,['briefId','version'],async(p,args)=>{
         const result=await p.call('adopt_plan',args);
-        return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,title:result.draft.title,
+        return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,briefVersion:result.briefVersion,title:result.draft.title,
           ...(result.createdAt&&{createdAt:result.createdAt}),...(result.updatedAt&&{updatedAt:result.updatedAt})};
       }),
     workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema).',

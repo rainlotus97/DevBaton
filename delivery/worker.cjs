@@ -118,7 +118,7 @@ function packetArgs(args,planning=false,images=false) {
   return [...(args.includes('--ephemeral')?[]:['--ephemeral']), ...settings.flatMap(setting=>['-c',setting])];
 }
 
-async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false, qaImages=false,
+async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false, groupEdit = false, qaImages=false,
   role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
   const options = assertAgentRole(config, profile, role);
   requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
@@ -135,8 +135,8 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const edit=role==='developer'&&packetOnly&&schema===compactEdit.schema;
     try{
       requireThat(!sessionId&&(edit||readOnly&&(packetOnly||role==='planner'&&!prompt.includes('"more":'))),
-        'DSH 隔离任务需要完整文本或单文件开发范围，请补齐资料或改用工作区执行器');
-      const response=await require('./dsh-packet.cjs').packet(prompt+(edit?'\nReturn only JSON {"summary":"...","edits":[{"before":"...","after":"..."}]}':''),
+        'DSH 隔离任务需要完整文本或最多四个小文件的开发范围，请补齐资料或改用工作区执行器');
+      const response=await require('./dsh-packet.cjs').packet(prompt+(edit&&groupEdit?'\nReturn only JSON {"summary":"...","edits":[{"file":0,"before":"...","after":"..."}]} using the correct file index per edit.':edit?'\nReturn only JSON {"summary":"...","edits":[{"before":"...","after":"..."}]}':''),
         {signal,timeout:options.timeoutMs});
       const message=response.answer.replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
       return {code:0,message,context:{...context,model:response.model,tokens:response.tokens,contextMode:edit?'edit':'packet'},
@@ -371,7 +371,7 @@ function worker(config, stateDir, artifacts) {
         !request.sourceContext?.references?.length && !request.sourceContext?.dependencies?.length &&
         !request.sourceContext?.partial && !request.task.readPaths?.length && !request.failure && !prompt.includes('"details":') &&
         Buffer.byteLength(config.projectRules||'')<=4096 &&
-        await (embedded&&options.multiFile?compactEdit.prepareGroup:compactEdit.prepare)(directory,checkpoint.inputSha,request.task,signal);
+        await ((options.provider==='dsh'||embedded&&options.multiFile)?compactEdit.prepareGroup:compactEdit.prepare)(directory,checkpoint.inputSha,request.task,signal);
       if(embedded){
         if(!edit||dependencies.length|| (await changedFiles(directory,checkpoint.inputSha,signal)).length){
           return {status:'REVIEW',code:'PI_SCOPE',agent:provider,
@@ -388,7 +388,7 @@ function worker(config, stateDir, artifacts) {
           return {status:signal.aborted?'CANCELED':'REVIEW',code:'PI_DEVELOPER',agent:provider,context:error.context,message:error.message};
         }
       }else result = await invokeAgent(config, provider, edit ? compactEdit.prompt(prompt,edit,config.projectRules) : prompt, {
-        ...(edit && {packetOnly:true,schema:compactEdit.schema}),
+        ...(edit && {packetOnly:true,groupEdit:!!edit.files,schema:compactEdit.schema}),
         cwd: directory, signal, onTool, sessionId, role: 'developer', mode,
         onSpawn: pid => writeAtomic(activeFile, String(pid))
       });

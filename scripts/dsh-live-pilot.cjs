@@ -13,7 +13,7 @@ async function prepare(home) {
   await once(socket,'listening');
   const port=socket.address().port;
   await new Promise(resolve=>socket.close(resolve));
-  const host=await require('../delivery/examples/local-pilot.cjs').pilot({port,agent:'codex',board:true,modelCenter:true});
+  const host=await require('../delivery/examples/local-pilot.cjs').pilot({port,agent:'codex',board:true,modelCenter:true,multiFile:true});
   let server;
   function stop(){
     server?.close();
@@ -33,35 +33,11 @@ async function prepare(home) {
     server=require('../delivery/desktop.cjs').bridge(registry,0);
     await once(server,'listening');
     const {draftId}=host;
-    if(process.argv.includes('--plan')){
-      const {initial,briefId}=await require('../delivery/examples/board-brief.cjs')(call,draftId);
-      const {planners}=await call('list_briefs');
-      const {version}=await call('get_brief',{briefId});
-      let item=await call('brief_turn',{briefId,version,agent:planners[0]});
-      for(let i=0;item.busy&&i<180;i++){
-        await new Promise(r=>setTimeout(r,1000));
-        item=await call('get_brief',{briefId});
-      }
-      assert.ok(!item.busy&&!item.error&&item.proposed,item.error||'未生成有效修订');
-      const usage=item.messages.at(-1).usage;
-      assert.equal(usage.provider,'dsh');
-      assert.equal(item.testCoverage.unique,4);
-      assert.deepEqual(item.plan.tasks,initial.draft.tasks);
-      assert.equal(item.plan.cases.filter(c=>c.projectCaseSource).length,2);
-      assert.deepEqual(item.testCoverage.groups.flatMap(g=>g.required),[]);
-      console.log('Verified planning',usage.provider,usage.tokens,'2 reused cases');
-      await call('adopt_plan',{briefId,version:item.version});
-    }
-    const {draft,draftVersion}=await call('get_draft',{draftId});
-    if(process.argv.includes('--plan'))assert.equal(draft.cases.length,4);
-    const plan=await call('validate_draft',{draft});
-    // Test fixture only. No real project or real acceptance decision.
-    const {id:runId}=await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash});
-    console.log('Isolated runner',host.config,runId,draft.cases.map(c=>[c.id,c.steps.length]));
+    const seed=process.argv.includes('--plan')?await require('../delivery/examples/board-brief.cjs')(call,draftId):null;
     // Stage just the installed plugin and its two relative imports in the
     // disposable host. All host authentication and actual MCP calls stay on.
     const root=path.join(home,'stage');
-    for(const name of ['extensions/dsh','delivery/core','scripts/dsh-web.cjs','scripts/dsh-desktop.cjs'])fs.cpSync(path.join(__dirname,'..',name),path.join(root,name),{recursive:true});
+    for(const name of ['extensions/dsh','delivery/core','scripts/dsh-web.cjs','scripts/dsh-desktop.cjs','scripts/check-update.cjs'])fs.cpSync(path.join(__dirname,'..',name),path.join(root,name),{recursive:true});
     fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(root,'node_modules'));
     fs.symlinkSync(require.resolve('../delivery/mcp.cjs'),path.join(root,'delivery/mcp.cjs'));
     fs.mkdirSync(path.join(root,'delivery/desktop'));
@@ -70,8 +46,62 @@ async function prepare(home) {
     const base='const port = '+require(endpoint).port+';';
     assert.ok(source.includes(base),'未能隔离工作台地址');
     fs.writeFileSync(path.join(root,'delivery/desktop/endpoint.cjs'),source.replace(base,'const port = '+server.address().port+';'));
+    if(seed){
+      // Exercise the same workspace tool used by a native conversation. The
+      // actual button flow below pins and checks the resulting exact version.
+      const session=require(path.join(root,'delivery/core/session.cjs')).sessions();
+      const screen=await session.read('brief',config.repo,{},true);
+      const target=screen.briefs.find(b=>b.id===seed.briefId);
+      await session.act('brief',config.repo,target.ticket);
+      const next=await session.discuss('brief',config.repo,{briefId:seed.briefId,version:target.version,
+        message:'确认客户端 page.cjs 和服务端 host.cjs 都需要修改。保留原计划，只关联上述两条项目用例。'});
+      assert.equal(next.version,target.version+1);
+      assert.equal((await session.read('brief',config.repo,{material:true})).material.version,next.version);
+    }
     return {stop,projectId,cwd:config.repo,configure:require(path.join(root,'scripts/dsh-desktop.cjs')).configure,
       async exercise(data,post,inspect){
+        async function click(ticket){
+          assert.ok(ticket,'未取得会话操作凭据');
+          const r=await post(ticket);
+          const body=await r.json();
+          assert.equal(r.status,200,body.error);
+          assert.equal((await post(ticket)).status,409);
+          return body;
+        }
+        let runId;
+        if(seed){
+          await click(data.briefs.find(b=>b.id===seed.briefId).ticket);
+          const discussion=async()=>(await inspect('')).discussion;
+          const current=await discussion();
+          assert.ok(current?.generate?.length,'未取得规划器');
+          await click(current.generate[0].ticket);
+          let item;
+          for(let i=0;i<180;i++){
+            await new Promise(r=>setTimeout(r,1000));
+            item=await discussion();
+            if(!item?.busy)break;
+          }
+          assert.ok(item?.adopt,item?.error||'未取得可确认的计划');
+          const actual=await call('get_brief',{briefId:seed.briefId});
+          const usage=actual.messages.at(-1).usage;
+          assert.equal(usage.provider,'dsh');
+          assert.equal(actual.testCoverage.unique,4);
+          assert.deepEqual(actual.plan.tasks,seed.initial.draft.tasks);
+          assert.equal(item.plan.cases.filter(c=>c.reused).length,2);
+          assert.deepEqual(actual.testCoverage.groups.flatMap(g=>g.required),[]);
+          console.log('Verified planning',usage.provider,usage.tokens,'2 reused cases');
+          await click(item.adopt);
+          const accepted=await discussion();
+          assert.ok(accepted?.queue,accepted?.warning||'未取得入队凭据');
+          runId=(await click(accepted.queue)).queued;
+          data=await inspect('');
+        }else{
+          const {draft,draftVersion}=await call('get_draft',{draftId});
+          const plan=await call('validate_draft',{draft});
+          runId=(await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash})).id;
+        }
+        const {draft}=await call('get_draft',{draftId});
+        console.log('Isolated runner',host.config,runId,draft.cases.map(c=>[c.id,c.steps.length]));
         const card=data.cards.find(c=>c.runId===runId);
         assert.ok(card?.ready&&card.ticket);
         assert.equal((await post(card.ticket)).status,200);
@@ -85,9 +115,17 @@ async function prepare(home) {
         }
         const receipt=await inspect(runId);
         console.log('Host',receipt.detail?.phase,run.candidateSha,run.evidence.map(e=>[e.check,e.status]),
-          run.promptHistory.map(p=>[p.role,p.provider,p.model]),run.tokenSummary.total);
+          run.promptHistory.map(p=>[p.role,p.provider,p.model,p.promptBytes,p.tokens]),run.tokenSummary.total);
+        console.log('Usage',receipt.detail?.usage,'Hold',run.hold?.message);
         assert.equal(receipt.detail?.phase,'awaiting_acceptance');
         assert.ok(!run.decision&&!run.paused&&draft.baseSha!==run.candidateSha);
+        const files=execFileSync('git',['diff','--name-only',draft.baseSha,run.candidateSha],{cwd:config.repo,encoding:'utf8'}).trim().split('\n');
+        assert.deepEqual(files,['host.cjs','page.cjs']);
+        console.log('Changed',files);
+        const results=receipt.detail.checks.find(c=>c.check==='functional').results;
+        assert.equal(results.length,draft.cases.length);
+        assert.ok(results.every(c=>c.status==='PASS'&&c.assertions>0));
+        console.log('Verified actions and assertions',results);
         for(const role of ['developer','qa','review'])assert.ok(run.promptHistory.some(p=>p.role===role&&p.provider==='dsh'));
         for(const check of ['build','functional','qa','review'])assert.ok(run.evidence.some(e=>e.check===check&&e.status==='PASS'));
       }};
