@@ -442,3 +442,31 @@ test('reference-only revision preserves the approved steps and cannot present em
   assert.deepEqual(updated.plan.cases.at(-1).steps,row.steps);
   assert.equal(updated.plan.behaviors[0].cases.at(-1),'retry');
 });
+
+test('DSH planner receives full small text attachments, never a path or silently truncated evidence',async t=>{
+  const {call,config}=await setup(t);
+  config.agents.design={role:'planner',provider:'dsh',readOnly:true};
+  const sent=[];
+  t.mock.method(require('../delivery/dsh-packet.cjs'),'packet',async text=>{
+    sent.push(JSON.parse(text.split('\n').at(-1)));
+    return {answer:JSON.stringify({message:'请确认范围'}),model:'deepseek-flash',tokens:{input:123,output:20}};
+  });
+  async function turn(input){
+    const item=await call('create_brief',{input});
+    let current=await call('brief_turn',{...key(item),agent:'design'});
+    for(let i=0;i<150&&current.busy;i++){
+      await new Promise(resolve=>setTimeout(resolve,50));
+      current=await call('get_brief',{briefId:item.briefId});
+    }
+    assert.ok(!current.busy);
+    return current;
+  }
+  const text='a'.repeat(8100)+'END';
+  const result=await turn({files:[{name:'brief.txt',text}]});
+  assert.ok(!result.error,result.error);
+  assert.equal(sent[0].sources[0].preview,text);
+  assert.doesNotMatch(JSON.stringify(sent[0]),/"more":/);
+  assert.match((await turn({files:[{name:'large.txt',text:'x'.repeat(25000)}]})).error,/小型文本/);
+  assert.match((await turn({designs:[{itemId:'card',use:'component'}]})).error,/设计稿/);
+  assert.equal(sent.length,1);
+});

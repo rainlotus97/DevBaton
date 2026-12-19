@@ -24,7 +24,7 @@ async function prepare(home) {
     const info=await call('project_info'),config=JSON.parse(fs.readFileSync(host.config,'utf8'));
     info.modelPolicyFile=store.policyPath(config);
     const roles=store.snapshot(config);
-    for(const role of ['developer','qa','review'])roles[role]={provider:'dsh',model:'deepseek-flash',effort:'off'};
+    for(const role of ['planner','developer','qa','review'])roles[role]={provider:'dsh',model:'deepseek-flash',effort:'off'};
     await store.modelCenter({resolve:async()=>({info})},{projectId:info.project,roles,version:'initial'});
     const filename=path.join(home,'registry.json');
     const projectId='pilot';
@@ -33,7 +33,27 @@ async function prepare(home) {
     server=require('../delivery/desktop.cjs').bridge(registry,0);
     await once(server,'listening');
     const {draftId}=host;
+    if(process.argv.includes('--plan')){
+      const {initial,briefId}=await require('../delivery/examples/board-brief.cjs')(call,draftId);
+      const {planners}=await call('list_briefs');
+      const {version}=await call('get_brief',{briefId});
+      let item=await call('brief_turn',{briefId,version,agent:planners[0]});
+      for(let i=0;item.busy&&i<180;i++){
+        await new Promise(r=>setTimeout(r,1000));
+        item=await call('get_brief',{briefId});
+      }
+      assert.ok(!item.busy&&!item.error&&item.proposed,item.error||'未生成有效修订');
+      const usage=item.messages.at(-1).usage;
+      assert.equal(usage.provider,'dsh');
+      assert.equal(item.testCoverage.unique,4);
+      assert.deepEqual(item.plan.tasks,initial.draft.tasks);
+      assert.equal(item.plan.cases.filter(c=>c.projectCaseSource).length,2);
+      assert.deepEqual(item.testCoverage.groups.flatMap(g=>g.required),[]);
+      console.log('Verified planning',usage.provider,usage.tokens,'2 reused cases');
+      await call('adopt_plan',{briefId,version:item.version});
+    }
     const {draft,draftVersion}=await call('get_draft',{draftId});
+    if(process.argv.includes('--plan'))assert.equal(draft.cases.length,4);
     const plan=await call('validate_draft',{draft});
     // Test fixture only. No real project or real acceptance decision.
     const {id:runId}=await call('approve_and_start',{draftId,version:draftVersion,approval:plan.revision,planHash:plan.planHash});

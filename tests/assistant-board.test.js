@@ -112,7 +112,8 @@ test('single-file proposals are bound to an unmodified regular source and unique
   const base=await read('app.js');
   const propose=(...edits)=>edit.apply(base,JSON.stringify({summary:'ok',edits}));
   const a={before:'a = 1',after:'a = 3'},b={before:'b = 2',after:'b = 4'};
-  for(const changes of [[],[a,{before:'1',after:'8'}],[a,{before:'const',after:'let'}],
+  const context={before:'const a',after:'const a'};
+  for(const changes of [[],[context],[context,a],[b,{before:'const',after:'const'}],[a,{before:'1',after:'8'}],[a,{before:'const',after:'let'}],
     [a,{before:'missing',after:'new'}],[{before:source,after:''}]]){
     assert.throws(()=>propose(...changes));
     assert.equal(fs.readFileSync(file,'utf8'),source);
@@ -122,7 +123,7 @@ test('single-file proposals are bound to an unmodified regular source and unique
   assert.throws(()=>propose(a),/已变化/);
   assert.equal(fs.readFileSync(file,'utf8'),source+'// concurrent edit');
   fs.writeFileSync(file,source);
-  assert.equal(propose(b,a),'ok');
+  assert.equal(propose(b,a,{before:';\nconst',after:';\nconst'}),'ok');
   assert.equal(fs.readFileSync(file,'utf8'),'const a = 3;\nconst b = 4;\n');
 });
 

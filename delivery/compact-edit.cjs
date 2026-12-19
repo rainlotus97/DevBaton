@@ -39,9 +39,11 @@ async function prepareGroup(directory,sha,task,signal){
 function proposal({root,name,source}, result) {
   requireThat(typeof result?.summary==='string' && result.summary.trim() && Array.isArray(result.edits) &&
     result.edits.length>0 && result.edits.length<=20, '缺少有效修改');
+  // Models may repeat unchanged context. Validate its location and overlap
+  // like any replacement, then require a net change to the file below.
   const ranges=result.edits.map(({before,after})=>{
     requireThat(typeof before==='string' && before.trim() && typeof after==='string' && !after.includes('\0') &&
-      after!==before && Buffer.byteLength(after)<=16384,'修改内容无效');
+      Buffer.byteLength(after)<=16384,'修改内容无效');
     const start=source.indexOf(before);
     requireThat(start>=0 && start===source.lastIndexOf(before),'定位原文不唯一或已变化');
     return {start,end:start+before.length,after};
