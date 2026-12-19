@@ -170,7 +170,16 @@ async function reviewPacket(directory, request, signal, provider) {
     {cwd:directory,signal,maxCapture:limit+1});
   if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout) ||
     patch.stdout.split(/^diff --git /m).some(part=>Buffer.byteLength(part)>fileLimit))
-    return {mode:'scoped',incremental,text:'Patch omitted (large or binary). Read the required range starting at '+start+' in focused batches, without full file dumps. Return REVIEW for uncovered risk.'};
+  {
+    // This index stays on the verifier. Never validate a model-provided
+    // location against truncated stdout (runProcess retains only the tail).
+    const cap=4*1024*1024;
+    const local=await runProcess('git',['-c','core.quotePath=false','diff','--no-color','--no-ext-diff','--no-textconv','--unified=0',start,request.candidateSha],
+      {cwd:directory,signal,maxCapture:cap+1});
+    const source=new Map();
+    const anchors=local.code||Buffer.byteLength(local.stdout)>cap?{}:coverage.ranges(local.stdout,source);
+    return {mode:'scoped',incremental,source,anchors,text:'Patch omitted (large or binary). Read the required range starting at '+start+' in focused batches, without full file dumps. Return REVIEW for uncovered risk.'};
+  }
   let context='';
   if(incremental&&provider==='codex'&&history.cited?.length){
     const touched=await runProcess('git',['diff','--name-only','-z',request.baseSha,request.candidateSha],{cwd:directory,signal});
@@ -228,7 +237,9 @@ function review(config, stateDir, artifacts) {
         // A previous candidate on another branch is never an incremental baseline.
         const history = request.deliveryHistory;
         const start=packet.incremental?history.previousCandidateSha:request.baseSha;
-        const files=packet.mode==='evidence'?[]:(await git(directory,['diff','--name-only','-z',start,request.candidateSha],signal,true)).split('\0').filter(Boolean);
+        const names=packet.mode==='evidence'?'':await git(directory,['diff','--name-only','-z',start,request.candidateSha],signal,true);
+        requireThat(names.length<2**20,'Review file list truncated');
+        const files=names.split('\0').filter(Boolean);
         const audit=coverage.contract(request,Object.fromEntries(files.map(f=>[f,packet.anchors?.[f]??null])),packet.mode);
         const incrementalDiff = packet.incremental
           ? await git(directory, ['diff', '--stat', history.previousCandidateSha, request.candidateSha], signal)

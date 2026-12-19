@@ -89,7 +89,11 @@ test('[public] Incremental review uses a previous candidate and falls back to sc
   fs.writeFileSync(path.join(dir,'more'),'B'.repeat(36000));
   git('add','more');
   request.candidateSha=commit('A'.repeat(36000));
-  assert.equal((await reviewPacket(dir,request)).mode,'scoped');
+  const scoped=await reviewPacket(dir,request);
+  assert.equal(scoped.mode,'scoped');
+  assert.deepEqual(scoped.anchors.more,[1]);
+  assert.equal(scoped.source.get('more').get(1),'B'.repeat(36000));
+  assert.ok(!scoped.text.includes('B'.repeat(36000)));
   const multi=await reviewPacket(dir,request,undefined,'codex');
   assert.equal(multi.mode,'incremental');
   assert.ok(multi.text.includes('B'.repeat(36000))&&multi.text.includes('A'.repeat(36000)));

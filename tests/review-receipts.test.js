@@ -91,3 +91,24 @@ test('headless worksheet requires real answers and keeps all behavior and file I
  assert.match(text,/save-1.*status.ok/);
  assert.equal(evaluate(spec,draft.findings).complete,false);
 });
+test('a scoped review requires local Git proof even when the model reads files separately',async t=>{
+ const repo=fs.mkdtempSync(path.join(os.tmpdir(),'review-index-'));
+ t.after(()=>fs.rmSync(repo,{recursive:true,force:true}));
+ const g=(...args)=>git(repo,args);
+ await g('init','-b','dev');
+ await g('commit','--allow-empty','-m','empty');
+ const baseSha=await g('rev-parse','HEAD');
+ fs.writeFileSync(path.join(repo,'server.js'),'reject(staleRevision);\n'+'x'.repeat(69000));
+ await g('add','.');await g('commit','-m','guard');
+ const candidateSha=await g('rev-parse','HEAD');
+ const packet=await require('../delivery/review.cjs').reviewPacket(repo,{baseSha,candidateSha});
+ assert.equal(packet.mode,'scoped');
+ assert.deepEqual(packet.anchors['server.js'],[1,2]);
+ const check=(line,quote,files=packet.anchors)=>evaluate(contract(request,files,'scoped').spec,
+    [{...rows[0],line,summary:rows[0].summary+' `'+quote+'`'},...rows.slice(1)],packet.source).complete;
+ assert.equal(check(999,'reject(staleRevision)'),false);
+ assert.equal(check(1,'invented()'),false);
+ assert.equal(check(1,'reject(staleRevision)',{'server.js':null}),false);
+ assert.equal(check(1,'reject(staleRevision)'),true);
+ console.log('observation 69 kB scoped Git patch: line 999, invented text and missing index rejected; line 1 with exact changed guard verified');
+});

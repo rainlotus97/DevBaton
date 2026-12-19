@@ -45,7 +45,7 @@ function contract(request,files,mode){
   const examples=Object.entries(files).map(([p,lines])=>[p,lines?.[0]??null]);
   const prompt=[
     'Mandatory review receipt for PASS (also supply coverage on REVIEW to preserve the audit). Use the findings schema. Combine references to keep it short.',
-    'For each changed file provide a distinct note with exact path and line of a changed addition (original line for delete-only). Quote an exact changed expression (at least six characters when possible) inside backticks in your summary. Explain the affected invariant, a failure path and what prevents it. For binary or mode-only files use null line. Candidate anchors [path,example line] '+JSON.stringify(examples)+'.',
+    'For each changed file provide a distinct note with exact path and line of a changed addition (original line for delete-only). Quote an exact changed expression (at least six characters when possible) inside backticks in your summary. Explain the affected invariant, a failure path and what prevents it. For deletion-only files cite the REMOVED expression and original line, never nearby context. For binary or mode-only files use null line. Candidate anchors [path,example line] '+JSON.stringify(examples)+'.',
     'Use [behavior], [standards], [performance], [memory] on separate concrete findings. Set behavior to each required ID at least once: '+JSON.stringify(goals)+'. Cite each case ID and its measured final control (when present) in the SAME summary with outcome: '+JSON.stringify(cases)+'.',
     spec.disputes?'For each previous blocking note in order cite [D1], [D2], etc. in a resolution with the new observation.':'',
     'If information is insufficient report REVIEW. Unsupported PASS is rejected, never inferred from length.'
@@ -109,10 +109,10 @@ function evaluate(spec,findings,source){
     const cite=changed&&[...changed.values()].some(s=>s.trim().length>=6);
     if(!rows.some(r=>{
       if(r.path!==name)return false;
-      if(lines===null)return Number.isSafeInteger(r.line)&&r.line>0;
+      if(lines===null)return false; // No verified index for this path.
       if(!lines.length)return r.line===null;
       if(!lines.includes(r.line))return false;
-      if(!cite)return true;
+      if(!cite)return !source||changed?.has(r.line)===true;
       const line=changed.get(r.line);
       return [...r.summary.matchAll(/`([^`\n]+)`/g)].some(([,literal])=>
         literal.trim().length>=6&&line.includes(literal));
