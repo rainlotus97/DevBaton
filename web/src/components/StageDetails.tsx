@@ -36,6 +36,9 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
         {i+1} · {item.model||item.provider||item.agent} · {item.unit}
         {item.contextMode==='edit'?bi('单文件修改','Single-file edit'):item.contextMode==='packet'?bi('精简上下文','Compact context'):item.contextMode==='workspace'?bi('工作区上下文','Workspace context'):''}
         {item.reviewMode&&' · '+({incremental:'增量评审',full:'完整评审',evidence:'补证',scoped:'按需读取'}[item.reviewMode]||item.reviewMode)}
+        {item.reviewMode&&item.reviewMode!=='evidence'&&item.reviewMode!=='scoped'&&!!item.packetBytes&&
+          bi(` · 代码包 ${item.packetBytes.toLocaleString()} 字节`,` · Code packet ${item.packetBytes.toLocaleString()} bytes`)}
+        {!!item.proofCount&&bi(` · 补证 ${item.proofCount} 份，复用 ${item.indexedRows||0} 条已审记录`,` · ${item.proofCount} supplements, ${item.indexedRows||0} reviewed rows reused`)}
         {' · '}<Usage row={{...callUsage(item.provider,item.tokens),promptBytes:item.promptBytes}}/>
       </p>)}
     </details>}
