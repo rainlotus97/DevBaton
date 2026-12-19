@@ -8,6 +8,8 @@
   },
   "scripts": {
     "local": "node scripts/local.cjs",
+    "update:apply": "node scripts/update.cjs apply",
+    "update:rollback": "node scripts/update.cjs rollback",
     "update:check": "node scripts/check-update.cjs",
     "dsh:web": "node scripts/dsh-web.cjs",
     "verify:dsh": "node scripts/verify-dsh.cjs",
