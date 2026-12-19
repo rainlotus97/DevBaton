@@ -55,7 +55,7 @@ async function scenario(t, options = {}, respond = () => null, base = 'a'.repeat
     }
     assert.fail('did not settle');
   }
-  return { db, runId, calls, call, settle, status, config, restart() { runner = init(); } };
+  return { db, runId, calls, call, settle, status, config, store, restart() { runner = init(); } };
 }
 
 function decision(state) {
@@ -717,4 +717,42 @@ test('local-only handoff skips remote preflight and only recovers a matching ind
   assert.equal(restored.candidateSha,before.candidateSha);
   assert.equal(s.calls.length,count);
   assert.throws(()=>s.call('accept_candidate',{...decision(restored),action:'draft_pr'}));
+});
+
+test('local archive checks an older session against the original review output, and missing proof can be retested',async t=>{
+  const s=await scenario(t);
+  await s.settle();
+  const raw=JSON.parse(s.db.prepare('SELECT data FROM runs WHERE id=?').get(s.runId).data);
+  const write=()=>s.db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(raw),s.runId);
+  const store=traceFixture(t);
+  const review=raw.evidence.find(e=>e.check==='review');
+  const attempt=raw.stageAttempts.at(-1);
+  const stale=decision(s.status());
+  raw.legacyLocalOnly=true;
+  delete raw.workflowSnapshot;
+  delete review.context.coverage;
+  Object.assign(review.context,{provider:'codex',reviewMode:'full'});
+  review.findings=['behavior','standards','performance','memory'].map(tag=>({severity:'note',summary:'['+tag+'] verified with local evidence'}));
+  review.log=store.put('review/log',Buffer.from(JSON.stringify({type:'item.completed',item:{type:'agent_message',
+    text:JSON.stringify({status:'PASS',findings:review.findings})}})));
+  attempt.result.check=review;
+  write();
+  const key=decision(s.status());
+  assert.throws(()=>s.call('retest_candidate',stale),/Stale/);
+  const deny=()=>assert.throws(()=>s.call('accept_candidate',{...decision(s.status()),action:'local'}),/独立评审/);
+  deny(); // The log reference alone cannot certify a missing artifact.
+  assert.equal(s.call('retest_candidate',key).phase,'test');
+  const runner=createRunner(s.db,s.config,{get:ref=>ref.type==='review/log'?store.get(ref):s.store.get(ref)});
+  write();
+  const local=()=>runner.tools.accept_candidate.call({runId:s.runId,...decision(s.status()),action:'local'});
+  raw.legacyLocalOnly=false;write();
+  assert.throws(local,/独立评审/);
+  raw.legacyLocalOnly=true;
+  review.context.coverage={complete:false};write();
+  assert.throws(local,/独立评审/);
+  delete review.context.coverage;
+  review.findings[0].summary+=' altered';write();
+  assert.throws(local,/独立评审/);
+  review.findings[0].summary=review.findings[0].summary.replace(' altered','');write();
+  assert.equal(local().phase,'complete');
 });

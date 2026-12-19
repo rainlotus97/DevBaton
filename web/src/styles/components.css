@@ -1030,7 +1030,10 @@
 .db-setting-pair label { display:grid; gap:7px; color:var(--muted); font-size:12px; font-weight:600 }
 .db-settings select, .db-settings textarea { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:9px; background:var(--paper); color:var(--ink); font:inherit }
 .db-settings textarea { margin:12px 0; font:13px/1.65 ui-monospace,monospace; resize:vertical }
-.db-settings summary { font-weight:600; cursor:pointer }
+.db-settings details { min-width:0; border:1px solid var(--line); border-radius:12px; padding:0 15px }
+.db-settings summary { font-weight:600; cursor:pointer; padding:13px 0 }
+.db-settings details[open] { padding-bottom:14px }
+.db-settings details[open] > .wb-sub { display:block; margin-top:10px }
 .db-switches { padding:16px; background:var(--db-surface-subtle); border-radius:12px }
 .db-switches label { display:flex; align-items:center; justify-content:space-between; font-size:13px; cursor:pointer }
 .db-switches input[role=switch] { margin:0; appearance:none; width:34px; height:20px; border:0; border-radius:16px; padding:3px; background:var(--muted); cursor:pointer }

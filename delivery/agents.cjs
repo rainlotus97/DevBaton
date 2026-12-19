@@ -1,4 +1,4 @@
-const { id, isRecord, requireThat, artifactRef } = require('./protocol.cjs');
+const { id, isRecord, requireThat, artifactRef, json, VERSION } = require('./protocol.cjs');
 
 const roles = ['developer', 'qa', 'review', 'planner', 'test-dev'];
 const { providers, resolveAgent } = require('./model-policy.cjs');
@@ -57,7 +57,7 @@ function supportsResume(spec) {
 // Check the actual stage receipt, separately from the dispatch-time policy.
 // A provider may accept a development resume request and still return a fresh
 // session. QA and review must never request a resume in the first place.
-function validAgentReceipt(config, role, agent, row, assignments) {
+function validAgentReceipt(config, role, agent, row, assignments, localHistory) {
   try {
     const spec = assertAgentRole(config, agent, role, assignments);
     const context = row.context;
@@ -84,20 +84,55 @@ function validAgentReceipt(config, role, agent, row, assignments) {
     if (role === 'qa') return log.type === 'test/qa-log' && typeof row.summary === 'string' && !!row.summary.trim() &&
       (row.cases === undefined || (Array.isArray(row.cases) && !row.cases.length));
     return log.type === 'review/log' && Array.isArray(row.findings) && row.findings.length>0 &&
-      context.coverage?.complete===true &&
+      (context.coverage?.complete===true || (localHistory && !Object.hasOwn(context,'coverage') &&
+        historicalReview(row,localHistory))) &&
       row.findings.every(item => item?.severity === 'note' && typeof item.summary === 'string' && item.summary.trim()) &&
       Array.isArray(row.evidenceGaps) && !row.evidenceGaps.length;
   } catch { return false; }
 }
 
-function independentGaps(config, required, evidence, expected = {}, assignments) {
+// Older session-only candidates predate the per-file coverage receipt. Never
+// synthesize one. Verify the archived model output and full review chain only
+// for their original local decision, never for a new job or release.
+function historicalReview(row,{run,artifacts}) {
+  if(run.legacyLocalOnly!==true || run.workflowSnapshot || run.sessionMode ||
+     run.phase!=='awaiting_acceptance' || run.autoDraftPR || run.prAuthorization ||
+     row.context.provider!=='codex')return false;
+  const reviews=run.stageAttempts.filter(s=>s.stage==='review'&&s.candidateSha===run.candidateSha);
+  const last=reviews.at(-1);
+  if(last?.round!==run.round || last.status!=='PASS'|| json(last.result.check)!==json(row))return false;
+  const start=reviews.findLastIndex(s=>s.result.check?.context?.reviewMode==='full');
+  if(start<0)return false;
+  return reviews.slice(start).every((s,i)=>{
+    const c=s.result.check,ctx=c.context;
+    if(c.version!==VERSION || c.check!=='review' || c.agent!==row.agent || c.revision!==run.revision ||
+       c.platform!==run.platform || c.candidateSha!==run.candidateSha || s.status!==s.result.status ||
+       c.status!==s.status || (s!==last&&c.status!=='REVIEW') || c.evidenceGaps?.length!==0 ||
+       ctx.provider!=='codex'||ctx.role!=='review'||ctx.mode!=='fresh'||ctx.resumeRequested!==false||
+       ctx.resumed!==false || ctx.sessionId || c.sessionId || Object.hasOwn(ctx,'coverage') ||
+       ctx.reviewMode!==(i?'evidence':'full') || artifactRef(c.log).type!=='review/log')return false;
+    const log=artifacts.get(c.log).toString('utf8');
+    let message;
+    for(const line of log.split('\n')){
+      let event;
+      try{event=JSON.parse(line)}catch{continue}
+      if(event?.type==='item.completed'&&event.item?.type==='agent_message')message=event.item.text;
+    }
+    const report=JSON.parse(message);
+    return report.status===c.status && json(report.findings)===json(c.findings) &&
+      ['behavior','standards','performance','memory'].every(tag=>
+        c.findings.some(f=>f.summary?.startsWith('['+tag+'] ')&&f.summary.slice(tag.length+3).trim()));
+  });
+}
+
+function independentGaps(config, required, evidence, expected = {}, assignments, localHistory) {
   const qa = expected.qaAgent ?? config.qaAgent;
   const reviewer = expected.reviewAgent ?? config.reviewAgent;
   return ['qa', 'review'].filter(role => {
     if (!required.includes(role)) return false;
     if (required.includes('qa') && required.includes('review') && qa === reviewer) return true;
     const rows = evidence.filter(row => row.check === role);
-    return rows.length !== 1 || !validAgentReceipt(config, role, role === 'qa' ? qa : reviewer, rows[0], assignments);
+    return rows.length !== 1 || !validAgentReceipt(config, role, role === 'qa' ? qa : reviewer, rows[0], assignments,localHistory);
   });
 }
 

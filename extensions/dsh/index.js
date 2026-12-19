@@ -102,7 +102,9 @@ export function apply(ctx){
         return send(200,result);
       }
       return send(200,await session.read(id,cwd,{runId:params.get('run')},true));
-    }catch{
+    }catch(error){
+      if(req.method==='POST'&&String(error?.message).includes('验收证据未通过核对'))
+        return send(409,{error:'验收证据未通过核对，请重新打开终验详情，选择「重新检查」。'});
       return req.method==='POST'?send(409,{error:'操作未确认，请刷新并核对资料版本或任务状态'}):
         send(503,{error:'请检查 DevBaton 本机服务和项目绑定'});
     }

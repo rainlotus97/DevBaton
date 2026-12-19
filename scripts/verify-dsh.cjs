@@ -113,6 +113,17 @@ async function verify(){
           assert.equal(await form.locator('iframe, a[href]').count(),0);
           await parallel.fill('3');
           if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'settings.png')});
+          assert.equal(await form.locator('textarea').count(),0);
+          await p.setViewportSize({width:650,height:430});
+          await form.getByRole('button',{name:'测试与评审'}).click();
+          const rules=form.getByLabel('项目规范');
+          await rules.scrollIntoViewIfNeeded();
+          const footer=form.locator('.db-submit');
+          const [bounds,bar]=await Promise.all([rules.boundingBox(),footer.boundingBox()]);
+          assert.ok(bounds.y+bounds.height<=bar.y+1,'Settings footer overlaps rules');
+          await form.getByRole('button',{name:/常用设置/}).click();
+          assert.equal(await parallel.inputValue(),'3');
+          await p.setViewportSize({width:1350,height:880});
           await form.getByRole('button',{name:'预览更改'}).click();
           await form.getByText('保存以下配置？').waitFor();
           const file=path.join(repo,'.devbaton/config.yaml');

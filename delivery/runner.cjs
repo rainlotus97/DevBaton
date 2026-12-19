@@ -432,9 +432,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     }
     return gaps;
   }
-  function evidenceGaps(run, checks, componentOnly=false) {
+  function evidenceGaps(run, checks, componentOnly=false, localHistory) {
     const gaps = verifyGate(common(run), run.evidence, checks);
-    for (const role of independentGaps({...config,modelRoles:run.modelRoles}, checks, run.evidence, run, run.agentRoles)) {
+    for (const role of independentGaps({...config,modelRoles:run.modelRoles}, checks, run.evidence, run, run.agentRoles, localHistory)) {
       if (!gaps.includes(role)) gaps.push(role);
     }
     if (!componentOnly && run.requiredChecks.includes('review')) gaps.push(...baselineGaps(run));
@@ -517,11 +517,18 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     };
   }
 
-  function verifyDecision(run, args) {
+  function verifyCandidate(run, args) {
     requireThat(run.phase === 'awaiting_acceptance' && !Object.keys(run.jobs).length, 'Candidate is not awaiting acceptance');
     requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
     requireThat(run.candidateSha === args.candidateSha && args.acceptanceKey === acceptanceKey(run), 'Stale candidate or evidence');
-    requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence: 请重新执行检查与独立评审');
+  }
+
+  function verifyDecision(run, args, local=false) {
+    verifyCandidate(run, args);
+    const history=local && run.legacyLocalOnly ? {run,artifacts} : undefined;
+    const gaps=evidenceGaps(run, run.requiredChecks, false, history);
+    const names={review:'独立评审',qa:'质量核验',functional:'功能测试',visual:'视觉验证'};
+    requireThat(!gaps.length,'验收证据未通过核对（'+[...new Set(gaps.map(k=>names[k]||k))].join('、')+'），请重新检查当前提交。');
   }
 
   function canRetest(run) {
@@ -538,7 +545,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     const run = load(args.runId);
     requireThat(canRetest(run), 'No idle reviewed or failed candidate to retest');
     requireThat(run.candidateSha === args.candidateSha, 'Stale candidate');
-    if (run.phase === 'awaiting_acceptance') verifyDecision(run, args);
+    // Retesting repairs missing evidence. Still require the exact current
+    // candidate, settings, decision key and an idle run.
+    if (run.phase === 'awaiting_acceptance') verifyCandidate(run, args);
     else requireThat(args.acceptanceKey === undefined, 'Stale acceptance key');
     // Persist the transition before starting any asynchronous work so concurrent
     // clicks cannot issue a second retest or accept the superseded evidence.
@@ -576,7 +585,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     if (!changes && run.decision && run.decision.acceptanceKey === key && run.decision.action === action && run.candidateSha === candidateSha) {
       return display(run);
     }
-    verifyDecision(run, args);
+    verifyDecision(run, args, !changes && action==='local');
     const blocked=gates.blocks(run);
     if(!changes && blocked.length)requireThat(args.waiveBlocks===true,'存在环境阻塞项，须由终验人明确豁免');
     const decision = { at: new Date().toISOString(), planHash: run.planHash, candidateSha, acceptanceKey: key,
@@ -1294,7 +1303,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     ...require('./session-run.cjs').tools({config,db,load,save,display,service,plan,endpoint,connect,verifyComponents}),
     start_preview: tool('Run the exact reviewed Web candidate locally.', object(decisionProps, decisionFields), async args => {
       const run = load(args.runId);
-      const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args);
+      const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args,true);
       verify(run);
       const result = await preview.start(run);
       verify(load(args.runId));

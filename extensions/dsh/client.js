@@ -9,16 +9,15 @@ window.__ModuleLoader__.load({
       .db-space button,.db-space a{font:inherit;line-height:1.4;appearance:none;text-decoration:none;cursor:pointer;background:transparent;color:inherit;border:0;border-radius:8px;padding:6px 9px;text-align:left;overflow-wrap:anywhere;transition:background .12s}
       .db-space button:hover,.db-space a:hover{background:var(--soft)}
       .db-space :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-      .db-space button:disabled{opacity:.55;cursor:wait}
-      .db-space .db-primary{display:inline-flex;align-items:center;gap:7px;font-weight:650;background:var(--ink);color:var(--bg);padding:7px 12px}
-      .db-space .db-primary:hover{background:var(--ink);opacity:.87}
+      .db-space button:disabled{opacity:.55;cursor:default}
+      .db-space .db-primary{display:inline-flex;align-items:center;gap:7px;font-weight:650;background:var(--accent);color:var(--bg);padding:8px 14px}
+      .db-space .db-primary:hover{background:var(--accent);opacity:.88}
       .db-space{display:flex;flex:1;height:100%;flex-direction:column;max-height:calc(var(--dsh-conversation-viewport-height,100dvh) - var(--dsh-composer-height,152px) - 16px);min-height:0;overflow:hidden;background:var(--bg);container-type:inline-size}
       .db-space .db-panel{display:flex;flex-direction:column;min-height:0;flex:1;width:100%;max-width:var(--baton-panel-width,760px);margin:0 auto;padding:8px clamp(8px,3cqi,32px)}
       .db-space .db-box{border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;margin-bottom:12px}
       .db-space .db-box summary{cursor:pointer;padding:12px 16px;font-weight:600}
       .db-space .db-box summary:hover{background:var(--soft)}
       .db-space .db-text{white-space:pre-wrap;margin:4px 16px 14px}
-      .db-space .db-primary{background:var(--accent);color:var(--bg)}
       .db-space .db-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
       .db-space .db-grid{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));margin:4px 0 18px}
       .db-space .db-grid button{display:grid;gap:8px;border:1px solid var(--line);border-radius:13px;padding:14px 16px}
@@ -49,23 +48,71 @@ window.__ModuleLoader__.load({
       .db-space .db-note .db-grow{flex:auto}
       .db-space .db-action{background:var(--tint);border-top:1px solid var(--line);max-height:18vh;overflow:auto}
       @container(max-width:450px){.db-space .db-row{padding:9px 11px;gap:6px}.db-space .db-nav{gap:12px;padding-inline:10px}.db-space .db-list .db-grow{flex-basis:100%}}
-      .db-space .db-sheet{position:fixed;inset:0;margin:auto;padding:0;width:min(1080px,94vw);height:min(940px,88dvh);max-height:94dvh;max-width:96vw;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 70px #0002;font:inherit;overflow:hidden}
+      .db-space .db-sheet{position:fixed;inset:0;margin:auto;padding:0;width:min(960px,94vw);height:min(800px,88dvh);max-height:94dvh;max-width:96vw;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 70px #0002;font:inherit;overflow:hidden}
       .db-space .db-sheet[open]{display:flex;flex-direction:column}
       .db-space .db-sheet::backdrop{background:#11182766}
-      .db-space .db-sheet .db-head{font-size:15px;padding:14px 22px;border-bottom:1px solid var(--line)}
-      .db-space .db-sheet .db-body{padding:16px clamp(8px,2vw,30px);overflow:auto;overscroll-behavior:contain;flex:1}
-      .db-space .db-sheet input{padding:8px 12px;border-radius:9px;background:var(--soft);border:1px solid var(--line);color:inherit;max-width:100%}
-      .db-space .db-form{max-width:760px;margin:auto}
-      .db-space .db-field{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 16px;gap:10px}
-      .db-space .db-field select,.db-space .db-field textarea{font:inherit;color:inherit;padding:8px 10px;background:var(--soft);border:1px solid var(--line);border-radius:9px;max-width:100%}
-      .db-space .db-field textarea{width:100%;resize:vertical;line-height:1.6}
-      .db-space .db-field input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent)}
-      .db-space .db-field input[type=number]{width:118px}
-      .db-space .db-submit{position:sticky;bottom:0;background:var(--bg);border-top:1px solid var(--line)}
+      .db-space .db-panel,.db-space .db-sheet{--card-shadow:0 1px 3px #00000006;--pad:clamp(14px,2.2vw,24px)}
+      .db-space .db-box,.db-space .db-grid button{background:var(--bg);box-shadow:var(--card-shadow)}
+      .db-space .db-grid button:hover{background:var(--tint)}
+      .db-space .db-top{padding:6px 0 14px;gap:5px}
+      .db-space .db-top .db-grow{flex:1 1 60px}
+      .db-space .db-top button{display:inline-flex;align-items:center;gap:6px}
+      .db-space .db-icon{width:16px;height:16px;flex:none}
+      .db-space .db-nav{padding:0;gap:22px}
+      .db-space .db-list{padding:16px 2px}
+      .db-space .db-list>.db-row{background:var(--bg);border:1px solid var(--line);border-radius:13px;margin-bottom:10px}
+      .db-space .db-sheet .db-head{display:flex;align-items:center;gap:12px;flex:none;min-width:0;font-size:16px;padding:14px var(--pad);border-bottom:1px solid var(--line)}
+      .db-space .db-head strong{flex:1;min-width:0;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+      .db-space .db-head button{display:grid;place-items:center;color:var(--sub);padding:7px}
+      .db-space .db-sheet .db-body,.db-space .db-settings-scroll{min-height:0;min-width:0;padding:var(--pad);overflow:auto;overscroll-behavior:contain;flex:1;background:var(--soft)}
+      .db-space .db-body>.db-row{padding:4px 0 14px}
+      .db-space .db-body>.db-box:last-child,.db-space .db-settings-scroll .db-box:last-child{margin-bottom:0}
+      .db-space .db-sheet.db-preferences{width:min(860px,94vw);height:min(590px,88dvh)}
+      .db-space .db-preferences .db-body:has(.db-form){padding:0;display:flex;overflow:hidden}
+      .db-space .db-form{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column}
+      .db-space .db-settings-page{display:flex;min-height:0;flex:1}
+      .db-space .db-categories{width:184px;background:var(--bg);border-right:1px solid var(--line);flex:none;padding:14px 10px;overflow:auto}
+      .db-space .db-categories button{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;margin-bottom:3px;color:var(--sub);white-space:nowrap;font-weight:500}
+      .db-space .db-categories button[aria-pressed=true]{background:var(--tint);color:var(--accent);font-weight:650}
+      .db-space .db-dirty{height:6px;width:6px;background:var(--accent);border-radius:50%;margin-left:auto}
+      .db-space .db-settings-scroll h3{font-family:inherit;font-size:17px;font-weight:650;margin:0 0 4px}
+      .db-space .db-settings-scroll>.db-muted{margin:0 0 16px}
+      .db-space .db-field{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:13px 16px;gap:10px;color:var(--ink);font-size:13px}
+      .db-space .db-field+.db-field{border-top:1px solid var(--line)}
+      .db-space .db-sheet :is(input,select,textarea){font:inherit;color:inherit;padding:8px 10px;background:var(--bg);border:1px solid var(--line);border-radius:8px;min-width:0;max-width:100%;line-height:1.4}
+      .db-space .db-field :is(input[type=text],select){width:min(220px,100%)}
+      .db-space .db-field select{appearance:none;padding-right:28px;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M3 5l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");background-position:right 10px center;background-repeat:no-repeat}
+      .db-space .db-field textarea{width:100%;resize:vertical;line-height:1.65;min-height:86px}
+      .db-space .db-field input[type=checkbox]{appearance:none;display:flex;width:34px;height:20px;border:0;padding:3px;background:var(--sub);border-radius:12px;cursor:pointer}
+      .db-space .db-field input[type=checkbox]:before{content:'';display:block;height:14px;width:14px;border-radius:50%;background:#fff}
+      .db-space .db-field input[type=checkbox]:checked{background:var(--accent);justify-content:flex-end}
+      .db-space .db-field input[type=number]{width:104px}
+      .db-space .db-submit{display:flex;flex:none;align-items:center;justify-content:space-between;gap:8px;background:var(--bg);border-top:1px solid var(--line);padding:12px var(--pad)}
+      .db-space .db-sheet.db-prompt{width:min(424px,94vw);height:fit-content;max-height:84dvh}
+      .db-space .db-prompt .db-body{background:var(--bg);white-space:pre-line;line-height:1.75;flex:0 1 auto;font-size:14px}
+      .db-space .db-prompt .db-submit{justify-content:flex-end}
+      @media(max-width:680px){
+        .db-space .db-settings-page{flex-direction:column}
+        .db-space .db-categories{width:auto;display:flex;padding:7px;gap:3px;border:0;border-bottom:1px solid var(--line)}
+        .db-space .db-categories button{margin:0;width:auto;flex:none;padding:8px}
+        .db-space .db-field :is(input[type=text],select){width:min(160px,100%)}
+      }
       .db-space .db-frame{overflow:auto;max-height:58dvh;background:var(--soft)}
       .db-space .db-frame button{padding:0;display:block;min-width:100%;cursor:zoom-in}
       .db-space .db-frame img{display:block;margin:auto}
     `;
+    const icons={
+      common:'M3 5h5m4 0h9M3 12h11m4 0h3M3 19h3m4 0h11M8 3v4m8 3v4M8 17v4',
+      agents:'M4 7h16v12H4zM12 3v4M8 12v2m8-2v2M1 12h3m16 0h3',
+      docs:'M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h4',
+      checks:'M4 3h16v18H4zM8 12l3 3 6-7',
+      budget:'M4 20V10m8 10V4m8 16v-7',
+      release:'M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6',
+      close:'M6 6l12 12M6 18 18 6',
+      refresh:'M20 9a8.5 8.5 0 1 0 0 6m0-12v6h-6'
+    };
+    const icon=name=>h('svg',{'aria-hidden':true,className:'db-icon',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor',strokeWidth:1.8,strokeLinecap:'round',strokeLinejoin:'round'},h('path',{d:icons[name]}));
+    const header=(title,close)=>h('div',{className:'db-head'},h('strong',{title},title),h('button',{type:'button',onClick:close,'aria-label':'关闭详情'},icon('close')));
     const badge=(label,tone='')=>h('span',{className:'db-pill '+tone},label);
     const muted=text=>h('div',{className:'db-muted'},text);
     const line=(key,...items)=>h('div',{key,className:'db-row'},...items);
@@ -117,6 +164,7 @@ window.__ModuleLoader__.load({
     const label=v=>typeof v==='boolean'?(v?'开启':'关闭'):Object.hasOwn(labels,v)?labels[v]:v??'未设置';
     function Operation({url,data,done}){
       const config=data.settings,d=data.decision;
+      const [category,switchTo]=useState('common');
       const [edits,edit]=useState({}),[pending,ask]=useState(null),[message,notify]=useState(''),[busy,lock]=useState(false);
       const [feedback,reason]=useState(''),[id,pick]=useState(data.cases?.[0]?.id||''),[waive,allow]=useState(false);
       const inFlight=useRef(false);
@@ -127,7 +175,7 @@ window.__ModuleLoader__.load({
           const response=await fetch(url,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':ticket,
             ...(form&&{'Content-Type':'application/json','X-Baton-Form':'1'})},body:form&&JSON.stringify(form)});
           const value=await response.json();
-          if(!response.ok)return notify('未确认操作。请关闭并重新打开，核对版本、输入和项目权限。');
+          if(!response.ok)return notify(value.error||'未确认操作。请关闭并重新打开，核对版本、输入和项目权限。');
           if(value.unchanged)return notify('配置没有变化。');
           if(value.confirm)return ask({ticket:value.confirm,title:'保存以下配置？',changes:value.changes});
           done(value.saved?'已保存项目配置。'+(value.restart?'重启项目执行器后生效，正在运行的计划保持不变。':''):
@@ -155,21 +203,35 @@ window.__ModuleLoader__.load({
           return h('label',{key,className:'db-field'},config.labels[key],input);
         }
         const option=['off','auto','required'];
+        const groups=[
+          ['common','常用设置','保存前可预览变更，已启动的任务继续使用原配置。',[
+            ['preset',['standard','light','fidelity','device']],['workflow.execution',['hybrid','cli','desktop']],
+            ['workflow.concurrency'],['workflow.componentFirst']]],
+          ['agents','执行器','选择开发和独立评审使用的 Agent。',[
+            options.developer.length&&['workflow.developer',options.developer],
+            options.reviewer.length&&['workflow.reviewer',options.reviewer]]],
+          ['docs','需求与设计','选择在需求拆分时生成哪些文档。',[
+            ['documents.story',option],['documents.cases',option],['documents.storyTemplate']]],
+          ['checks','测试与评审','配置留证、检查和返修范围。',[
+            ['testing.evidence.screenshots',['checkpoints','all']],['testing.functional.enabled'],['testing.visual.enabled'],
+            !options.delivery&&['review.enabled'],['repair.enabled'],['repair.maxRounds'],['rules']]],
+          ['budget','用量提醒','管理项目运行预算和提醒比例。',[['usage.runTokens'],['usage.warnAtPercent']]],
+          ['release','交付方式',options.delivery?config.repository:'当前项目仅本地交付，无需远程授权。',
+            options.delivery?[['release.mode',['local_branch','push','draft_pr','ready_pr']],['release.target'],['release.autoMerge']]:[]]
+        ];
+        const [section,title,help,items]=groups.find(([id])=>id===category);
+        const count=Object.keys(edits).length;
         return h('div',{className:'db-form'},
-          muted('按项目生效。保存前可预览差异，当前运行继续使用原配置。'),
-          group('work',line('title',h('strong',null,'工作流与执行器')),
-            field('preset',['standard','light','fidelity','device']),field('workflow.execution',['hybrid','cli','desktop']),
-            field('workflow.concurrency'),options.developer.length>0&&field('workflow.developer',options.developer),
-            options.reviewer.length>0&&field('workflow.reviewer',options.reviewer),field('workflow.componentFirst')),
-          group('test',line('title',h('strong',null,'设计、验证与返修')),
-            field('documents.story',option),field('documents.cases',option),field('documents.storyTemplate'),
-            field('testing.evidence.screenshots',['checkpoints','all']),field('testing.functional.enabled'),field('testing.visual.enabled'),
-            !options.delivery&&field('review.enabled'),field('repair.enabled'),field('repair.maxRounds')),
-          group('rules',line('title',h('strong',null,'用量与评审')),field('usage.runTokens'),field('usage.warnAtPercent'),field('rules')),
-          options.delivery?group('release',line('title',grow(h('strong',null,'交付方式'),muted(config.repository))),
-            field('release.mode',['local_branch','push','draft_pr','ready_pr']),field('release.target'),field('release.autoMerge')):
-            line('local',muted('当前项目仅本地交付，无需远程授权。')),
-          h('div',{className:'db-row db-submit'},grow(muted('已编辑 '+Object.keys(edits).length+' 项')),btn('预览更改',()=>send(config.ticket,edits),true,!Object.keys(edits).length)));
+          h('div',{className:'db-settings-page'},
+            h('nav',{className:'db-categories','aria-label':'设置分类'},...groups.map(([key,name,,fields])=>
+              h('button',{type:'button',key,'aria-pressed':key===section,onClick:e=>{
+                switchTo(key);e.currentTarget.scrollIntoView({block:'nearest',inline:'nearest'});
+              }},icon(key),name,fields.some(f=>f&&Object.hasOwn(edits,f[0]))&&h('span',{className:'db-dirty','aria-label':'有更改'})))),
+            h('div',{key:section,className:'db-settings-scroll'},
+              h('h3',null,title),muted(help),items.some(Boolean)?group(section,...items.filter(Boolean).map(f=>field(...f))):
+                section==='agents'&&muted('当前项目尚未配置执行器。'))),
+          h('div',{className:'db-submit'},muted(count?'已编辑 '+count+' 项':'暂无更改'),
+            btn('预览更改',()=>send(config.ticket,edits),true,!count)));
       }
       const choose=(action,title)=>ask({title:title+' · '+data.sha.slice(0,12),ticket:d.ticket,
         form:{action,...(action==='return'?{caseId:id,feedback:feedback.trim()}:{waive})}});
@@ -224,9 +286,22 @@ window.__ModuleLoader__.load({
               text(c.expected&&'预期结果 · '+c.expected),text(c.warnings?.join('\n')))),
           !b&&!data.phase&&!data.settings&&!cases.length&&line('empty',muted('暂无用例。'))];
       }
-      return h('dialog',{ref,className:'db-sheet','aria-label':title,onCancel:close,onClick:e=>{if(e.target===ref.current)close()}},
-        h('div',{className:'db-row db-head'},grow(h('strong',null,title)),h('button',{onClick:close,'aria-label':'关闭详情'},'关闭　×')),
+      return h('dialog',{ref,className:'db-sheet'+(data?.settings?' db-preferences':''),'aria-label':title,onCancel:close,onClick:e=>{if(e.target===ref.current)close()}},
+        header(title,close),
         h('div',{className:'db-body','aria-busy':!data},body()));
+    }
+    function Prompt({pending,update,busy,close,confirm}){
+      const ref=useRef(null);
+      useEffect(()=>{const el=ref.current;el.showModal();return ()=>el.close()},[]);
+      const title=update?'版本信息':pending.title||'确认操作';
+      return h('dialog',{ref,className:'db-sheet db-prompt','aria-label':title,
+        onCancel:e=>{e.preventDefault();if(!busy)close()},onClick:e=>{if(!busy&&e.target===ref.current)close()}},
+        header(title,busy?undefined:close),
+        h('div',{className:'db-body',role:'status'},update||pending.label),
+        h('div',{className:'db-submit'},
+          !update&&h('button',{disabled:busy,onClick:close},'取消'),
+          h('button',{className:'db-primary',disabled:busy,onClick:update?close:confirm},
+            update?'完成':busy?'处理中…':'确认')));
     }
     function Panel({sessionId,quote}){
       // Stay inside the host's resizable conversation column. The handles
@@ -252,7 +327,7 @@ window.__ModuleLoader__.load({
       },[]);
       const [row,update]=useState({}),[run,select]=useState('');
       const [pending,ask]=useState(null),[busy,lock]=useState(false),[message,notify]=useState(''),[count,refresh]=useState(0);
-      const [sheet,open]=useState(null);
+      const [sheet,open]=useState(null),[version,showVersion]=useState('');
       const show=(title,ticket,name,test)=>ticket&&button(name,()=>open({title,ticket,project:row.projectId}),test,'db-mini');
       const [view,tab]=useState('总览');
       const url='/api/devbaton?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
@@ -284,13 +359,14 @@ window.__ModuleLoader__.load({
           if(typeof data.queued==='string'){select(data.queued);tab('任务')}
           else if(data.replay){select(data.replay);tab('测试与评审')}
           else if(pending.run&&!data.error){select(pending.run);tab('测试与评审')}
-          notify(data.error||data.update||data.bound&&'已接入，后续会话将自动识别当前项目'||(data.selected?'已关联当前会话':data.planning?'正在生成计划':data.adopted?'已采纳，请核对任务后加入看板':typeof data.queued==='string'?'已加入看板':'任务已提交，请查看进度'));
+          if(data.update)return showVersion(data.update);
+          notify(data.error||data.bound&&'已接入，后续会话将自动识别当前项目'||(data.selected?'已关联当前会话':data.planning?'正在生成计划':data.adopted?'已采纳，请核对任务后加入看板':typeof data.queued==='string'?'已加入看板':'任务已提交，请查看进度'));
         }catch{notify('连接中断，请重新核对进度，不会自动重发')}
         finally{ask(null);lock(false)}
       }
       const button=(name,fn,testid,klass)=>h('button',{type:'button','data-testid':testid,disabled:busy,onClick:fn,className:klass},name);
       const start=intent=>{notify('');ask(intent)};
-      const reload=button('刷新',()=>{notify('');ask(null);refresh(x=>x+1)});
+      const reload=button(h('span',{style:{display:'inline-flex',alignItems:'center',gap:5}},icon('refresh'),'刷新'),()=>{notify('');ask(null);refresh(x=>x+1)});
       const empty=text=>line('empty',muted(text));
       const box=(key,...parts)=>h('section',{key,className:'db-box'},...parts);
       const caption=text=>h('div',{className:'db-caption',key:text},text);
@@ -374,14 +450,14 @@ window.__ModuleLoader__.load({
           comment('运行 '+c.runId+' 任务 '+c.id),c.ticket?button('开始',()=>start({run:c.runId,ticket:c.ticket,label:'启动 '+c.title+(c.units?.length>1?' · 同组 '+c.units.join('、'):'')}),'baton.start','db-primary'):null)):empty('暂无待办。可在需求与设计中关联资料，或查看运行记录。');
       }
       const tasks=()=>[
-        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),show('项目设置',row.settings,'项目设置','baton.settings'),button('检查更新',()=>start({ticket:row.checkUpdate,label:'仅查询 GitHub dev，不安装。专用 dev 目录可用 npm run update:apply 更新。'})),reload,create()),
+        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),show('项目设置',row.settings,'项目设置','baton.settings'),button('检查更新',()=>start({ticket:row.checkUpdate,title:'检查更新',label:'将连接 GitHub，比较本地版本与 dev 分支。不会下载或安装更新。'})),reload,create()),
         h('div',{key:'nav',className:'db-nav'},['总览','需求与设计','任务','测试与评审','用例库'].map(v=>
           h('button',{key:v,type:'button','aria-pressed':view===v,disabled:busy,onClick:()=>go(v)},v))),
         h('div',{key:view,className:'db-list'},content())];
       const action=
-        pending?h('div',{key:'pending',className:'db-row db-action'},grow(pending.label),button('取消',()=>ask(null)),button(busy?'提交中…':'确认',confirm,undefined,'db-primary')):
+        (pending||version)?h(Prompt,{pending,update:version,busy,close:()=>{ask(null);showVersion('')},confirm}):
           message&&h('div',{key:'msg',role:'status',className:'db-row db-action'},grow(message),button('关闭',()=>notify('')));
-      return h('div',{ref:panel,className:'db-space',onKeyDown:e=>{if(e.key==='Escape'&&pending&&!busy){e.stopPropagation();ask(null)}}},
+      return h('div',{ref:panel,className:'db-space',onKeyDown:e=>{if(e.key==='Escape'&&(pending||sheet||version))e.stopPropagation()}},
         h('style',null,css),
         h('div',{'data-testid':'baton.status',className:'db-panel'},
           !sessionId?empty('请先选择工作区并新建会话。'):row.error||row.unbound?
