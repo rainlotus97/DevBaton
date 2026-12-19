@@ -117,9 +117,11 @@ function taskCard(request, inputSha, artifacts, mode) {
   ].join('\n');
 }
 
-function checkInfo({ check, status, summary, candidateSha, cases, assessments, kind, source, metrics, limits, workload, publicChecks }) {
+function checkInfo({ check, status, summary, candidateSha, cases, assessments, log, agent, context, kind, source, metrics, limits, workload, publicChecks }) {
   return { check, status, summary: clip(summary), candidateSha, cases: cases?.map(observation),
-    assessments: assessments?.map(({ id, status, lastControl, reason }) => ({ id, status, lastControl, reason: clip(reason) })),
+    ...(check==='qa'&&assessments?.length&&{audit:{agent,model:context?.model,mode:context?.mode,log:log?.sha256,
+      role:'Independent read-only assessment of functional trace by case ID. QA cases lists exceptions only.'}}),
+    assessments: assessments?.map(({ id, status, lastControl, reason,traceSha }) => ({ id, status, lastControl, reason: clip(reason),traceSha })),
     kind, source, metrics, limits, workload, publicChecks };
 }
 

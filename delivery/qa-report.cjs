@@ -32,4 +32,13 @@ function invalidReason(report,functional){
   return gaps.length?'独立 QA 缺项、重复或末次控件不匹配 · '+gaps.slice(0,8).map(c=>c.id).join('、'):
     '独立 QA 结论与逐项记录不一致，请核对日志';
 }
-module.exports={accounted,summary,gateStatus,invalidReason};
+// The functional driver owns execution. The separate QA agent audits
+// those observations. Keep the passing rationale and its evidence join.
+function assessments(report,functional){
+  const traces=new Map(functional.map(row=>[row.id,row.trace?.sha256]));
+  const {brief}=require('./blackbox.cjs');
+  return report.cases.map(({id,status,lastControl,reason})=>({
+    id,status,lastControl,reason:brief(reason,350),traceSha:traces.get(id)
+  }));
+}
+module.exports={accounted,summary,gateStatus,invalidReason,assessments};

@@ -682,7 +682,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const verdict=!valid?'UNAVAILABLE':perCase?require('./qa-report.cjs').gateStatus(report,functional):report.status;
         checks.push(evidence(request, 'qa', verdict, {
           agent: qaAgent, log, context: qa.context, ...modelError,
-          ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...((status==='FAIL'||status==='BLOCK') && {reason:brief(reason,350)})}))}),
+          ...(valid && perCase && {assessments:require('./qa-report.cjs').assessments(report,functional)}),
           summary: !unchanged ? '只读 QA 修改了工作区' : modelError ? modelError.message
             : valid && perCase ? require('./qa-report.cjs').summary(report)
             : valid ? brief(report.summary, 500) : 'QA 未提供有效的独立验收结论，请查看日志',

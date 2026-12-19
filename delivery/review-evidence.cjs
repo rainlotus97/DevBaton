@@ -14,7 +14,9 @@ function validateSource(run,source){
 // have access to the test service's artifacts. Only project public assertions.
 function observations(trace){
   const {controls}=require('./blackbox.cjs');
-  return trace.filter(s=>controls.includes(s.action)||s.action==='response').map(s=>{
+  return trace.map(s=>{
+    if(!controls.includes(s.action)&&!['response','click'].includes(s.action))
+      return [s.step,s.client||'main',s.action,s.testId,s.status];
     const value=x=>s.action==='response'?String(x).split(' · ')[0]:x;
     return [s.step,s.client||'main',s.action,s.testId,value(s.expected),value(s.observed)];
   });
@@ -23,7 +25,7 @@ function verifiedSteps(run,store){
   const rows=run.evidence.find(e=>e.check==='functional')?.cases||[];
   return rows.filter(r=>r.status==='PASS').map(r=>{
     const test=run.baseline.cases.find(c=>c.id===r.id&&c.check==='functional');
-    return {id:r.id,assertions:observations(checkedTrace(test,r,run.platform,store,run.candidateSha))};
+    return {id:r.id,traceSha:r.trace.sha256,steps:observations(checkedTrace(test,r,run.platform,store,run.candidateSha))};
   });
 }
 function receipt(run,source,caseId,store){

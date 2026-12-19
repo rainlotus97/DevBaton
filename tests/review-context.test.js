@@ -113,3 +113,44 @@ test('review deduplicates identical facts across report IDs and stops unresolved
   assert.equal(proofState({...run,candidateSha:'5'.repeat(40)}).remaining,2);
   console.log('observation same facts with changed report and external source hash rejected, second observation recognized, third review denied, unresolved verdict unchanged');
 });
+
+test('record each invalidation input and result on the current candidate',()=>{
+  const control=scenario().request;
+  assert.equal(evidenceContext(control).receipt.indexedRows,1);
+  console.log('observation Baseline scenario with intact prior review and inputs indexedRows=1');
+  const mutations=[
+    r=>r.candidateSha='2'.repeat(40),r=>r.modelRoles={review:{model:'other'}},r=>r.evidence[0].status='FAIL',
+    r=>r.deliveryHistory.supplements[0].rows[0].observations.push('different'),
+    r=>r.deliveryHistory.supplements.splice(1,1),r=>delete r.deliveryHistory.priorProofs,
+    r=>r.deliveryHistory.supplements[0].rows[0].assertions[0]='changed assertion',
+    r=>r.deliveryHistory.supplements[0].rows[0].status='FAIL',
+    r=>r.deliveryHistory.supplements[0].rows[0].file='alternate.js'
+  ];
+  let count=0;
+  for(const change of mutations){
+    const {request}=scenario();
+    change(request);
+    const observed=evidenceContext(request).receipt;
+    assert.equal(observed.indexedRows,0);
+    count++;
+    console.log('observation '+change.toString()+' expected indexedRows=0 actual indexedRows='+observed.indexedRows);
+  }
+  assert.equal(count,9);
+  console.log('observation Same scenario and 6 mutations as tests/review-context.test.js plus changed assertion, result and file, against delivery/review-context.cjs in candidate archive');
+});
+
+test('review receives independent PASS rationale and trace identity for the same executed case',()=>{
+  const {assessments,accounted}=require('../delivery/qa-report.cjs');
+  const row={id:'nav',status:'PASS',trace:{sha256:'c'.repeat(64)},lastAssertion:{testId:'panel'}};
+  const decision={id:'nav',status:'PASS',lastControl:'panel',reason:'Before reload and after reload the panel was visible'};
+  const report={cases:[decision],status:'PASS'};
+  assert.equal(accounted(report,[row]),true);
+  assert.equal(accounted({...report,cases:[{...decision,lastControl:'wrong'}]},[row]),false);
+  const qa={check:'qa',candidateSha:sha,status:'PASS',agent:'audit',context:{mode:'fresh'},assessments:assessments(report,[row])};
+  const packet=JSON.parse(require('../delivery/context.cjs').reviewInput({candidateSha:sha,evidence:[qa]},'',[]));
+  assert.equal(packet.evidence[0].audit.agent,'audit');
+  assert.equal(packet.evidence[0].assessments[0].reason,decision.reason);
+  assert.equal(packet.evidence[0].assessments[0].traceSha,row.trace.sha256);
+  assert.equal(packet.evidence[0].assessments[0].lastControl,row.lastAssertion.testId);
+  console.log('observation PASS rationale, trace digest and lastControl preserved in reviewer payload. Wrong last control rejected.');
+});
