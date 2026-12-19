@@ -7,6 +7,23 @@ const {Client}=require('../delivery/mcp.cjs');
 const {execFileSync}=require('node:child_process');
 const store=require('../delivery/model-store.cjs');
 
+function stage(home,server){
+    // Stage just the installed plugin and its two relative imports in the
+    // disposable host. All host authentication and actual MCP calls stay on.
+    const root=path.join(home,'stage');
+    for(const name of ['extensions/dsh','delivery/core','scripts/dsh-web.cjs','scripts/dsh-desktop.cjs','scripts/check-update.cjs'])fs.cpSync(path.join(__dirname,'..',name),path.join(root,name),{recursive:true});
+    fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(root,'node_modules'));
+    fs.symlinkSync(require.resolve('../delivery/export-xlsx.cjs'),path.join(root,'delivery/export-xlsx.cjs'));
+    fs.symlinkSync(require.resolve('../delivery/mcp.cjs'),path.join(root,'delivery/mcp.cjs'));
+    fs.mkdirSync(path.join(root,'delivery/desktop'));
+    const endpoint=require.resolve('../delivery/desktop/endpoint.cjs');
+    const source=fs.readFileSync(endpoint,'utf8');
+    const base='const port = '+require(endpoint).port+';';
+    assert.ok(source.includes(base),'未能隔离工作台地址');
+    fs.writeFileSync(path.join(root,'delivery/desktop/endpoint.cjs'),source.replace(base,'const port = '+server.address().port+';'));
+    return root;
+}
+
 async function prepare(home) {
   assert.ok(process.env.DEEPSEEK_API_KEY,'需要 DSH API 授权');
   const socket=require('node:net').createServer().listen(0,'127.0.0.1');
@@ -34,19 +51,7 @@ async function prepare(home) {
     await once(server,'listening');
     const {draftId}=host;
     const seed=process.argv.includes('--plan')?await require('../delivery/examples/board-brief.cjs')(call,draftId):null;
-    // Stage just the installed plugin and its two relative imports in the
-    // disposable host. All host authentication and actual MCP calls stay on.
-    const root=path.join(home,'stage');
-    for(const name of ['extensions/dsh','delivery/core','scripts/dsh-web.cjs','scripts/dsh-desktop.cjs','scripts/check-update.cjs'])fs.cpSync(path.join(__dirname,'..',name),path.join(root,name),{recursive:true});
-    fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(root,'node_modules'));
-    fs.symlinkSync(require.resolve('../delivery/export-xlsx.cjs'),path.join(root,'delivery/export-xlsx.cjs'));
-    fs.symlinkSync(require.resolve('../delivery/mcp.cjs'),path.join(root,'delivery/mcp.cjs'));
-    fs.mkdirSync(path.join(root,'delivery/desktop'));
-    const endpoint=require.resolve('../delivery/desktop/endpoint.cjs');
-    const source=fs.readFileSync(endpoint,'utf8');
-    const base='const port = '+require(endpoint).port+';';
-    assert.ok(source.includes(base),'未能隔离工作台地址');
-    fs.writeFileSync(path.join(root,'delivery/desktop/endpoint.cjs'),source.replace(base,'const port = '+server.address().port+';'));
+    const root=stage(home,server);
     if(seed){
       // Exercise the same workspace tool used by a native conversation. The
       // actual button flow below pins and checks the resulting exact version.
@@ -153,4 +158,4 @@ async function prepare(home) {
       }};
   }catch(err){stop();throw err}
 }
-module.exports={prepare};
+module.exports={prepare,stage};

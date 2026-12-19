@@ -57,7 +57,14 @@ function receipt(run,source,caseId,store){
 // Compare content, not TAP timestamps, source run IDs or storage handles.
 // A new execution with identical observations must not buy another review.
 function facts(item){
-  return item.rows.map(({traceRef,trace,report,artifacts,...row})=>revisionFor([item.caseId,item.sha,row]));
+  return item.rows.map(({traceRef,trace,report,artifacts,source,...row})=>revisionFor([item.caseId,item.sha,row]));
+}
+function candidateReceipts(config,run,candidateSha,proofs){
+  if(!proofs?.length)return {};
+  const target={...run,candidateSha,reviewSupplements:[]};
+  for(const {caseId,sourceId} of proofs)
+    attach(target,require('./local-proof.cjs').readProof(config,target,sourceId,caseId));
+  return {reviewSupplements:target.reviewSupplements,reviewedFacts:{sha:candidateSha,keys:proofState(target).keys}};
 }
 function proofState(run){
   const completed=(run.stageAttempts||[]).filter(s=>s.stage==='review'&&s.candidateSha===run.candidateSha&&
@@ -128,4 +135,4 @@ function manage({config,load,save,gaps,store,syncBudget,settingsFor},args){
   save(run,'REVIEW_EVIDENCE_REQUESTED',{revision});
   return {queued:true};
 }
-module.exports={verifiedSteps,proofState,manage,eligible,validateSource,receipt,attach};
+module.exports={candidateReceipts,verifiedSteps,proofState,manage,eligible,validateSource,receipt,attach};

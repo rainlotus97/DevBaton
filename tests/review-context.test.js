@@ -91,6 +91,13 @@ test('review deduplicates identical facts across report IDs and stops unresolved
   assert.equal(attach(run,item),true);
   const repeat=structuredClone(item);
   repeat.digest='c'.repeat(64);repeat.sourceId='fresh';repeat.rows[0].report='another TAP duration';
+  repeat.rows[0].external=true;
+  item.rows[0].external=true;
+  repeat.rows[0].source='f'.repeat(64);
+  item.rows[0].source='b'.repeat(64);
+  assert.notEqual(item.rows[0].source,repeat.rows[0].source);
+  assert.deepEqual(item.rows[0].assertions,repeat.rows[0].assertions);
+  assert.deepEqual(item.rows[0].observations,repeat.rows[0].observations);
   assert.equal(attach(run,repeat),false);
   run.reviewedFacts={sha,keys:proofState(run).keys};
   assert.equal(proofState(run).added,0);
@@ -104,5 +111,5 @@ test('review deduplicates identical facts across report IDs and stops unresolved
   assert.equal(run.paused,true);
   assert.equal(run.hold.result.status,'REVIEW');
   assert.equal(proofState({...run,candidateSha:'5'.repeat(40)}).remaining,2);
-  console.log('observation same facts rejected, second observation recognized, third review denied, unresolved verdict unchanged');
+  console.log('observation same facts with changed report and external source hash rejected, second observation recognized, third review denied, unresolved verdict unchanged');
 });

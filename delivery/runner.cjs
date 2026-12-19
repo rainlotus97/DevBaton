@@ -1409,10 +1409,12 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       run.paused = true; syncBudget(run); save(run, 'PAUSED'); return display(run);
     }),
     verify_local_repair: tool('Preview a local correction (linear commits allowed for local-only desktop handoffs). Supply the verified plan hash to repeat all gates. On DESKTOP_OFFLINE only, restoreChecks can recover the previous correction’s QA/review roles.',
-      object({runId:string,previous:string,candidate:string,approval:string,restoreChecks:{type:'boolean'}},['runId','previous','candidate']),
-      async ({runId,previous,candidate,approval,restoreChecks=false})=>{
+      object({runId:string,previous:string,candidate:string,approval:string,proofs:{type:'array',maxItems:12,items:object({caseId:string,sourceId:string},['caseId','sourceId'])},restoreChecks:{type:'boolean'}},['runId','previous','candidate']),
+      async ({runId,previous,candidate,approval,proofs=[],restoreChecks=false})=>{
         const run=load(runId);
         const fix=await require('./local-repair.cjs').localRepair(config,run,previous,candidate,restoreChecks);
+        const receipts=require('./review-evidence.cjs').candidateReceipts(config,run,candidate,proofs);
+        if(proofs.length)fix.planHash=require('./protocol.cjs').revisionFor([fix.planHash,proofs]);
         if(!approval)return fix;
         requireThat(approval===fix.planHash,'Correction changed since validation');
         const ref='refs/delivery/'+runId+'/'+candidate;
@@ -1425,6 +1427,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.roleCursors={};
         run.candidateSha=candidate;
         delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+        Object.assign(run,receipts);
         run.candidateRef=ref;
         const needsPreflight = run.qualityChecks.length && baselineGaps(run).length !== 0;
         run.retesting=true;

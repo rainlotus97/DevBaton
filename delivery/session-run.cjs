@@ -221,15 +221,7 @@ function tools({ config, db, load, save, display, service, plan, endpoint, conne
         requireThat(files.length && files.every(file=>scopes.some(p=>file===p||file.startsWith(p+'/'))),'候选越过任务范围');
         // Only the local operator collector can issue a receipt. A session
         // report, CLI output or caller-provided assertion never counts here.
-        if(proofs.length){
-          const {attach,proofState}=require('./review-evidence.cjs');
-          const target={...run,candidateSha,reviewSupplements:[]};
-          for(const {caseId,sourceId} of proofs){
-            attach(target,require('./local-proof.cjs').readProof(config,target,sourceId,caseId));
-          }
-          run.reviewSupplements=target.reviewSupplements;
-          run.reviewedFacts={sha:candidateSha,keys:proofState(target).keys};
-        }
+        Object.assign(run,require('./review-evidence.cjs').candidateReceipts(config,run,candidateSha,proofs));
         run.candidateRef='refs/delivery/'+run.id+'/'+candidateSha;
         await git(config.repo,['update-ref',run.candidateRef,candidateSha]);
         if(!run.workflowSnapshot)run.legacyLocalOnly=true;

@@ -1,7 +1,7 @@
 'use strict';
 // Opt-in. The host fixture creates an empty session in a disposable DSH_HOME.
 // The actual plugin, client, service and browser are unmodified.
-const {launch,link,plugin}=require('./dsh-web.cjs');
+const {execFileSync,spawnSync}=require('node:child_process');
 const {launchBrowser}=require('../packages/verifier/playwright-collector');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),assert=require('node:assert/strict');
 const {setTimeout:delay}=require('node:timers/promises');
@@ -12,10 +12,31 @@ async function verify(){
   for(const key of Object.keys(env))if(/API_KEY|AUTH_TOKEN/i.test(key))delete env[key];
   const overlay=path.join(home,'probe.yml');
   const dir=path.join(home,'profiles/web/node_modules/baton-fixture');
-  let child,browser;
+  let child,browser,registry,server;
+  const bind=process.argv.includes('--bind');
+  const repo=path.join(home,'sample-orders'),src=path.join(repo,'src');
+  const git=(...args)=>execFileSync('git',args,{cwd:repo});
+  function init(){
+    git('init','-b','dev');
+    git('-c','user.name=Tester','-c','user.email=test@example.org','commit','--allow-empty','-m','initial');
+  }
   try{
-    const init=require('cross-spawn').sync('dsh',['--profile','web','--help'],{env,timeout:60000});
-    assert.equal(init.status,0);
+    let web=require('./dsh-web.cjs');
+    if(bind){
+      const file=path.join(home,'projects.json');
+      fs.writeFileSync(file,'{"projects":[]}');
+      registry=require('../delivery/desktop/projects.cjs').projects(file);
+      server=require('../delivery/desktop.cjs').bridge(registry,0);
+      await once(server,'listening');
+      const root=require('./dsh-live-pilot.cjs').stage(home,server);
+      web=require(path.join(root,'scripts/dsh-web.cjs'));
+      fs.mkdirSync(src,{recursive:true});
+      init();
+      env.DEVBATON_VERIFY_ROOT=src;
+    }
+    const {launch,link,plugin}=web;
+    const prep=require('cross-spawn').sync('dsh',['--profile','web','--help'],{env,timeout:60000});
+    assert.equal(prep.status,0);
     fs.mkdirSync(dir,{recursive:true});
     fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify({name:'baton-fixture',type:'module',main:'index.js'}));
     fs.writeFileSync(path.join(dir,'index.js'),`
@@ -25,7 +46,11 @@ async function verify(){
         await ctx.sessionController.create({workspaceId:w.id});
       }`);
     fs.writeFileSync(overlay,fs.readFileSync(path.join(plugin,'cordis.patch.yml'),'utf8')+'    - id: fixture\n      name: baton-fixture\n');
-    child=launch(env,overlay,0,'pipe');
+    const original=process.cwd();
+    try{
+      if(bind)process.chdir(src);
+      child=launch(env,overlay,0,'pipe');
+    }finally{process.chdir(original)}
     let logs='';
     for(const pipe of [child.stdout,child.stderr])pipe.on('data',b=>logs=(logs+b).slice(-8000));
     for(let i=0;i<450&&!logs.includes('dsh web: http')&&child.exitCode===null;i++)await delay(200);
@@ -55,6 +80,35 @@ async function verify(){
       }
       await button.click().catch(async e=>{console.log((await p.locator("body").innerText()).slice(-210));throw e});
       const status=p.getByTestId('baton.status');
+      if(bind){
+        const connect=status.getByRole('button',{name:'接入本地项目',exact:true});
+        const confirm=status.getByRole('button',{name:'确认',exact:true});
+        if(!i){
+          await connect.waitFor();
+          assert.ok((await status.innerText()).includes('sample-orders'));
+          if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'connect.png')});
+          await connect.click();
+          await confirm.waitFor();
+          // Replace only this disposable repository while confirmation is open.
+          fs.renameSync(path.join(repo,'.git'),path.join(home,'first-checkout'));
+          init();
+          await confirm.click();
+          await status.getByText(/操作未确认/).waitFor();
+          assert.ok(!registry.bindings.match(src));
+          console.log('Stale confirmation rejected in DSH UI with visible error and no binding');
+          const refreshed=p.waitForResponse(r=>r.url().includes('/api/devbaton?')&&r.request().method()==='GET');
+          await status.getByRole('button',{name:'刷新',exact:true}).click();
+          await (await refreshed).finished();
+          await connect.click();
+          await confirm.click();
+        }
+        await status.getByText('sample-orders',{exact:true}).waitFor({timeout:45000});
+        assert.equal(registry.bindings.match(src).projectId,'sample-orders');
+        assert.equal(await connect.count(),0);
+        console.log(i?'Auto resolved on reload in nested folder':'Bound from native confirmation in nested folder');
+        if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'connected.png')});
+        continue;
+      }
       await status.getByText('devbaton',{exact:true}).waitFor().catch(async error=>{
         console.log('Panel:',(await status.allTextContents()).join(' ').slice(0,200));
         if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'failed.png')});
@@ -117,12 +171,19 @@ async function verify(){
       assert.ok(panel.y+panel.height<=input.y,'工作区遮挡输入框 '+JSON.stringify({panel,input}));
       console.log(i?'Reload':'Open',(await status.innerText()).slice(0,32));
     }
-    if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'native.png')});
+    if(!bind&&process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'native.png')});
     const target=link(home,true);
     assert.equal(fs.existsSync(target),false);
   }finally{
     await browser?.close();
     if(child?.exitCode===null){const exit=once(child,'exit');child.kill();const timer=setTimeout(()=>child.kill("SIGKILL"),3000);await exit;clearTimeout(timer)}
+    server?.close();
+    if(registry&&fs.existsSync(registry.managedDir)){
+      for(const dir of fs.readdirSync(registry.managedDir)){
+        const file=path.join(registry.managedDir,dir,'project.json');
+        if(fs.existsSync(file))spawnSync(process.execPath,[require.resolve('../delivery/cli.cjs'),'down','-c',file]);
+      }
+    }
     fs.rmSync(home,{force:true,recursive:true});
   }
 }

@@ -26,3 +26,11 @@ test('DSH native dialog, screenshots and case library in real host on open and r
   assert.match(log,/Reload devbaton/);
   console.log('observation Real DSH Web plugin: open and reload, existing project, pinned requirement, quote preserves input, native dialog no iframe or external anchor, prior run PNG decoded, Escape, library, unobstructed composer');
 });
+
+test('DSH first connection rejects a replaced Git directory then binds and resolves after reload',{skip:!process.env.PROOF_RUN||!process.env.DEVBATON_VERIFY_ROOT},()=>{
+  const log=execFileSync(process.execPath,['scripts/verify-dsh.cjs','--bind'],{encoding:'utf8',timeout:410000});
+  assert.match(log,/Stale confirmation rejected in DSH UI with visible error and no binding/);
+  assert.match(log,/Bound from native confirmation in nested folder/);
+  assert.match(log,/Auto resolved on reload in nested folder/);
+  for(const s of log.split('\n').filter(s=>/^(Stale confirmation|Bound from|Auto resolved)/.test(s)))console.log('observation '+s);
+});
