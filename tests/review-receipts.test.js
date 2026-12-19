@@ -86,7 +86,10 @@ test('headless worksheet requires real answers and keeps all behavior and file I
  const spec=contract(request,ranges(patch),'full').spec;
  const text=require('../delivery/review-coverage.cjs').worksheet(spec);
  const draft=JSON.parse(text.split('\n').at(-1));
- assert.deepEqual(draft.findings.map(f=>f.behavior),['save',null,null,null]);
+ assert.deepEqual(draft.findings.map(f=>f.behavior),['save',null,null,null,null]);
+ assert.equal(draft.findings.at(-1).summary,'[evidence] save-1 status.ok <measured outcome>');
+ const noCase=rows.map(r=>({...r,summary:r.summary.replace('save-1','')}));
+ assert.equal(evaluate(spec,[...noCase,draft.findings.at(-1)]).complete,false);
  assert.equal(draft.findings[0].path,'server.js');
  assert.match(text,/save-1.*status.ok/);
  assert.equal(evaluate(spec,draft.findings).complete,false);

@@ -64,11 +64,15 @@ function worksheet({files,goals,cases,disputes}){
       summary:'[behavior] <quote and reason>'});
   }
   for(const tag of areas.slice(1))slots.push({severity:'note',behavior:null,path:null,line:null,summary:'['+tag+'] <reason>'});
+  for(const [id,control] of cases){
+    slots.push({severity:'note',behavior:null,path:null,line:null,
+      summary:'[evidence] '+id+' '+(control||'')+' <measured outcome>'});
+  }
   return [
     'End of evidence. Return ONLY JSON. status is PASS, REVIEW (missing proof) or FAIL (defect).',
     'Complete every findings row below. Keep each behavior ID and bracketed tag. Replace placeholders with concise, specific reasoning, one risk and the guard or gap per row. Additional rows allowed. For any defect or missing proof use severity "blocking" and state location, impact and precise gap.',
     'Check each file independently of its row ordering. Set the correct changed line (example numbers only). In the same summary quote an EXACT changed expression of 6+ characters in backticks. For pure deletions use old lines, binary/mode-only null.',
-    'In the relevant summaries cite EVERY case ID with its final control and actual outcome: '+JSON.stringify(cases)+'.',
+    'Fill each [evidence] row separately: retain its ID and control, replace <measured outcome> with the actual observed value vs expectation or the specific gap. No combined case verdicts.',
     disputes?'Resolve each earlier blocker in order with a new observation marked [D1], [D2] etc.':'',
     JSON.stringify({status:'<verdict>',findings:slots})
   ].filter(Boolean).join('\n');
@@ -99,7 +103,7 @@ function evaluate(spec,findings,source){
   const seen=new Set();
   const rows=findings.filter(f=>{
     const body=f.summary.replace(/\[[^\]]+\]/g,'').trim().toLowerCase();
-    if(/<(?:quote and )?reason>/i.test(body)||seen.has(body)||!/[\p{L}]/u.test(body)||!/[\s，。；：、,.:;]/u.test(body))return false;
+    if(/<(?:measured outcome|(?:quote and )?reason)>/i.test(body)||seen.has(body)||!/[\p{L}]/u.test(body)||!/[\s，。；：、,.:;]/u.test(body))return false;
     seen.add(body);return true;
   });
   const tagged=rows.map(r=>spec.areas.filter(tag=>r.summary.includes('['+tag+']')));
