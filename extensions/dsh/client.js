@@ -1,7 +1,7 @@
 window.__ModuleLoader__.load({
   id:'devbaton-dsh',
   factory(require){
-    const {createElement:h,useEffect,useState}=require('react');
+    const {createElement:h,useEffect,useState,useRef}=require('react');
     const css=`
       .db-space{--ink:#191919;--sub:#626262;--line:#e5e5e5;--bg:#fff;--soft:#f6f6f6;--accent:#3065ed;--tint:#edf3ff;--ok:#008456;--pass:#e7f6ef;--warn:#a3470a;--wait:#fff2df;color:var(--ink);line-height:1.5;font-size:13px;min-width:0;width:100%;text-align:left;overflow-wrap:anywhere}
       @media(prefers-color-scheme:dark){.db-space{--ink:#f4f4f4;--sub:#bcbcbc;--line:#444;--bg:#242424;--soft:#323232;--accent:#9bbaff;--tint:#283653;--ok:#87dfb7;--pass:#173f35;--warn:#ffc384;--wait:#49331e}}
@@ -13,7 +13,7 @@ window.__ModuleLoader__.load({
       .db-space .db-primary{display:inline-flex;align-items:center;gap:7px;font-weight:650;background:var(--ink);color:var(--bg);padding:7px 12px}
       .db-space .db-primary:hover{background:var(--ink);opacity:.87}
       .db-space{display:flex;flex:1;height:100%;flex-direction:column;max-height:calc(var(--dsh-conversation-viewport-height,100dvh) - var(--dsh-composer-height,152px) - 16px);min-height:0;overflow:hidden;background:var(--bg);container-type:inline-size}
-      .db-space .db-panel{display:flex;flex-direction:column;min-height:0;flex:1;width:100%;max-width:1100px;margin:0 auto;padding:8px clamp(8px,3cqi,32px)}
+      .db-space .db-panel{display:flex;flex-direction:column;min-height:0;flex:1;width:100%;max-width:var(--baton-panel-width,760px);margin:0 auto;padding:8px clamp(8px,3cqi,32px)}
       .db-space .db-box{border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;margin-bottom:12px}
       .db-space .db-box summary{cursor:pointer;padding:12px 16px;font-weight:600}
       .db-space .db-box summary:hover{background:var(--soft)}
@@ -49,17 +49,119 @@ window.__ModuleLoader__.load({
       .db-space .db-note .db-grow{flex:auto}
       .db-space .db-action{background:var(--tint);border-top:1px solid var(--line);max-height:18vh;overflow:auto}
       @container(max-width:450px){.db-space .db-row{padding:9px 11px;gap:6px}.db-space .db-nav{gap:12px;padding-inline:10px}.db-space .db-list .db-grow{flex-basis:100%}}
+      .db-space .db-sheet{position:fixed;inset:0;margin:auto;padding:0;width:min(1080px,94vw);height:min(940px,88dvh);max-height:94dvh;max-width:96vw;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 70px #0002;font:inherit;overflow:hidden}
+      .db-space .db-sheet[open]{display:flex;flex-direction:column}
+      .db-space .db-sheet::backdrop{background:#11182766}
+      .db-space .db-sheet .db-head{font-size:15px;padding:14px 22px;border-bottom:1px solid var(--line)}
+      .db-space .db-sheet .db-body{padding:16px clamp(8px,2vw,30px);overflow:auto;overscroll-behavior:contain;flex:1}
+      .db-space .db-sheet input{padding:8px 12px;border-radius:9px;background:var(--soft);border:1px solid var(--line);color:inherit;max-width:100%}
+      .db-space .db-frame{overflow:auto;max-height:58dvh;background:var(--soft)}
+      .db-space .db-frame button{padding:0;display:block;min-width:100%;cursor:zoom-in}
+      .db-space .db-frame img{display:block;margin:auto}
     `;
-    const link=(href,label)=>h('a',{href,target:'_blank',rel:'noreferrer',className:'db-link'},label+' ↗');
     const badge=(label,tone='')=>h('span',{className:'db-pill '+tone},label);
     const muted=text=>h('div',{className:'db-muted'},text);
     const line=(key,...items)=>h('div',{key,className:'db-row'},...items);
     const grow=(...children)=>h('div',{className:'db-grow'},...children);
     const checks={developer:'开发',planner:'规划',build:'构建',functional:'功能测试',visual:'视觉检查',review:'独立评审',qa:'质量核验',standards:'规范',performance:'性能',memory:'内存'};
     const phase={develop:'开发',preflight:'预检',test:'测试',testing:'测试',review:'独立评审',awaiting_acceptance:'待人工终验',complete:'已结束',integrate:'集成'};
+    function useDetail(url,ticket){
+      const [state,set]=useState(null);
+      useEffect(()=>{
+        if(!ticket)return;
+        const ctrl=new AbortController();
+        fetch(url,{headers:{'X-DevBaton':'1','X-Baton-Inspect':ticket},signal:ctrl.signal})
+          .then(async r=>{const data=await r.json();if(!ctrl.signal.aborted)set({ticket,data:r.ok?data:{error:data.error||'详情已过期'}})})
+          .catch(()=>{if(!ctrl.signal.aborted)set({ticket,data:{error:'连接中断，请关闭后重试'}})});
+        return ()=>ctrl.abort();
+      },[url,ticket]);
+      return state?.ticket===ticket?state?.data:null;
+    }
+    const plain=x=>['string','number','boolean'].includes(typeof x)?String(x):'';
+    const text=x=>plain(x)&&h('div',{className:'db-text'},plain(x));
+    const group=(id,...items)=>h('section',{key:id,className:'db-box'},...items);
+    function Frame({url,src,alt}){
+      const [zoom,set]=useState(false);
+      const frame=useDetail(url,src);
+      return h('div',{className:'db-frame'},frame?.image?
+        h('button',{type:'button','aria-label':zoom?'适应窗口':'查看原图',onClick:()=>set(!zoom)},
+          h('img',{alt,src:frame.image,style:{maxWidth:zoom?'none':'100%'}})):muted(frame?.error||'正在读取截图…'));
+    }
+    function Trace({url,ticket}){
+      const trace=useDetail(url,ticket);
+      const [index,select]=useState(0);
+      const steps=trace?.steps,s=steps?.[index];
+      if(!s)return line('load',muted(trace?.error||(trace?'无步骤':'读取操作轨迹…')));
+      return h('div',null,line('nav',grow(h('strong',null,[s.action,s.testId].filter(Boolean).join(' · ')),muted(
+        [s.status,s.durationMs!=null&&s.durationMs+' ms',plain(s.expected)&&'预期 '+plain(s.expected),plain(s.observed)&&'实际 '+plain(s.observed)].filter(Boolean).join('　'))),
+        h('button',{disabled:!index,onClick:()=>select(index-1)},'上一步'),(index+1)+' / '+steps.length,
+        h('button',{disabled:index===steps.length-1,onClick:()=>select(index+1)},'下一步')),
+        s.image?h(Frame,{key:index,url,src:s.image,alt:'第 '+(index+1)+' 步截图'}):line('none',grow(muted('该步未采集截图，操作轨迹已保留。')),steps.some((v,i)=>i>index&&v.image)&&h('button',{className:'db-mini',onClick:()=>select(steps.findIndex((v,i)=>i>index&&v.image))},'跳到下一张截图')));
+    }
+    function Sheet({url,title,ticket,close}){
+      const ref=useRef(null),data=useDetail(url,ticket);
+      const [trace,play]=useState(''),[query,search]=useState('');
+      useEffect(()=>{const el=ref.current;el.showModal();return ()=>el.close()},[]);
+      function body(){
+        if(!data||data.error)return line('status',muted(data?.error||'正在核对项目与版本…'));
+        if(data.image)return h('img',{src:data.image,alt:title,style:{maxWidth:'100%',margin:'auto'}});
+        const b=data.brief,plan=b?.plan;
+        const cases=data.cases||plan?.cases||[];
+        return [
+          b&&group('brief',line('summary',grow(h('strong',null,b.title||title)),badge('v'+b.version)),text(b.note||b.goal||b.summary||b.intent),text(b.reply),...(plan?.behaviors||[]).map(v=>line('b'+v.id,badge('验收标准'),grow(v.requirement,muted(v.flow)))),
+            text(plan?.title),...(plan?.tasks||[]).map(t=>line(t.id,badge(t.id),grow(t.title,muted(t.paths?.join('、')))))),
+          data.phase&&line('phase',grow(h('strong',null,data.title),muted(data.sha)),badge(phase[data.phase]||data.phase),
+            data.blocks>0&&badge('阻塞 '+data.blocks,'db-wait')),
+          data.review&&line('limit',muted('同一提交剩余复核 '+data.review.remaining+' 次，重复证据不会触发复核。')),
+          ...(data.behaviors||[]).map((v,i)=>line('goal'+i,grow(plain(v)||v.title||v.requirement||v.description))),
+          ...(data.checks||[]).map(c=>group(c.check,
+            line('main',badge(c.status,c.status==='PASS'?'db-pass':'db-wait'),grow(h('strong',null,checks[c.check]||c.check),muted(plain(c.summary)))),
+            ...(c.findings||[]).map((f,i)=>line('finding'+i,grow(f.summary,muted([f.path,f.line].filter(Boolean).join(' · '))))),
+            ...(c.cases||[]).map(v=>h('div',{key:v.id},
+              line('case',grow(v.id,muted(plain(v.summary))),badge(v.status),v.trace&&h('button',{className:'db-mini','data-testid':'baton.trace',
+                onClick:()=>play(trace===v.trace?'':v.trace)},trace===v.trace?'收起':'步骤与截图')),
+              v.trace===trace&&h(Trace,{url,ticket:trace,key:trace}))))),
+          !!data.usage?.length&&group('usage',line('heading',h('strong',null,'模型用量')),
+            ...data.usage.map(({role,model,tokens,reviewMode},i)=>line(i,grow(checks[role]||role,muted([model,reviewMode].filter(Boolean).join(' · '))),
+              tokens?('输入 '+tokens.input+'　输出 '+tokens.output+'　缓存 '+(tokens.cacheRead??tokens.cached??'—')):'未报告'))),
+          !!data.files?.length&&group('files',line('files',h('strong',null,'改动文件 · '+data.files.length)),text(data.files.map(f=>plain(f)||f.path).join('\n'))),
+          !!cases.length&&line('search',grow(h('strong',null,'验收用例 · '+cases.length)),h('input',{type:'search',value:query,placeholder:'搜索编号或标题',onChange:e=>search(e.target.value)})),
+          ...cases.filter(c=>[c.id,c.title].join(' ').toLowerCase().includes(query.trim().toLowerCase())).map((c,i)=>
+            h('details',{className:'db-box',key:'c'+i},h('summary',null,[c.id,c.title||plain(c),c.status].filter(Boolean).join(' · ')),
+              text(c.precondition),text(c.steps?.map(s=>plain(s)||[s.action,s.testId].join(' ')).join('\n')),
+              text(c.expected&&'预期结果 · '+c.expected),text(c.warnings?.join('\n')))),
+          !b&&!data.phase&&!cases.length&&line('empty',muted('暂无用例。'))];
+      }
+      return h('dialog',{ref,className:'db-sheet','aria-label':title,onCancel:close,onClick:e=>{if(e.target===ref.current)close()}},
+        h('div',{className:'db-row db-head'},grow(h('strong',null,title)),h('button',{onClick:close,'aria-label':'关闭详情'},'关闭　×')),
+        h('div',{className:'db-body','aria-busy':!data},body()));
+    }
     function Panel({sessionId,quote}){
+      // Stay inside the host's resizable conversation column. The handles
+      // belong to DSH and should remain draggable along their entire height.
+      const panel=useRef(null);
+      useEffect(()=>{
+        const root=panel.current;
+        let parent=root.parentElement;
+        while(parent&&!parent.querySelector('[data-width-handle]'))parent=parent.parentElement;
+        if(!parent)return;
+        const left=parent.querySelector('[data-width-handle="left"]');
+        const right=parent.querySelector('[data-width-handle="right"]');
+        if(!left||!right)return;
+        function measure(){
+          const width=right.getBoundingClientRect().left-left.getBoundingClientRect().right;
+          if(width>180)root.style.setProperty('--baton-panel-width',width+'px');
+        }
+        const observer=new ResizeObserver(measure);
+        for(const el of new Set([root,left.parentElement,right.parentElement]))observer.observe(el);
+        window.addEventListener('pointerup',measure);
+        measure();
+        return ()=>{observer.disconnect();window.removeEventListener('pointerup',measure)};
+      },[]);
       const [row,update]=useState({}),[run,select]=useState('');
       const [pending,ask]=useState(null),[busy,lock]=useState(false),[message,notify]=useState(''),[count,refresh]=useState(0);
+      const [sheet,open]=useState(null);
+      const show=(title,ticket,name,test)=>ticket&&button(name,()=>open({title,ticket,project:row.projectId}),test,'db-mini');
       const [view,tab]=useState('总览');
       const url='/api/devbaton?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
       const headers={'X-DevBaton':'1'};
@@ -89,7 +191,7 @@ window.__ModuleLoader__.load({
           if(typeof data.queued==='string'){select(data.queued);tab('任务')}
           else if(data.replay){select(data.replay);tab('测试与评审')}
           else if(pending.run&&!data.error){select(pending.run);tab('测试与评审')}
-          notify(data.error||data.update||(data.selected?'已关联当前会话':data.planning?'正在生成计划':data.adopted?'已采纳，请核对任务后加入看板':typeof data.queued==='string'?'已加入看板':'任务已提交，请查看进度'));
+          notify(data.error||data.update||data.bound&&'已接入，后续会话将自动识别当前项目'||(data.selected?'已关联当前会话':data.planning?'正在生成计划':data.adopted?'已采纳，请核对任务后加入看板':typeof data.queued==='string'?'已加入看板':'任务已提交，请查看进度'));
         }catch{notify('连接中断，请重新核对进度，不会自动重发')}
         finally{ask(null);lock(false)}
       }
@@ -139,16 +241,16 @@ window.__ModuleLoader__.load({
           !row.runs.length&&empty('暂无运行记录。')];
         if(view==='需求与设计')return [discussion(),caption('项目需求'),
           ...row.briefs.map(b=>box(b.id,line('brief',grow(label(b.title),muted('版本 '+b.version)),
-            b.selected?badge('已选','db-pass'):button('关联',()=>start({ticket:b.ticket,label:'关联 '+b.title+' · v'+b.version}),'baton.pin','db-mini')))),
+            show(b.title,b.view,'详情','baton.brief'),b.selected?badge('已选','db-pass'):button('关联',()=>start({ticket:b.ticket,label:'关联 '+b.title+' · v'+b.version}),'baton.pin','db-mini')))),
           row.designs.length>0&&caption('设计资料'),
-          ...row.designs.map(d=>box('design-'+d.id,line('design',grow(label(d.title)),comment('请关联设计稿 '+d.id+' 新建需求。','引用'))))];
+          ...row.designs.map(d=>box('design-'+d.id,line('design',grow(label(d.title)),show(d.title,d.view,'预览','baton.design'),comment('请关联设计稿 '+d.id+' 新建需求。','引用'))))];
         if(view==='测试与评审')return row.runs.length?row.runs.map(r=>{
           const expanded=run===r.id;
           return box(r.id,line('run',
             grow(button((expanded?'⌄  ':'›  ')+r.title,()=>select(expanded?'':r.id),'baton.run','db-title'),
               muted([r.candidate,r.tokens!=null?'累计已报 '+Number(r.tokens).toLocaleString('en-US')+' Token':'用量未报'].filter(Boolean).join(' · '))),
             badge(phase[r.phase]||r.phase,r.phase==='complete'?'db-pass':r.phase==='awaiting_acceptance'?'db-wait':''),
-            comment('运行 '+r.id+'，请核对检查结果。'),r.phase==='awaiting_acceptance'&&link(r.url,'终验')),
+            comment('运行 '+r.id+'，请核对检查结果。'),show(r.title,r.view,r.phase==='awaiting_acceptance'?'终验详情':'查看证据','baton.runView')),
             expanded&&h('div',{className:'db-note','data-testid':'baton.detail','aria-busy':row.run!==run||!row.detail},
               row.run!==run||!row.detail?'正在读取检查结果…':[
                 h('div',{key:'usage',className:'db-muted'},(row.detail.usage||[]).map(u=>
@@ -170,7 +272,7 @@ window.__ModuleLoader__.load({
                 })]));
         }):empty('暂无运行记录。');
         if(view==='用例库')return [
-          line('cases',grow(muted([row.branch,row.head].filter(Boolean).join(' · '))),link(row.tests,'全部用例 · '+row.cases)),
+          line('cases',grow(muted([row.branch,row.head].filter(Boolean).join(' · '))),show('项目用例库',row.tests,'全部用例 · '+row.cases,'baton.library')),
           ...(row.replays?.length?row.replays.map(c=>line(c.id,grow(h('strong',null,c.id),muted(c.steps+' 步')),
             button('复跑',()=>start({ticket:c.ticket,label:'在 '+row.head+' 运行 '+c.id+'，会实际操作测试应用'}),'baton.replay','db-primary'))):[empty('暂无可直接复跑的用例。')])];
         return row.cards.length?row.cards.map(c=>line(c.runId+':'+c.id,grow(h('strong',null,c.title),
@@ -178,18 +280,22 @@ window.__ModuleLoader__.load({
           comment('运行 '+c.runId+' 任务 '+c.id),c.ticket?button('开始',()=>start({run:c.runId,ticket:c.ticket,label:'启动 '+c.title+(c.units?.length>1?' · 同组 '+c.units.join('、'):'')}),'baton.start','db-primary'):null)):empty('暂无待办。可在需求与设计中关联资料，或查看运行记录。');
       }
       const tasks=()=>[
-        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted('开发接力')),button('检查更新',()=>start({ticket:row.checkUpdate,label:'仅查询 GitHub dev，不安装。专用 dev 目录可用 npm run update:apply 更新。'})),reload,create()),
+        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),button('检查更新',()=>start({ticket:row.checkUpdate,label:'仅查询 GitHub dev，不安装。专用 dev 目录可用 npm run update:apply 更新。'})),reload,create()),
         h('div',{key:'nav',className:'db-nav'},['总览','需求与设计','任务','测试与评审','用例库'].map(v=>
           h('button',{key:v,type:'button','aria-pressed':view===v,disabled:busy,onClick:()=>go(v)},v))),
-        h('div',{key:view,className:'db-list'},content()),
+        h('div',{key:view,className:'db-list'},content())];
+      const action=
         pending?h('div',{key:'pending',className:'db-row db-action'},grow(pending.label),button('取消',()=>ask(null)),button(busy?'提交中…':'确认',confirm,undefined,'db-primary')):
-          message&&h('div',{key:'msg',role:'status',className:'db-row db-action'},grow(message),button('关闭',()=>notify('')))];
-      return h('div',{className:'db-space',onKeyDown:e=>{if(e.key==='Escape'&&pending&&!busy){e.stopPropagation();ask(null)}}},
+          message&&h('div',{key:'msg',role:'status',className:'db-row db-action'},grow(message),button('关闭',()=>notify('')));
+      return h('div',{ref:panel,className:'db-space',onKeyDown:e=>{if(e.key==='Escape'&&pending&&!busy){e.stopPropagation();ask(null)}}},
         h('style',null,css),
         h('div',{'data-testid':'baton.status',className:'db-panel'},
           !sessionId?empty('请先选择工作区并新建会话。'):row.error||row.unbound?
-            line('help',grow(h('strong',null,row.error||'当前目录未绑定项目'),muted(row.restart?'未派发新的任务。':row.error?'请检查本机服务，连接恢复后会自动重试。':'选择已接入的工作区，或在工作台「更多」中绑定当前目录。')),reload,row.url&&link(row.url,'打开工作台')):
-            row.projectId?tasks():empty('正在读取当前项目…')));
+            group('help',line('title',grow(h('strong',null,row.error||'接入当前工作区'),muted(row.restart?'未派发新的任务。':row.error?'请检查本机服务，连接恢复后会自动重试。':row.binding?.directory||'请先打开本机目录')),reload),
+              row.binding&&line('binding',grow(muted(row.binding.git?'将为该 Git 仓库启动本地执行器。后续会话自动识别，不会推送代码。':'先保存需求与设计资料，此目录暂不执行开发任务。')),
+                intent(row.binding.git?'接入本地项目':'绑定资料目录',row.binding.ticket,'绑定到 '+row.binding.directory+'？'))):
+            row.projectId?tasks():empty('正在读取当前项目…'),action,
+          sheet&&sheet.project===row.projectId&&h(Sheet,{...sheet,url,close:()=>open(null)})));
     }
     // Host adapter. Keep the composer, focus and send action owned by DSH.
     function Conversation({sessionId,useInput,inputActions,openView}){

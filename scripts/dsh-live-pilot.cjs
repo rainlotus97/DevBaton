@@ -39,6 +39,7 @@ async function prepare(home) {
     const root=path.join(home,'stage');
     for(const name of ['extensions/dsh','delivery/core','scripts/dsh-web.cjs','scripts/dsh-desktop.cjs','scripts/check-update.cjs'])fs.cpSync(path.join(__dirname,'..',name),path.join(root,name),{recursive:true});
     fs.symlinkSync(path.resolve(__dirname,'../node_modules'),path.join(root,'node_modules'));
+    fs.symlinkSync(require.resolve('../delivery/export-xlsx.cjs'),path.join(root,'delivery/export-xlsx.cjs'));
     fs.symlinkSync(require.resolve('../delivery/mcp.cjs'),path.join(root,'delivery/mcp.cjs'));
     fs.mkdirSync(path.join(root,'delivery/desktop'));
     const endpoint=require.resolve('../delivery/desktop/endpoint.cjs');
@@ -59,7 +60,7 @@ async function prepare(home) {
       assert.equal((await session.read('brief',config.repo,{material:true})).material.version,next.version);
     }
     return {stop,projectId,cwd:config.repo,configure:require(path.join(root,'scripts/dsh-desktop.cjs')).configure,
-      async exercise(data,post,inspect){
+      async exercise(data,post,inspect,view){
         async function click(ticket){
           assert.ok(ticket,'未取得会话操作凭据');
           const r=await post(ticket);
@@ -136,6 +137,16 @@ async function prepare(home) {
         const results=receipt.detail.checks.find(c=>c.check==='functional').results;
         assert.equal(results.length,draft.cases.length);
         assert.ok(results.every(c=>c.status==='PASS'&&c.assertions>0));
+        const actual=await view(receipt.runs.find(r=>r.id===runId).view);
+        assert.equal(actual.sha,run.candidateSha);
+        const functional=actual.checks.find(c=>c.check==='functional');
+        assert.equal(functional.cases.length,4);
+        const trace=await view(functional.cases[0].trace);
+        const frame=await view(trace.steps.find(s=>s.image).image);
+        assert.ok(frame.image.startsWith('data:image/png;base64,'));
+        console.log('Native evidence PNG',frame.image.length,'candidate',actual.sha);
+        console.log('Metered',JSON.stringify(run.promptHistory.map(p=>[p.role,p.tokens])));
+        console.log('Observed',JSON.stringify(results.map(r=>[r.id,r.steps,r.assertions])));
         console.log('Verified actions and assertions',results);
         for(const role of ['developer','qa','review'])assert.ok(run.promptHistory.some(p=>p.role===role&&p.provider==='dsh'));
         for(const check of ['build','functional','qa','review'])assert.ok(run.evidence.some(e=>e.check===check&&e.status==='PASS'));

@@ -2,7 +2,27 @@
 const {randomUUID}=require('node:crypto');
 const {version,boardRequest}=require('./contract.cjs');
 const {Client}=require('../mcp.cjs');
-const {endpoint,origin,workspacePath}=require('../desktop/endpoint.cjs');
+const {endpoint}=require('../desktop/endpoint.cjs');
+const fs=require('node:fs'),path=require('node:path');
+
+function bindingTarget(cwd){
+  if(!path.isAbsolute(cwd))return;
+  const dir=fs.realpathSync.native(cwd);
+  for(let at=dir;path.dirname(at)!==at;at=path.dirname(at)){
+    const checkout=fs.lstatSync(path.join(at,'.git'),{throwIfNoEntry:false});
+    if(checkout||path.dirname(at)===path.parse(at).root){
+      const directory=checkout?at:dir;
+      const stat=fs.statSync(directory);
+      return {directory,git:!!checkout,identity:[stat.dev,stat.ino,checkout?.dev,checkout?.ino].join(':')};
+    }
+  }
+}
+function ticket(store,value,until,max=128){
+  if(store.size>=max)store.delete(store.keys().next().value);
+  const key=randomUUID();
+  store.set(key,{...value,until});
+  return key;
+}
 
 // Only the host knows the real session root. Re-resolve even cached connections
 // on every request. Never carry a pending action over a rebind.
@@ -13,19 +33,26 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     let entry=entries.get(id);
     if(entry?.cwd!==cwd){
       if(entries.size>=32)entries.delete(entries.keys().next().value);
-      entry={cwd,client:connect(),tickets:new Map()};
+      entry={cwd,client:connect(),tickets:new Map(),views:new Map()};
       entries.set(id,entry);
     }
     const {client}=entry;
     try{
       const {projectId}=await client.call('open_workspace',{directory:cwd,lookupOnly:true});
       if(entries.get(id)!==entry)throw Error('会话已切换');
-      if(!projectId){entries.delete(id);return}
+      if(!projectId){
+        if(entry.projectId){entries.delete(id);return resolve(id,cwd)}
+        return {entry};
+      }
       if(entry.projectId!==projectId){
-        entry.tickets.clear();
+        entry.tickets.clear();entry.views.clear();
         entry.selected=entry.generating=undefined;
         const opened=await client.call('open_workspace',{directory:cwd,existingOnly:true,projectId});
         if(opened.projectId!==projectId)throw Error('目录已重新绑定');
+        entry.selectionId=opened.selectionId;
+        const meta=opened.projects?.find(p=>p.id===projectId);
+        entry.inbox=meta?.profile==='inbox';
+        entry.label=meta?.label;
         entry.projectId=projectId;
       }
       const call=async(name,args={})=>{
@@ -35,31 +62,48 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       return {entry,call,projectId,wf:(action,input={})=>call('workflow',{action,input})};
     }catch(e){if(entries.get(id)===entry)entries.delete(id);throw e}
   }
+  function viewer(entry){
+    for(const [key,v] of entry.views)if(v.until<=clock())entry.views.delete(key);
+    return (kind,input)=>ticket(entry.views,{kind,...input},clock()+600000,800);
+  }
+  async function inspect(id,cwd,key){
+    const project=await resolve(id,cwd);
+    const target=project.entry.views.get(key);
+    if(!project.projectId||!target||target.until<=clock())throw Error('详情已失效');
+    const data=await require('./session-detail.cjs').inspect(project,target,viewer(project.entry));
+    const current=await resolve(id,cwd);
+    if(current.entry!==project.entry||current.projectId!==project.projectId)throw Error('项目已切换');
+    return data;
+  }
   async function read(id,cwd,focus={},interactive=false){
     const project=await resolve(id,cwd);
-    if(!project)return {version,unbound:true,...(interactive&&{url:origin+'/'})};
     const {entry,call,wf,projectId}=project;
-    const link=params=>origin+workspacePath(projectId,new URLSearchParams(params));
-    const {cards}=await wf('task_board',boardRequest({action:'list'}));
+    if(!projectId){
+      const result={version,unbound:true};
+      const target=interactive&&bindingTarget(cwd);
+      if(target)result.binding={directory:target.directory,git:target.git,
+        ticket:ticket(entry.tickets,{action:'bind',input:target},clock()+90000)};
+      return result;
+    }
+    const {cards}=entry.inbox?{cards:[]}:await wf('task_board',boardRequest({action:'list'}));
     const result={version,projectId,total:cards.length,ready:cards.filter(c=>c.ready).length,
       cards:cards.slice(0,12).map(({title,agent,reason,ready,units,runId,id})=>({title,agent,reason,ready,units,id,runId}))};
     if(interactive){
-      result.url=link({view:'plan'});
-      const {runs}=await wf('list_runs');
+      const view=viewer(entry);
+      result.inbox=entry.inbox;
+      result.label=entry.label;
+      const {runs}=entry.inbox?{runs:[]}:await wf('list_runs');
       result.runs=runs.filter(r=>!r.closed).slice(0,8).map(({id,title,phase,candidateSha,tokens})=>
-        ({id,title,phase,candidate:candidateSha?.slice(0,10),tokens:tokens?.total,url:link({run:id})}));
+        ({id,title,phase,candidate:candidateSha?.slice(0,10),tokens:tokens?.total,view:view('run',{runId:id,candidate:candidateSha})}));
       const {briefs,items}=await call('design_catalog',{limit:6});
-      result.briefs=briefs.slice(0,6).map(({id,title,version})=>({id,title,version,url:link({brief:id})}));
-      result.designs=items.slice(0,6).map(({id,name,title})=>({id,title:name||title||id,url:link({view:'assets',itemId:id})}));
-      const library=await wf('test_assets',{action:'summary'});
+      result.briefs=briefs.slice(0,6).map(({id,title,version})=>({id,title,version,view:view('brief',{id,version})}));
+      result.designs=items.slice(0,6).map(({id,name,title})=>({id,title:name||title||id,view:view('design',{id})}));
+      const library=entry.inbox?{total:0}:await wf('test_assets',{action:'summary'});
       result.cases=library.total;
-      result.tests=link({view:'tests'});
+      if(!entry.inbox)result.tests=view('cases',{});
       for(const [ticket,row] of entry.tickets)if(row.until<=clock())entry.tickets.delete(ticket);
       function issue(action,input){
-        if(entry.tickets.size>=128)entry.tickets.delete(entry.tickets.keys().next().value);
-        const ticket=randomUUID();
-        entry.tickets.set(ticket,{action,input,until:clock()+90000});
-        return ticket;
+        return ticket(entry.tickets,{action,input},clock()+90000);
       }
       result.checkUpdate=issue('updateCheck',{});
       if(entry.selected){
@@ -113,7 +157,7 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
         brief.ticket=issue('pin',{briefId:brief.id,version:brief.version});
       }
     }
-    if(focus.runId){
+    if(focus.runId&&!entry.inbox){
       const info=await wf('run_brief',{runId:focus.runId,...(interactive&&{details:true})});
       result.detail={phase:info.phase,tasks:info.tasks,dispatches:info.dispatches,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
         ...(interactive&&{usage:Object.entries(info.tokenSummary?.byStage||{}).map(([role,usage])=>({
@@ -132,6 +176,19 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     if(!intent||intent.until<=clock())throw Error('请重新核对任务');
     const {entry,wf,call}=project;
     entry.tickets.clear();
+    if(intent.action==='bind'){
+      const now=bindingTarget(cwd);
+      if(project.projectId||!now||now.identity!==intent.input.identity||now.directory!==intent.input.directory)
+        throw Error('目录已变化');
+      const {directory}=now;
+      if(now.git){
+        const result=await entry.client.call('setup_project',{directory,profile:'local',apply:true,start:true});
+        if(!result.projectId)throw Error('接入未完成');
+      }else await entry.client.call('open_workspace',{directory});
+      const bound=await resolve(id,cwd);
+      if(!bound.projectId||bound.entry!==entry)throw Error('请刷新后核对目录');
+      return {bound:bound.projectId};
+    }
     if(intent.action==='updateCheck')return {checkUpdate:true};
     if(intent.action==='pin'){
       await call('design_context',intent.input);
@@ -165,17 +222,17 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
   }
   async function discuss(id,cwd,{message,version,briefId,answered,designs}){
     const project=await resolve(id,cwd);
-    if(!project||!message?.trim()||message.length>12000)throw Error('请检查项目和需求内容');
+    if(!project?.projectId||!message?.trim()||message.length>12000)throw Error('请检查项目和需求内容');
     const {call,entry}=project;
     if(briefId&&(!entry.selected||entry.selected.briefId!==briefId||version!==entry.selected.version))
       throw Error('请先在当前会话中关联需求并核对版本');
     const next=await (briefId?call('design_turn',{briefId,version,message,answered}):
-      call('compose_brief',{note:message,designs}));
+      call('compose_brief',{note:message,designs,...(entry.inbox&&{local:true})}));
     entry.tickets.clear();
     entry.selected={briefId:next.briefId,version:next.version};
     entry.generating=undefined;
     return {...entry.selected,openQuestions:next.openQuestions};
   }
-  return {read,act,discuss};
+  return {read,act,discuss,inspect};
 }
 module.exports={sessions};

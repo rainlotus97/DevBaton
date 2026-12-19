@@ -21,7 +21,7 @@ async function verify(){
     fs.writeFileSync(path.join(dir,'index.js'),`
       export const inject=['sessionController','workspaceRegistry'];
       export async function apply(ctx){
-        const w=await ctx.workspaceRegistry.create(process.cwd());
+        const w=await ctx.workspaceRegistry.create(process.env.DEVBATON_VERIFY_ROOT||process.cwd());
         await ctx.sessionController.create({workspaceId:w.id});
       }`);
     fs.writeFileSync(overlay,fs.readFileSync(path.join(plugin,'cordis.patch.yml'),'utf8')+'    - id: fixture\n      name: baton-fixture\n');
@@ -88,6 +88,31 @@ async function verify(){
       await status.getByTestId('baton.run').first().click();
       await status.locator('[data-testid="baton.detail"][aria-busy="false"]').waitFor();
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton'+location.search,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':'fake'}}).then(r=>r.status)),409);
+      const ready=status.locator('.db-box').filter({hasText:'已结束'}).filter({has:status.page().getByTestId('baton.runView')}).first();
+      await ready.getByTestId('baton.runView').click();
+      const sheet=status.locator('dialog[open]');
+      await sheet.locator('[aria-busy="false"]').waitFor();
+      assert.equal(await sheet.locator('iframe,a').count(),0);
+      const locationBefore=p.url();
+      console.log('Native panel',(await sheet.innerText()).slice(0,120));
+      await sheet.getByTestId('baton.trace').first().click();
+      const image=sheet.locator('.db-frame img');
+      const next=sheet.getByRole('button',{name:'跳到下一张截图'});
+      await next.or(image).first().waitFor();
+      if(await next.isVisible())await next.click();
+      await image.waitFor();
+      assert.ok(await image.evaluate(img=>img.decode().then(()=>img.naturalWidth>0)));
+      await image.scrollIntoViewIfNeeded();
+      assert.equal(p.url(),locationBefore);
+      console.log('Verified dialog PNG and trace without navigation');
+      if(process.env.DEVBATON_TEST_OUT)await p.screenshot({path:path.join(process.env.DEVBATON_TEST_OUT,'evidence.png')});
+      await p.keyboard.press('Escape');
+      await sheet.waitFor({state:'hidden'});
+      await status.getByRole('button',{name:'用例库',exact:true}).click();
+      await status.getByTestId('baton.library').click();
+      await sheet.locator('[aria-busy="false"]').waitFor();
+      assert.match(await sheet.innerText(),/验收用例|暂无用例/);
+      await sheet.getByRole('button',{name:'关闭详情'}).click();
       const panel=await status.boundingBox(),input=await composer.boundingBox();
       assert.ok(panel.y+panel.height<=input.y,'工作区遮挡输入框 '+JSON.stringify({panel,input}));
       console.log(i?'Reload':'Open',(await status.innerText()).slice(0,32));

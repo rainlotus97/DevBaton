@@ -86,7 +86,13 @@ async function verify(){
       assert.equal(misuse.status,409);
       console.log('Cross-session ticket rejected');
     }
-    if(live)await live.exercise(data,post,async id=>(await fetch(endpoint+'&run='+encodeURIComponent(id),{headers})).json());
+    const view=async key=>{
+      assert.ok(key);
+      const result=await fetch(endpoint,{headers:{...headers,'X-Baton-Inspect':key}});
+      assert.equal(result.status,200);
+      return result.json();
+    };
+    if(live)await live.exercise(data,post,async id=>(await fetch(endpoint+'&run='+encodeURIComponent(id),{headers})).json(),view);
     if(data.briefs.length){
       // Dispatch revokes ALL tickets, including unrelated pre-run pins.
       if(live)assert.equal((await post(data.briefs[0].ticket)).status,409);

@@ -10,7 +10,7 @@ import {readFileSync} from 'node:fs';
 function fingerprint(){
   const hash=createHash('sha256');
   for(const name of ['./index.js','./client.js','../../delivery/core/session.cjs',
-    '../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
+    '../../delivery/core/session-detail.cjs','../../delivery/core/contract.cjs','../../scripts/check-update.cjs','../../delivery/desktop/endpoint.cjs','../../delivery/mcp.cjs']){
     hash.update(readFileSync(new URL(name,import.meta.url)));
   }
   return hash.digest('hex');
@@ -84,6 +84,11 @@ export function apply(ctx){
           });
           return send(200,{update:stdout.trim()});
         }
+        return send(200,result);
+      }
+      if(req.headers['x-baton-inspect']){
+        const result=await session.inspect(id,cwd,req.headers['x-baton-inspect']);
+        if(result.image)return send(200,{image:result.image});
         return send(200,result);
       }
       return send(200,await session.read(id,cwd,{runId:params.get('run')},true));
