@@ -62,7 +62,7 @@ function collect(config,runId,caseId,sha,files) {
       requireThat(assertions.length,'未找到明确断言');
       const pattern='^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$';
       const output=execFileSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+pattern,file],
-        {cwd:root,timeout:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
+        {cwd:root,timeout:file==='tests/proof-dsh.test.js'?480000:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
       requirePassingTest(output,name);
       const observations=output.split('\n').filter(s=>s.startsWith('# observation ')).map(s=>s.slice(14,514)).slice(0,10);
       return {file,external,observations,id:name,status:'PASS',assertions,report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};

@@ -68,6 +68,11 @@ test('[public] Incremental review uses a previous candidate and falls back to sc
   const history={previousCandidateSha:prev};
   request.deliveryHistory=history;
   assert.equal((await reviewPacket(dir,request)).mode,'incremental');
+  history.bridge={from:baseSha,to:prev};
+  assert.equal((await reviewPacket(dir,request)).mode,'full');
+  history.bridge.to=baseSha;
+  assert.equal((await reviewPacket(dir,request)).mode,'incremental');
+  delete history.bridge;
   fs.writeFileSync(path.join(dir,'control.js'),'const observed=123;');
   git('add','control.js');
   request.candidateSha=commit('third');
@@ -361,6 +366,11 @@ test('[public] Review reuse requires a matching accepted snapshot, original code
   assert.equal(reviewHistory(db,handoff,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
   const noReport={...handoff,sessionReport:undefined,candidateSha:"4".repeat(40),sessionCandidate:"4".repeat(40)};
   assert.equal(reviewHistory(db,noReport,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
+  const linked={...old,id:'newer',baseline:{baseSha:'8'.repeat(40)}};
+  linked.decision={...old.decision,acceptanceKey:acceptanceKey(linked)};
+  const chain=reviewHistory({prepare:()=>({iterate:()=>[linked,old].map(o=>({data:JSON.stringify(o)}))})},
+    handoff,config,{get:()=>Buffer.from('receipt')});
+  assert.deepEqual(chain.bridge,{from:candidateSha,to:linked.baseline.baseSha,run:old.id});
   assert.deepEqual(reviewHistory(db,{...noReport,sessionCandidate:'stale'},config,{}),{});
   const retry={...handoff,legacyLocalOnly:true,candidateSha:'5'.repeat(40),corrections:[{previous:'4'.repeat(40),candidate:'5'.repeat(40)}],
     stageAttempts:[{stage:'review',status:'FAIL',candidateSha:'4'.repeat(40),result:{check:{context:{reviewMode:'scoped'},

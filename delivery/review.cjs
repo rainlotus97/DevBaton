@@ -104,13 +104,27 @@ function reviewHistory(db,run,config,artifacts){
   // all blockers. Never promote the rejected candidate to a trusted baseline.
   const last=run.stageAttempts?.findLast(s=>s.stage==='review');
   const fix=run.corrections?.at(-1);
-  const retry=last?.result?.check?.context?.reviewMode==='scoped'&&last.status==='FAIL'&&
+  const retry=last?.result?.check?.context?.reviewMode==='scoped'&&['FAIL','REVIEW'].includes(last.status)&&
     fix?.previous===last.candidateSha&&fix?.candidate===run.candidateSha;
   if(!(run.sessionReport||run.legacyLocalOnly||run.sessionCandidate&&run.sessionCandidate===run.candidateSha)||last&&!retry)return history;
   const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
+  const newer=[];
   for(const {data} of rows.iterate(run.project)){
-    const range=acceptedRange(JSON.parse(data),run,config,artifacts);
-    if(range)return {...history,...range};
+    const old=JSON.parse(data);
+    const range=acceptedRange(old,run,config,artifacts);
+    if(range){
+      // A merge may have recorded the very same tree under a new commit.
+      // Both sides need their own accepted receipt. The worker verifies the
+      // join against Git before narrowing the range.
+      for(const candidate of newer){
+        const base=candidate.baseline?.baseSha;
+        if(!SHA.test(base)||base===run.baseline.baseSha)continue;
+        const linked=acceptedRange(candidate,{...run,baseline:{...run.baseline,baseSha:base}},config,artifacts);
+        if(linked)return {...history,...linked,bridge:{from:range.previousCandidateSha,to:base,run:range.acceptedRun}};
+      }
+      return {...history,...range};
+    }
+    newer.push(old);
   }
   return history;
 }
@@ -128,7 +142,11 @@ async function reviewPacket(directory, request, signal, provider) {
   }
   const previous=history.previousCandidateSha;
   const ancestor=async (a,b)=>SHA.test(a) && (await runProcess('git',['merge-base','--is-ancestor',a,b],{cwd:directory,signal})).code===0;
-  const incremental=previous!==request.candidateSha && await ancestor(previous,request.candidateSha) && await ancestor(request.baseSha,previous);
+  const bridge=history.bridge;
+  const tree=async sha=>git(directory,['rev-parse','--verify',sha+'^{tree}'],signal);
+  const joined=!bridge||await ancestor(request.baseSha,bridge.from)&&await ancestor(bridge.from,bridge.to)&&
+    await ancestor(bridge.to,previous)&&await tree(bridge.from)===await tree(bridge.to);
+  const incremental=joined&&previous!==request.candidateSha && await ancestor(previous,request.candidateSha) && await ancestor(request.baseSha,previous);
   const start=incremental?previous:request.baseSha;
   // Codex takes its prompt on stdin. Send a complete multi-file change once
   // instead of replaying a growing transcript on every diff command. Keep
@@ -146,6 +164,13 @@ async function reviewPacket(directory, request, signal, provider) {
     const names=new Set(touched.code?[]:touched.stdout.split('\0'));
     for(const ref of history.cited.slice(0,6)){
       if(!names.has(ref.path)||!require('./source-context.cjs').allowed(ref.path))continue;
+      // Avoid duplicating the surrounding file when the cited line itself
+      // is already in the complete patch from an accepted snapshot.
+      if(history.acceptedRun){
+        const part=patch.stdout.split(/^diff --git /m).find(s=>s.startsWith('a/'+ref.path+' b/'+ref.path+'\n'));
+        if(part&&[...part.matchAll(/^@@ [^ ]+ \+(\d+)(?:,(\d+))? @@/gm)].some(([,n,len])=>
+          ref.line>=Number(n)&&ref.line<Number(n)+Number(len??1)))continue;
+      }
       const result=await runProcess('git',['cat-file','blob',request.candidateSha+':'+ref.path],
         {cwd:directory,signal,maxCapture:128*1024+1});
       if(result.code||result.stdout.length>128*1024||result.stdout.includes('\0'))continue;
@@ -193,7 +218,7 @@ function review(config, stateDir, artifacts) {
           : undefined;
         const supplemental=packet.mode==='evidence'?evidenceContext(request):null;
         const scopedRequest = supplemental?.request || (history && !packet.incremental
-          ? { ...request, deliveryHistory:{...history, previousCandidateSha:undefined,acceptedRun:undefined} } : request);
+          ? { ...request, deliveryHistory:{...history, previousCandidateSha:undefined,acceptedRun:undefined,bridge:undefined} } : request);
         const diff=supplemental||packet.mode==='full'?undefined:await git(directory,['diff','--stat',request.baseSha,request.candidateSha],signal);
         const packetInput=store=>reviewInput(scopedRequest,diff,evidenceGaps,store,incrementalDiff,true);
         const input=packetInput();

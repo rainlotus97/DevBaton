@@ -90,6 +90,17 @@ async function prepare(home) {
           assert.equal(item.plan.cases.filter(c=>c.reused).length,2);
           assert.deepEqual(actual.testCoverage.groups.flatMap(g=>g.required),[]);
           console.log('Verified planning',usage.provider,usage.tokens,'2 reused cases');
+          assert.ok(item.plan.cases.every(c=>c.steps.length));
+          for(const c of item.plan.cases){
+            const original=actual.plan.cases.find(row=>row.id===c.id);
+            assert.equal(c.expected,original.expected);
+            for(const [i,step] of original.steps.entries()){
+              for(const field of ['testId','value','method','path','status']){
+                if(Object.hasOwn(step,field))assert.ok(c.steps[i].includes(String(step[field])));
+              }
+            }
+          }
+          console.log('Confirmed displayed steps and expected results');
           await click(item.adopt);
           const accepted=await discussion();
           assert.ok(accepted?.queue,accepted?.warning||'未取得入队凭据');

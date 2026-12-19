@@ -40,7 +40,9 @@ async function verify(){
       export async function apply(ctx){
         const w=await ctx.workspaceRegistry.create(${JSON.stringify(live?.cwd||process.cwd())});
         await ctx.sessionController.create({workspaceId:w.id});
+        await ctx.sessionController.create({workspaceId:w.id});
         const {items}=await ctx.sessionController.list({},AbortSignal.timeout(3000));
+        fs.writeFileSync('other',items[1].sessionId);
         fs.writeFileSync('session',items[0].sessionId);
       }`);
     child=spawn(bin,['--expose-internals',path.join(runtime,'node_modules/@deepseek-ai/dsh-desktop-host/lib/index.js'),
@@ -76,6 +78,14 @@ async function verify(){
     assert.equal(data.projectId,live?.projectId||'devbaton');
     const post=(ticket,other={})=>fetch(endpoint,{method:'POST',headers:{...headers,'X-Baton-Ticket':ticket,...other},redirect:'error',signal:AbortSignal.timeout(12000)});
     assert.equal((await post('invalid')).status,409);
+    if(data.briefs.length){
+      const other=url+'api/devbaton?session='+encodeURIComponent(fs.readFileSync(path.join(profile,'other'),'utf8'));
+      assert.notEqual(other,endpoint);
+      assert.equal((await fetch(other,{headers})).status,200);
+      const misuse=await fetch(other,{method:'POST',headers:{...headers,'X-Baton-Ticket':data.briefs[0].ticket}});
+      assert.equal(misuse.status,409);
+      console.log('Cross-session ticket rejected');
+    }
     if(live)await live.exercise(data,post,async id=>(await fetch(endpoint+'&run='+encodeURIComponent(id),{headers})).json());
     if(data.briefs.length){
       // Dispatch revokes ALL tickets, including unrelated pre-run pins.
