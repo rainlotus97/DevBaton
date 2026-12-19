@@ -36,7 +36,7 @@ async function fixture(t) {
   await once(server, 'listening');
   const origin = 'http://127.0.0.1:' + server.address().port;
   const client = () => new Client(origin + '/mcp');
-  return {alpha,beta,registry,session:require('../delivery/core/session.cjs').sessions(client)};
+  return {file,alpha,beta,registry,session:require('../delivery/core/session.cjs').sessions(client)};
 }
 test('DSH connects once, inherits subdirectories and isolates nested repos and simultaneous tabs',async t=>{
   const {alpha,beta,registry,session}=await fixture(t);
@@ -118,4 +118,33 @@ test('onboarding skips another registry listener and preserves a registered port
   assert.notEqual(free, port);
   assert.equal((await detectProject(alpha, [{id:'orders',repo:alpha,port}])).config.port, port);
   assert.notEqual((await detectProject(alpha, [{id:'other',port:free}])).config.port, free);
+});
+
+test('two processes onboarding the same checkout in independent registries both start distinct live runners', async t => {
+  const a=await fixture(t), b=await fixture(t);
+  const cp=require('node:child_process');
+  const git=(...args)=>cp.execFileSync('git',args,{cwd:a.alpha});
+  git('init','-b','dev');
+  git('-c','user.name=Tester','-c','user.email=test@example.org','commit','--allow-empty','-m','init');
+  const start=async file=>{
+    const script=`
+      const registry=require('./delivery/desktop/projects.cjs').projects(process.argv[1]);
+      require('./delivery/project-auto.cjs').onboardProject(registry,{
+        directory:process.argv[2],apply:true,start:true
+      }).then(({port,started})=>console.log(JSON.stringify({port,started})));
+    `;
+    const {stdout}=await require('node:util').promisify(cp.execFile)(process.execPath,['-e',script,file,a.alpha],{timeout:60000});
+    return JSON.parse(stdout);
+  };
+  const both=await Promise.allSettled([start(a.file),start(b.file)]);
+  for(const result of both)if(result.status==='rejected')throw result.reason;
+  const [first,second]=both.map(r=>r.value);
+  assert.equal(first.started,true);
+  assert.equal(second.started,true);
+  assert.notEqual(first.port,second.port);
+  for(const {port} of [first,second]){
+    const info=await new Client('http://127.0.0.1:'+port+'/mcp').call('project_info',{});
+    assert.ok(info.project);
+    console.log('observation independent process connected to live project '+info.project+' on '+port);
+  }
 });

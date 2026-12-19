@@ -215,7 +215,26 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   };
 }
 
+function checkoutKey(directory){
+  const dir = canonicalDir(directory);
+  const root = fs.statSync(dir,{bigint:true});
+  const gitDir = fs.lstatSync(path.join(dir,'.git'),{bigint:true,throwIfNoEntry:false});
+  return [dir,root.dev,root.ino,gitDir?.dev,gitDir?.ino].join(':');
+}
+
 async function onboardProject(registry, args = {}) {
+  if(args.apply!==true || args.start!==true)return registerProject(registry,args);
+  // A free port check is only a snapshot. Serialize across registries from
+  // selection through the runner's readiness acknowledgement. Never queue
+  // previews. Revalidate the checkout after waiting and before publication.
+  const key = checkoutKey(args.directory);
+  return require('./desktop/service.cjs').startRunnerExclusive(()=>{
+    requireThat(checkoutKey(args.directory)===key,'目录已变化，请重新预览');
+    return registerProject(registry,args,key);
+  });
+}
+
+async function registerProject(registry, args, key) {
   const existing = typeof registry.registeredConfigs === 'function' ? registry.registeredConfigs() : [];
   const detected = await detectProject(args.directory, existing, args);
   if(args.githubOrigin && args.profile==='delivery'){
@@ -271,11 +290,11 @@ async function onboardProject(registry, args = {}) {
       await upgrade.copyAssets(registry.root,parsed,data,detected.git.baseSha);
       requireThat(await git(detected.directory,['rev-parse','HEAD'])===detected.git.baseSha,'仓库提交已变化，请重新预览');
     }
-    // Serialize only publication across desktop and MCP processes. Compilation
-    // and Git inspection happen before acquiring the cross-process lock.
+    // This per-registry lock also covers registrations without startup.
     const lock = new (require('node:sqlite').DatabaseSync)(path.join(registry.managedDir,'registration.sqlite'));
     try {
       lock.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+      if(key)requireThat(checkoutKey(args.directory)===key,'目录已变化，请重新预览');
       const current=registry.registeredConfigs();
       requireThat(!current.some(row=>row.repo===detected.directory || row.port===parsed.port),
         '仓库或端口刚被其他会话接入，请刷新后重新预览');
