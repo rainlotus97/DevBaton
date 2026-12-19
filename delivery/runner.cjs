@@ -1337,6 +1337,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const tokenTotal = summarizeTokens(promptHistory(run)).total;
         return { id: run.id, ...(run.manual?.localOnly && {localCheckStatus:run.manual.checkStatus}), sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
+          modelCalls:tokenTotal.attempts,
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,
           ...(require('./review-evidence.cjs').eligible(run) && run.settings===settingsFor(config) && {canSupplement:true}),

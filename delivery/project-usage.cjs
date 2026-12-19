@@ -8,7 +8,7 @@ function ownerFor(config){return revisionFor([config.project,config.repo,config.
 function init(db,config){
   db.exec('CREATE TABLE IF NOT EXISTS assistant_usage(at TEXT, provider TEXT, model TEXT, promptBytes INTEGER, input INTEGER, output INTEGER, cacheRead INTEGER)');
   const columns=db.prepare('PRAGMA table_info(assistant_usage)').all();
-  for(const [key,type] of Object.entries({cacheWrite:'INTEGER',owner:'TEXT',role:'TEXT'})){
+  for(const [key,type] of Object.entries({cacheWrite:'INTEGER',owner:'TEXT',role:'TEXT',modelSource:'TEXT'})){
     if(!columns.some(col=>col.name===key))db.exec('ALTER TABLE assistant_usage ADD COLUMN '+key+' '+type);
   }
   if(config)db.prepare('UPDATE assistant_usage SET owner=? WHERE owner IS NULL').run(ownerFor(config));
@@ -18,11 +18,11 @@ function init(db,config){
 function record(db,config,role,ctx){
   const rows=ctx.modelAttempts?.some(a=>a.promptBytes!=null)?ctx.modelAttempts:[ctx];
   const at=new Date().toISOString();
-  const insert=db.prepare('INSERT INTO assistant_usage(at,provider,model,promptBytes,input,output,cacheRead,cacheWrite,owner,role) VALUES(?,?,?,?,?,?,?,?,?,?)');
+  const insert=db.prepare('INSERT INTO assistant_usage(at,provider,model,promptBytes,input,output,cacheRead,cacheWrite,owner,role,modelSource) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
   for(const row of rows){
     const t=summarizeTokens([row]).total;
     insert.run(at,row.provider||'unknown',row.model||null,row.promptBytes??null,t.hasUsage?t.input:null,
-      t.hasUsage?t.output:null,t.hasUsage?t.cacheRead:null,t.hasUsage?t.cacheWrite:null,ownerFor(config),role);
+      t.hasUsage?t.output:null,t.hasUsage?t.cacheRead:null,t.hasUsage?t.cacheWrite:null,ownerFor(config),role,row.modelSource||null);
   }
   return summarizeTokens(rows).total;
 }
@@ -42,8 +42,11 @@ function ledger(){
     const role=['assistant','planner','developer','qa','review'].includes(context.role)?context.role:'other';
     const model=[context.provider||context.agent||'unknown',context.model].filter(Boolean).join(' · ');
     const row=summarizeTokens([context]).total;
-    for(const b of [total,day,day.stages[role]??=empty(),bucket(stages,role),bucket(models,model)]){
-      for(const key of Object.keys(total))b[key]+=row[key];
+    const stage=bucket(stages,role);
+    stage.models??=Object.create(null);
+    for(const b of [total,day,day.stages[role]??=empty(),stage,stage.models[model]??=empty(),bucket(models,model)]){
+      for(const key of ['input','output','cacheRead','cacheWrite','total','attempts','unknownAttempts'])b[key]+=row[key];
+      if(context.modelSource==='default')b.defaultModelCalls=(b.defaultModelCalls||0)+1;
     }
   }
   return {add,report:()=>({total,days:Object.fromEntries(buckets),models:Object.fromEntries(models),stages:Object.fromEntries(stages)})};
@@ -65,11 +68,11 @@ function projectUsage(db,config){
     json_extract(m.value,'$.agent') agent FROM planning p,json_each(p.body,'$.messages') m
     WHERE p.owner=? AND json_extract(m.value,'$.role')='agent'`).iterate(owner)){
     const ctx=JSON.parse(usage);
-    if(!ctx?.logged)add({...ctx,agent,role:'planner'},at);
+    if(!ctx?.logged)add({...ctx,agent,provider:ctx?.provider||(agent==='desktop'?'desktop':undefined),role:'planner'},at);
   }
   for(const row of db.prepare('SELECT * FROM assistant_usage WHERE owner=?').iterate(owner)){
     // assistant_usage stores normalized input (including cache) for all providers.
-    add({role:row.role||'assistant',provider:row.provider,model:row.model,normalized:true,
+    add({role:row.role||'assistant',provider:row.provider,model:row.model,modelSource:row.modelSource,normalized:true,
       tokens:row.input==null||row.output==null?undefined:row},row.at);
   }
   return report();

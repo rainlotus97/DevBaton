@@ -679,8 +679,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       return save(item);
     }),
     answer_brief:tool('Reply to a user or propose a plan. Pass reply {message,plan?} or {message,changes?}. No draft edits or execution.',
-      object({...fields,reply:record,compact:{type:'boolean'}},[...key,'reply']),args=>{
-        const item=propose(idle(args),args.reply);
+      object({...fields,reply:record,usage:require('./usage.cjs').desktopSchema,compact:{type:'boolean'}},[...key,'reply']),args=>{
+        const item=propose(idle(args),args.reply,'desktop',require('./usage.cjs').desktopContext(args.usage));
         return args.compact ? {briefId:item.briefId,version:item.version,proposed:item.proposed} : item;
       }),
     adopt_plan:tool('After the human selects a proposal, save as an editable draft only. Does not start delivery.',

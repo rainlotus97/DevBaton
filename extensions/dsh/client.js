@@ -286,8 +286,9 @@ function createDevBatonPanel(React,request=window.fetch.bind(window)){
                 onClick:()=>play(trace===v.trace?'':v.trace)},trace===v.trace?'收起':'步骤与截图')),
               v.trace===trace&&h(Trace,{url,ticket:trace,key:trace}))))),
           !!data.usage?.length&&group('usage',line('heading',h('strong',null,'模型用量')),
-            ...data.usage.map(({role,model,tokens,reviewMode},i)=>line(i,grow(checks[role]||role,muted([model,reviewMode].filter(Boolean).join(' · '))),
-              tokens?('输入 '+tokens.input+'　输出 '+tokens.output+'　缓存 '+(tokens.cacheRead??tokens.cached??'—')):'未报告'))),
+            ...data.usage.map(({role,model,modelSource,provider,agent,tokens,reviewMode},i)=>line(i,grow(checks[role]||role,muted([provider||agent,model||'模型未提供',modelSource==='default'&&'默认配置',reviewMode].filter(Boolean).join(' · ')),
+              tokens&&muted('输入 '+tokens.input+' · 输出 '+tokens.output+' · 缓存 '+tokens.cacheRead)),
+              tokens?Number(tokens.total).toLocaleString('en-US')+' Token':provider==='desktop'?'桌面未提供用量':'执行器未返回用量'))),
           !!data.files?.length&&group('files',line('files',h('strong',null,'改动文件 · '+data.files.length)),text(data.files.map(f=>plain(f)||f.path).join('\n'))),
           !!cases.length&&line('search',grow(h('strong',null,'验收用例 · '+cases.length)),h('input',{type:'search',value:query,placeholder:'搜索编号或标题',onChange:e=>search(e.target.value)})),
           ...cases.filter(c=>[c.id,c.title].join(' ').toLowerCase().includes(query.trim().toLowerCase())).map((c,i)=>
@@ -430,7 +431,7 @@ function createDevBatonPanel(React,request=window.fetch.bind(window)){
           const expanded=run===r.id;
           return box(r.id,line('run',
             grow(button((expanded?'⌄  ':'›  ')+r.title,()=>select(expanded?'':r.id),'baton.run','db-title'),
-              muted([r.candidate,r.tokens!=null?'累计已报 '+Number(r.tokens).toLocaleString('en-US')+' Token':'用量未报'].filter(Boolean).join(' · '))),
+              muted([r.candidate,r.tokens!=null?'累计已报 '+Number(r.tokens).toLocaleString('en-US')+' Token':r.modelCalls===0?(r.automatic?'尚无模型调用':'暂无模型记录'):'用量未报'].filter(Boolean).join(' · '))),
             badge(phase[r.phase]||r.phase,r.phase==='complete'?'db-pass':r.phase==='awaiting_acceptance'?'db-wait':''),
             comment('运行 '+r.id+'，请核对检查结果。','批注',r.title),show(r.title,r.view,r.phase==='awaiting_acceptance'?'终验详情':'查看证据','baton.runView')),
             expanded&&h('div',{className:'db-note','data-testid':'baton.detail','aria-busy':row.run!==run||!row.detail},

@@ -11,8 +11,9 @@ export function verifiedEvidence(run:RunDetail|null|undefined, name:string) {
   return row;
 }
 
-function Usage({row}:{row?:UsageRow}) {
-  return <span className="wb-sub">{row?.hasUsage ? (row.total ?? 0).toLocaleString()+' Token' : bi('Token 未上报','Token usage unavailable')}
+function Usage({row,desktop=false}:{row?:UsageRow;desktop?:boolean}) {
+  if(!row)return <span className="wb-sub">{bi('暂无模型调用记录','No model calls recorded')}</span>;
+  return <span className="wb-sub">{row?.hasUsage ? (row.total ?? 0).toLocaleString()+' Token' : desktop?bi('桌面会话未提供本次用量','Desktop usage unavailable'):bi('执行器未返回用量','Executor usage unavailable')}
     {row?.hasUsage && bi(` · 输入 ${row.input?.toLocaleString()}（含缓存 ${(row.cacheRead??0).toLocaleString()}） · 输出 ${row.output?.toLocaleString()}`,` · Input ${row.input} (including ${row.cacheRead??0} cached) · Output ${row.output}`)}
     {row?.hasUsage && !!row.unknownAttempts && bi(` · 另有 ${row.unknownAttempts} 次未上报`,` · ${row.unknownAttempts} unreported`)}
     {!!row?.promptBytes && bi(` · 提示词 ${row.promptBytes.toLocaleString()} 字节`,` · Prompt ${row.promptBytes.toLocaleString()} bytes`)}</span>;
@@ -26,20 +27,24 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
   const active=Object.values(run?.jobs||{}).filter(job=>key==='develop'?job.stage==='implement' && job.unit:
     key==='integrate'?job.stage==='implement' && !job.unit:key==='review'?job.stage==='review':checks.length && job.stage==='test');
   const role=key==='review'?'review':key==='develop'?'developer':checks.includes('qa')?'qa':undefined;
+  const calls=run?.promptHistory?.filter(p=>role&&p.role===role)||[];
+  const desktop=calls.length>0&&calls.every(c=>c.provider==='desktop'||c.agent==='current-session');
+  const models=[...new Set(calls.map(c=>c.model||c.provider||c.agent).filter(Boolean))];
   return <section className="db-stage-details" data-testid={'stage.detail.'+key} aria-label={stage.label}>
     <header><strong>{stage.label} · {stage.sublabel}</strong>
-      {role && <Usage row={run?.tokenSummary?.byStage?.[role]}/>}
+      {role && run && <><small>{models.join(' · ')}</small><Usage row={run.tokenSummary?.byStage?.[role]} desktop={desktop}/></>}
+      {run && !role && checks.length>0 && <small>{bi('自动检查 · 不调用模型','Automated checks · no model calls')}</small>}
       <button type="button" className="subtle" onClick={close}>{bi('收起','Collapse')}</button></header>
-    {role && !!run?.promptHistory?.some(item=>item.role===role) && <details>
+    {calls.length>0 && <details>
       <summary>{bi('查看每次调用','Show each call')}</summary>
-      {run.promptHistory.filter(item=>item.role===role).map((item,i)=><p key={i}>
-        {i+1} · {item.model||item.provider||item.agent} · {item.unit}
+      {calls.map((item,i)=><p key={i}>
+        {i+1} · {item.model||item.provider||item.agent}{item.modelSource==='default'&&bi('（默认配置）',' (configured default)')} · {item.unit}
         {item.contextMode==='edit'?bi('单文件修改','Single-file edit'):item.contextMode==='packet'?bi('精简上下文','Compact context'):item.contextMode==='workspace'?bi('工作区上下文','Workspace context'):''}
         {item.reviewMode&&' · '+({incremental:'增量评审',full:'完整评审',evidence:'补证',scoped:'按需读取'}[item.reviewMode]||item.reviewMode)}
         {item.reviewMode&&item.reviewMode!=='evidence'&&item.reviewMode!=='scoped'&&!!item.packetBytes&&
           bi(` · 代码包 ${item.packetBytes.toLocaleString()} 字节`,` · Code packet ${item.packetBytes.toLocaleString()} bytes`)}
         {!!item.proofCount&&bi(` · 补证 ${item.proofCount} 份，复用 ${item.indexedRows||0} 条已审记录`,` · ${item.proofCount} supplements, ${item.indexedRows||0} reviewed rows reused`)}
-        {' · '}<Usage row={{...callUsage(item.provider,item.tokens),promptBytes:item.promptBytes}}/>
+        {' · '}<Usage desktop={item.provider==='desktop'} row={{...callUsage(item.provider,item.tokens),promptBytes:item.promptBytes}}/>
       </p>)}
     </details>}
     {active.map((job,i)=><p key={i}>{job.unit||job.stage} · {job.state||job.status} {job.tools?.at(-1)?.name} {job.error}</p>)}
@@ -62,7 +67,7 @@ export function StageDetails({stage,run,draft,close}:{stage:PipelineStage;run?:R
         const event=run?.events?.findLast(e=>e.data?.unit===task.id && e.data.summary);
         const agent=unit?.agent||recent?.agent||task.agent;
         return <article key={task.id}><strong>{task.id} · {task.title} · {labelUnitState(unit?.state||'NOT_RUN')}</strong>
-          <p>{agent && agent+' · '}{bi('尝试','Attempts')} {unit?.attempts?.length||0} · <Usage row={run?.tokenSummary?.byUnit?.[task.id]}/></p>
+          <p>{agent && agent+' · '}{bi('尝试','Attempts')} {unit?.attempts?.length||0} · <Usage desktop={agent==='current-session'} row={run?.tokenSummary?.byUnit?.[task.id]}/></p>
           <p>{recent?.result?.summary||event?.data?.summary||recent?.reason}</p>
           <small>{task.paths?.join(', ')} {unit?.commit?.slice(0,10)} {task.dependsOn?.length ? bi('前置','Depends on')+' '+task.dependsOn.join(', '):null}</small></article>;
       })}

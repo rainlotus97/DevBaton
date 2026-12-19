@@ -406,7 +406,7 @@ export interface RunDetail extends RunSummary {
   }>;
   events?: Array<{ at: string; kind: string; data?: { unit?: string; status?: string; summary?: string } }>;
   promptHistory?: Array<{
-    role?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;packetBytes?:number;inputBytes?:number;indexedRows?:number;proofCount?:number;
+    role?:string;modelSource?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;packetBytes?:number;inputBytes?:number;indexedRows?:number;proofCount?:number;
     stage?: string;
     unit?: string;
     agent?: string;

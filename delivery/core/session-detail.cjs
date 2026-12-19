@@ -71,6 +71,10 @@ async function inspect({wf,call,entry,projectId},target,issue,authorize){
       cases:c.cases?.map(row=>({id:row.id,status:row.status,summary:row.summary,
         trace:row.trace&&issue('trace',{runId,trace:row.trace,frames:row.frames})}))})),
     ...(run.phase==='awaiting_acceptance'&&{...await require('./session-actions.cjs').acceptance(wf,runId,target.candidate,authorize)}),
-    usage:(run.promptHistory||[]).map(({role,model,tokens,reviewMode})=>({role,model,tokens,reviewMode}))};
+    usage:(run.promptHistory||[]).map(row=>{
+      const {role,model,provider,agent,modelSource,reviewMode}=row;
+      const t=require('../context.cjs').summarizeTokens([row]).total;
+      return {role,model,provider,agent,modelSource,reviewMode,...(t.hasUsage&&{tokens:{input:t.input,output:t.output,cacheRead:t.cacheRead,total:t.total}})};
+    })};
 }
 module.exports={inspect};

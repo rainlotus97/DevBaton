@@ -335,7 +335,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         statusTone={tone}
         commitSha={run.candidateSha}
         platform={run.platform || info?.platform}
-        modeBadge={run.simulation ? bi('模拟数据','Simulation') : machineOnly ? bi('仅自动检查','Automated checks only') : run.sessionMode ? bi('当前会话运行', 'Session Run') : run.modelRoles?.developer?.provider==='pi' ? bi('Pi 单文件开发','Pi single-file development') : bi('CLI 运行', 'CLI Run')}
+        modeBadge={run.simulation ? bi('模拟数据','Simulation') : machineOnly ? bi('仅自动检查','Automated checks only') : run.sessionMode||run.promptHistory?.some(p=>p.provider==='desktop') ? bi('桌面协同', 'Desktop session') : run.modelRoles?.developer?.provider==='pi' ? bi('Pi 单文件开发','Pi single-file development') : bi('CLI 运行', 'CLI Run')}
         stages={stages}
         selectedStage={selectedStage}
         actionLabel={currentTab!=='acceptance' && tabs.some(tab=>tab.key==='acceptance')

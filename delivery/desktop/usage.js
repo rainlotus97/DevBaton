@@ -11,6 +11,7 @@ function make(tag,text,cls){
 export function usagePanel({$,wf}){
   const panel=$('usagePanel'),open=$('usageOpen'),body=$('usageBody');
   let project,version=0,year;
+  const modelLabel=(k,row)=>row.defaultModelCalls?k+'（含 '+row.defaultModelCalls+' 次按默认配置归属）':k==='desktop'?'桌面协同 · 模型未提供':k.includes(' · ')?k:k==='unknown'?'执行器与模型未提供':k+' · 模型未提供';
   const amount=d=>d.unknownAttempts===d.attempts?'未上报':format(d.total)+' Token';
   function render({total,days,stages,models,preview}){
     const years=[...new Set([String(new Date().getFullYear()),...Object.keys(days).filter(k=>k!=='undated').map(k=>k.slice(0,4))])].sort().reverse();
@@ -103,18 +104,21 @@ export function usagePanel({$,wf}){
       for(const [key,r] of Object.entries(byRole?stages:models).sort((a,b)=>b[1].total-a[1].total)){
         const line=make('div',null,'usage-row');
         const name=make('div');
-        name.append(make('b',byRole?roles[key]:key),make('small',r.attempts+' 次 · 未上报 '+r.unknownAttempts+' 次'));
-        const amount=make('div');
-        amount.append(make('b',r.attempts===r.unknownAttempts?'未上报':format(r.total)),
+        name.append(make('b',byRole?roles[key]:modelLabel(key,r)),make('small',r.attempts+' 次 · 未上报 '+r.unknownAttempts+' 次'));
+        const values=make('div');
+        values.append(make('b',r.attempts===r.unknownAttempts?'未上报':format(r.total)),
           make('small',r.unknownAttempts===r.attempts?'暂无计量数据':'输入 '+format(r.input)+' · 输出 '+format(r.output)+' · 缓存读取 '+format(r.cacheRead)+(r.cacheWrite?' · 缓存写入 '+format(r.cacheWrite):'')));
-        line.append(name,amount);
+        line.append(name,values);
+        if(byRole)for(const [id,item] of Object.entries(r.models||{}).sort((a,b)=>b[1].total-a[1].total)){
+          name.append(make('small',modelLabel(id,item)+' · '+amount(item)+(item.unknownAttempts&&item.unknownAttempts<item.attempts?' · 另有 '+item.unknownAttempts+' 次缺报':'')));
+        }
         rows.append(line);
       }
       if(!rows.childElementCount)rows.append(make('small','暂无调用。使用项目助手或执行任务后可在这里核对用量。'));
     }
     byStage.onclick=()=>list(true);byModel.onclick=()=>list(false);list(true);
     breakdown.append(nav,rows);
-    const note=make('small','仅累计已上报的 Token，缓存读取已计入输入。');
+    const note=make('small','仅累计已上报的 Token，缓存读取已计入输入。纯脚本测试不调用模型。桌面协同只统计客户端提供的本次用量。');
     note.dataset.testid='usage.note';
     const detail=make('small',total.attempts+' 次调用 · '+total.unknownAttempts+' 次未上报'+
       (days.undated?' · '+days.undated.attempts+' 次缺少日期，仅计入累计':'')+' · 按服务所在地日期统计');

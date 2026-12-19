@@ -121,8 +121,8 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now,verifyBinding=
         entry.inbox?{total:0}:wf('test_assets',{action:'summary'})
       ]);
       if(entries.get(id)!==entry||entry.projectId!==projectId)throw Error('项目已切换');
-      result.runs=runs.filter(r=>!r.closed).slice(0,8).map(({id,title,phase,candidateSha,tokens})=>
-        ({id,title,phase,candidate:candidateSha?.slice(0,10),tokens:tokens?.total,view:view('run',{runId:id,candidate:candidateSha})}));
+      result.runs=runs.filter(r=>!r.closed).slice(0,8).map(({id,title,phase,candidateSha,tokens,testOnly,profile,modelCalls})=>
+        ({id,title,phase,candidate:candidateSha?.slice(0,10),tokens:tokens?.total,modelCalls,automatic:testOnly||profile==='candidate',view:view('run',{runId:id,candidate:candidateSha})}));
       result.briefs=briefs.slice(0,6).map(({id,title,version})=>({id,title,version,view:view('brief',{id,version})}));
       result.designs=items.slice(0,6).map(({id,name,title})=>({id,title:name||title||id,view:view('design',{id})}));
       result.cases=library.total;
@@ -185,7 +185,7 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now,verifyBinding=
     }
     if(focus.runId&&!entry.inbox&&(!interactive||result.runs.some(r=>r.id===focus.runId))){
       const info=await wf('run_brief',{runId:focus.runId,...(interactive&&{details:true})});
-      result.detail={phase:info.phase,tasks:info.tasks,dispatches:info.dispatches,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
+      result.detail={phase:info.phase,tasks:info.tasks,dispatches:info.dispatches,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.hasUsage?info.tokenSummary.total.total:undefined,
         ...(interactive&&{usage:Object.entries(info.tokenSummary?.byStage||{}).map(([role,usage])=>({
           role,calls:usage.attempts,input:usage.input,output:usage.output,cache:usage.cacheRead,total:usage.hasUsage?usage.total:null,unknown:usage.unknownAttempts
         }))})};

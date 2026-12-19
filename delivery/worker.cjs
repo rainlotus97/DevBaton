@@ -8,6 +8,7 @@ const { assertAgentRole, supportsResume } = require('./agents.cjs');
 const { classifyModelError } = require('./model-policy.cjs');
 const compactEdit = require('./compact-edit.cjs');
 const { taskCard } = require('./context.cjs');
+const {counters,modelName,codexDefault}=require('./usage.cjs');
 const { plannerEvents } = require('./planner-events.cjs');
 
 function parseAgent(output, provider) {
@@ -24,7 +25,7 @@ function parseAgent(output, provider) {
     if (results.length !== 1 || !result || result.status !== 'SUCCESS' || result.error ||
         typeof result.conversation_id !== 'string' || !result.conversation_id ||
         (typeof result.response !== 'string' && !isRecord(result.structured_output) && typeof result.structured_output !== 'string')) {
-      return {status:'ERROR',message:'',failure:classifyModelError(result?.error || 'AGY invalid terminal result')};
+      return {status:'ERROR',message:'',...(results.length===1&&{tokens:counters(result?.usage),model:modelName(result?.model)}),failure:classifyModelError(result?.error || 'AGY invalid terminal result')};
     }
     const usage = result.usage || {};
     // AGY may append a natural-language answer to a schema payload. Never
@@ -33,27 +34,26 @@ function parseAgent(output, provider) {
     const response = isRecord(structured) ? JSON.stringify(structured)
       : typeof structured === 'string' && structured.trim() ? structured : result.response;
     return parseAgent(JSON.stringify({type:'result',conversation_id:result.conversation_id,response,
-      usage:{...usage,cached_input_tokens:usage.cache_read_tokens}}));
+      usage,model:result.model}));
   }
   let failure;
   let streamError;
   let sessionId;
-  let tokens;
+  let tokens,model;
   let message = output.trim();
   for (const line of output.split(/\r?\n/)) {
     try {
       const value = JSON.parse(line);
       // Keep the last explicit turn/result counters. Intermediate streaming
       // events may repeat totals, and cache accounting varies by provider.
-      if ((!value.type || ['turn.completed', 'result'].includes(value.type)) && value.usage) {
-        const usage = value.usage;
-        const count = n => Number.isSafeInteger(n) && n >= 0;
-        if (count(usage.input_tokens) && count(usage.output_tokens)) {
-          tokens = { input: usage.input_tokens, output: usage.output_tokens };
-          const cached = usage.cached_input_tokens ?? usage.cache_read_input_tokens;
-          if (count(cached)) tokens.cacheRead = cached;
-          if (count(usage.cache_creation_input_tokens)) tokens.cacheWrite = usage.cache_creation_input_tokens;
-        }
+      if (!value.type || ['turn.completed','turn.failed','result','response.completed'].includes(value.type)) {
+        const terminal=value.type==='response.completed'?value.response:value;
+        const measured=counters(terminal?.usage??terminal?.usageMetadata,provider==='claude');
+        // Claude reports a per-model map as well as aggregate usage. An
+        // aggregate covering multiple models cannot be assigned to just one.
+        const names=Object.keys(value.modelUsage||{});
+        if(measured)tokens=measured;
+        model=names.length>1?'multiple-models':modelName(terminal?.model)||modelName(names[0])||model;
       }
       sessionId = value.session_id || value.conversation_id || value.thread_id || sessionId;
       if (typeof value.result === 'string') message = value.result;
@@ -74,7 +74,7 @@ function parseAgent(output, provider) {
     } catch { /* stderr and plain-text CLI output are retained as evidence */ }
   }
   failure ??= streamError;
-  return { sessionId, message, status: failure ? 'ERROR' : undefined, tokens, failure };
+  return { sessionId, message, status: failure ? 'ERROR' : undefined, tokens, model, failure };
 }
 
 // Delivery jobs persist each attempt in the runner. Planning is a standalone
@@ -87,7 +87,7 @@ async function invokeAgent(config, profile, prompt, options) {
   if (!planner?.fallbacks?.length || !first.failure) return first;
   const {modelUnavailable, providers}=require('./model-policy.cjs');
   if(!providers.includes(assertAgentRole(config,profile,'planner').provider))return first;
-  const receipt=result=>({provider:result.context.provider,model:result.context.model||'',
+  const receipt=result=>({provider:result.context.provider,model:result.context.model||'',modelSource:result.context.modelSource,
     tokens:result.context.tokens,promptBytes:result.context.promptBytes,code:result.failure?.code||'OK'});
   const attempts=[receipt(first)];
   let result=first;
@@ -157,6 +157,10 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     result.log=JSON.stringify({role,model,answer:result.message});
     return result;
   }
+  if(!context.model){
+    const fallback=codexDefault(options,cwd);
+    if(fallback)Object.assign(context,{model:fallback,modelSource:'default'});
+  }else context.modelSource='configured';
   const command = options.provider === 'agy-cli' ? 'agy' : options.command || options.provider;
   const common = options.args || [];
   // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
@@ -204,7 +208,8 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     cwd, signal, input, onSpawn, onStdout: options.provider === 'agy-cli' ? undefined : stream?.write || monitor?.write,
     timeout: options.timeoutMs ?? 1200000
   }).catch(error => {
-    const { tokens } = parseAgent(error.stdout || '', options.provider);
+    const { tokens,model:actual } = parseAgent(error.stdout || '', options.provider);
+    if(actual)Object.assign(context,{model:actual,modelSource:'reported'});
     error.context = tokens ? { ...context, tokens } : context;
     if (signal?.aborted) throw error;
     // Keep the error category, never include the CLI's prompt or arguments.
@@ -219,6 +224,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     stream?.write(JSON.stringify({type:'result', response:parsed.message})+'\n');
   }
   parsed.tokens ??= processResult.tokens;
+  if(parsed.model)Object.assign(context,{model:parsed.model,modelSource:'reported'});
   monitor?.end();
   if (observed.size) context.tools=[...observed.values()].map(tool=>tool.status==='running'?{...tool,status:'unknown'}:tool);
   const streamedMessage = stream?.end();

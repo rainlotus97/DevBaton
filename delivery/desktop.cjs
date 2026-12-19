@@ -70,6 +70,19 @@ function session(registry,shared,origin=address.origin){
       return answer({isError:true,content:[{type:'text',text:'缩略图仅供内嵌卡片使用'}]});
     }
     const requestDir=packet?.method==='tools/call'?extractHostDirectory(packet.params):undefined;
+    // Host-provided, operation-local receipts only. The transport may serve
+    // multiple chats, so never carry a model or a token cursor between calls.
+    const usage=packet?.params?._meta?.['devbaton/usage'];
+    if(usage&&packet.method==='tools/call'){
+      const {name,arguments:args}=packet.params;
+      const target=name==='propose_plan'?args:name==='workflow'&&args?.action==='record_session_task'&&!args.describe&&
+        ['PASS','FAIL'].includes(args.input?.status)?args.input:null;
+      if(target&&!target.usage){
+        const scoped={...target,usage};
+        const argsWithUsage=target===args?scoped:{...args,input:scoped};
+        packet={...packet,params:{...packet.params,arguments:argsWithUsage}};
+      }
+    }
     const out=await requests.run(requestDir,()=>dispatch(packet));
     if(!out?.result)return out;
     const result=out.result;

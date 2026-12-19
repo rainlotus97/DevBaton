@@ -137,15 +137,15 @@ function workspaceTools(registry){
         delete nextArgs.filePaths;
         return summary(await p.call('brief_turn',nextArgs),p.id);
       }),
-    propose_plan:scoped('Return {message,openQuestions?,plan?} or {message,openQuestions?,changes?} per design_context. Never auto-adopt.',
-      {...scope,reply:record},['briefId','version','reply'],(p,args)=>p.call('answer_brief',{...args,compact:true})),
+    propose_plan:scoped('Return {message,openQuestions?,plan?} or {message,openQuestions?,changes?} per design_context. Never auto-adopt. Optional usage only for this reply, never estimate or send session totals.',
+      {...scope,reply:record,usage:require('../usage.cjs').desktopSchema},['briefId','version','reply'],(p,args)=>p.call('answer_brief',{...args,compact:true})),
     adopt_plan:scoped('Only after explicit human adoption. Saves editable draft. Does not start or publish.',
       scope,['briefId','version'],async(p,args)=>{
         const result=await p.call('adopt_plan',args);
         return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,briefVersion:result.briefVersion,title:result.draft.title,
           ...(result.createdAt&&{createdAt:result.createdAt}),...(result.updatedAt&&{updatedAt:result.updatedAt})};
       }),
-    workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema).',
+    workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema). On task completion supply usage only when known for this task, never chat totals.',
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');

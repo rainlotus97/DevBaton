@@ -1,4 +1,5 @@
 const path = require('node:path');
+const {counters}=require('./usage.cjs');
 const { normalized, controls } = require('./blackbox.cjs');
 
 const clip = (value, size = 400) => typeof value === 'string' && value.length > size ? value.slice(0, size) + '…' : value;
@@ -294,14 +295,33 @@ function reviewInput(request, diff, evidenceGaps, artifacts, incrementalDiff, co
 // Read the attempt history once. Current evidence repeats the latest QA and
 // review results, and is discarded when a repair starts.
 function promptHistory(run) {
-  const history = Object.entries(run.units||{}).flatMap(([unit, row]) =>
-    (row.attempts||[]).map(({ result,agent,at,jobId }) => result && {at,jobId,role:'developer',agent:agent||row.agent,...result.context, unit }));
-  for (const { stage, result, at, jobId } of run.stageAttempts || []) {
-    const record=ctx=>{if(ctx)history.push({...ctx,at,jobId})};
-    if (stage === 'review') record(result?.context || result?.check?.context);
-    if (stage === 'test') for (const check of result?.checks || []) if (check.check === 'qa') record(check.context);
+  const history=[];
+  function record(role,attempt,result,context,unit,agent){
+    if(!result||result.code==='DESKTOP_OFFLINE')return;
+    const profile=context?.agent||result.agent||attempt.agent||agent;
+    const provider=context?.provider||(profile==='current-session'?'desktop':undefined);
+    const tokens=counters(context?.tokens,provider==='claude'&&!context?.normalized);
+    history.push({...context,role,agent:profile,provider,unit,at:attempt.at||context?.at,jobId:attempt.jobId,tokens,
+      source:tokens?(provider==='desktop'?'desktop':'reported'):'unknown'});
   }
-  return history.filter(Boolean).map(row=>({...row,source:row.tokens?(row.provider==='desktop'?'desktop':'reported'):'unknown'}));
+  for(const [unit,row] of Object.entries(run.units||{})){
+    for(const a of row.attempts||[])record('developer',a,a.result,a.result?.context,unit,row.agent);
+  }
+  // Only attempts are billable. Evidence and the outer review receipt can
+  // both contain the same call. Never count deterministic test scripts.
+  for(const a of run.stageAttempts||[]){
+    const r=a.result;
+    if(!r||r.code==='DESKTOP_OFFLINE')continue;
+    if(a.stage==='review'&&(r.context||r.check?.context)){
+      record('review',a,r,r.check?.context?.tokens?r.check.context:r.context||r.check.context,undefined,r.check?.agent);
+    }
+    if(a.stage==='test'){
+      const qa=r.checks?.find(c=>c.check==='qa');
+      const context=qa?.context||((r.context?.role==='qa'||qa)&&r.context);
+      if(context)record('qa',a,qa||r,context);
+    }
+  }
+  return history;
 }
 
 function summarizeTokens(history = [], usage) {
@@ -312,10 +332,9 @@ function summarizeTokens(history = [], usage) {
   const byAgent = Object.create(null);
   const byModel = Object.create(null);
   const hotspots = [];
-  function add(target, row) {
+  function add(target, row, t) {
     target.attempts += 1;
     target.promptBytes += Number(row.promptBytes) || 0;
-    const t = row.tokens;
     if (!t) { target.unknownAttempts++; return; }
     target.hasUsage = true;
     const inp = (Number(t.input)||0) + (row.provider==='claude'&&!row.normalized ? (Number(t.cacheRead)||0)+(Number(t.cacheWrite)||0) : 0);
@@ -328,19 +347,20 @@ function summarizeTokens(history = [], usage) {
   }
   for (const row of history) {
     if (!row) continue;
-    add(total, row);
-    add((byAgent[row.agent||'unknown'] ||= bucket()),row);
-    add((byModel[row.model||'unknown'] ||= bucket()),row);
+    const t=counters(row.tokens,row.provider==='claude'&&!row.normalized);
+    add(total,row,t);
+    add((byAgent[row.agent||'unknown'] ||= bucket()),row,t);
+    add((byModel[row.model||row.provider||row.agent||'unknown'] ||= bucket()),row,t);
     const stageKey = row.role || 'other';
-    add((byStage[stageKey] ||= bucket()), row);
-    if (row.unit) add((byUnit[row.unit] ||= bucket()), row);
-    if ((row.tokens?.input || 0) >= 200000) {
+    add((byStage[stageKey] ||= bucket()), row,t);
+    if (row.unit) add((byUnit[row.unit] ||= bucket()), row,t);
+    if ((t?.input || 0) >= 200000) {
       hotspots.push({
         kind: 'HIGH_INPUT',
         role: stageKey,
         ...(row.unit ? { unit: row.unit } : {}),
-        input: row.tokens.input,
-        message: (stageKey + (row.unit ? ' / ' + row.unit : '')) + ' 单次输入达到 ' + row.tokens.input + ' tokens，建议精简上下文或拆分任务。'
+        input: t.input,
+        message: (stageKey + (row.unit ? ' / ' + row.unit : '')) + ' 单次输入达到 ' + t.input + ' tokens，建议精简上下文或拆分任务。'
       });
     }
   }

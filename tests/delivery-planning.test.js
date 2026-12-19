@@ -470,3 +470,16 @@ test('DSH planner receives full small text attachments, never a path or silently
   assert.match((await turn({designs:[{itemId:'card',use:'component'}]})).error,/设计稿/);
   assert.equal(sent.length,1);
 });
+
+test('desktop proposal usage is saved exactly once with a versioned reply',async t=>{
+  const {call,db,config}=await setup(t);
+  const item=await call('create_brief',{input:{note:'验收保存状态'}});
+  const args={...key(item),reply:{message:'核对保存后的页面'},usage:{input:1000,output:250,cacheRead:800,model:'desktop-a'}};
+  const answer=await call('answer_brief',args);
+  assert.equal(answer.messages.at(-1).usage.model,'desktop-a');
+  await assert.rejects(call('answer_brief',args));
+  db.exec('CREATE TABLE IF NOT EXISTS runs(data TEXT); CREATE TABLE IF NOT EXISTS events(kind TEXT,at TEXT,data TEXT)');
+  const report=require('../delivery/project-usage.cjs').projectUsage(db,config);
+  assert.equal(report.stages.planner.models['desktop · desktop-a'].total,1250);
+  assert.equal(report.total.attempts,1);
+});
