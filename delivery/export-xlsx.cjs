@@ -43,6 +43,13 @@ function escXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+function requestFields(value){
+  if(value===null||typeof value!=='object')return JSON.stringify(value);
+  if(Array.isArray(value))return '['+value.map(requestFields).join('，')+']';
+  const fields=Object.entries(value).map(([key,v])=>JSON.stringify(key)+' = '+requestFields(v));
+  return fields.length?'（'+fields.join('，')+'）':'空对象';
+}
+
 function formatStep(step, index) {
   if (typeof step === 'string') return step;
   if (!isRecord(step)) return String(step ?? '');
@@ -66,8 +73,9 @@ function formatStep(step, index) {
     case 'value': return `${prefix}检查控件 [${step.testId}] 值为「${step.value ?? ''}」`;
     case 'response': {
       const m = step.method || 'GET';
-      const field = step.field ? `，且字段 ${step.field}=${step.value}` : '';
-      return `${prefix}调用接口 ${m} ${step.path}，验证返回 HTTP ${step.status}${field}`;
+      const body=Object.hasOwn(step,'body')?'，请求体 '+requestFields(step.body):'';
+      const field = step.field ? `，且字段 ${step.field}=${requestFields(step.value)}` : '';
+      return `${prefix}调用接口 ${m} ${step.path}${body}，验证返回 HTTP ${step.status}${field}`;
     }
     default: return `${prefix}${JSON.stringify(step)}`;
   }
@@ -336,4 +344,4 @@ function exportXlsx(input = {}) {
   };
 }
 
-module.exports = { exportXlsx, normalizeRows };
+module.exports = { exportXlsx, normalizeRows, formatStep };

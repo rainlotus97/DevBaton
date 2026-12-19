@@ -332,6 +332,9 @@ test('[public] Review sends medium evidence inline only for a bounded complete C
   const evidence='a'.repeat(40000);
   const packet={mode:'evidence',text:'previous observations'};
   assert.equal(inlineReview('codex',packet,evidence),true);
+  const large={mode:'incremental',text:'x'.repeat(270*1024)};
+  assert.equal(inlineReview('codex',large,'x'.repeat(18*1024)),true);
+  assert.equal(inlineReview('codex',large,'x'.repeat(18*1024+1)),false);
   assert.equal(inlineReview('claude',packet,evidence),false);
   assert.equal(inlineReview('codex',{...packet,mode:'scoped'},evidence),false);
   assert.equal(inlineReview('codex',packet,'测'.repeat(40000)),false);
@@ -359,6 +362,13 @@ test('[public] Review reuse requires a matching accepted snapshot, original code
   const noReport={...handoff,sessionReport:undefined,candidateSha:"4".repeat(40),sessionCandidate:"4".repeat(40)};
   assert.equal(reviewHistory(db,noReport,config,{get:()=>Buffer.from('receipt')}).previousCandidateSha,candidateSha);
   assert.deepEqual(reviewHistory(db,{...noReport,sessionCandidate:'stale'},config,{}),{});
+  const retry={...handoff,legacyLocalOnly:true,candidateSha:'5'.repeat(40),corrections:[{previous:'4'.repeat(40),candidate:'5'.repeat(40)}],
+    stageAttempts:[{stage:'review',status:'FAIL',candidateSha:'4'.repeat(40),result:{check:{context:{reviewMode:'scoped'},
+      findings:[{severity:'blocking',summary:'missing'}]}}}]};
+  const next=reviewHistory(db,retry,config,{get:()=>Buffer.from('receipt')});
+  assert.equal(next.previousCandidateSha,candidateSha);
+  assert.equal(next.previousBlockers[0].summary,'missing');
+  assert.equal(reviewHistory(db,{...retry,corrections:[]},config,{}).previousCandidateSha,undefined);
   handoff.stageAttempts.push({stage:'review',status:'REVIEW'});
   assert.deepEqual(reviewHistory(db,handoff,config,{}),{});
   assert.equal(read({decision:{...old.decision,action:'closed'}}),undefined);

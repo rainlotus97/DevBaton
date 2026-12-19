@@ -99,12 +99,18 @@ function reviewHistory(db,run,config,artifacts){
   const prior=priorReceipt(run,run.reviewAgent||config.reviewAgent,artifacts);
   if(prior)history.priorProofs=prior;
   // submit_session_candidate switches sessionMode off before checks start.
-  // Only consult accepted snapshots on the first review of a handoff.
-  if(!(run.sessionReport||run.legacyLocalOnly||run.sessionCandidate&&run.sessionCandidate===run.candidateSha)||run.stageAttempts?.some(s=>s.stage==='review'))return history;
+  // A scoped review never proves full coverage. After an explicit correction
+  // recheck the entire delta from an independently accepted ancestor, retaining
+  // all blockers. Never promote the rejected candidate to a trusted baseline.
+  const last=run.stageAttempts?.findLast(s=>s.stage==='review');
+  const fix=run.corrections?.at(-1);
+  const retry=last?.result?.check?.context?.reviewMode==='scoped'&&last.status==='FAIL'&&
+    fix?.previous===last.candidateSha&&fix?.candidate===run.candidateSha;
+  if(!(run.sessionReport||run.legacyLocalOnly||run.sessionCandidate&&run.sessionCandidate===run.candidateSha)||last&&!retry)return history;
   const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase')='complete' AND json_extract(data,'$.project')=? ORDER BY rowid DESC LIMIT 6");
   for(const {data} of rows.iterate(run.project)){
     const range=acceptedRange(JSON.parse(data),run,config,artifacts);
-    if(range)return range;
+    if(range)return {...history,...range};
   }
   return history;
 }
@@ -128,7 +134,7 @@ async function reviewPacket(directory, request, signal, provider) {
   // instead of replaying a growing transcript on every diff command. Keep
   // argv-based clients and unusually large individual patches on scoped reads.
   const fileLimit=64*1024;
-  const limit=provider==='codex'?4*fileLimit:fileLimit;
+  const limit=provider==='codex'?inlineLimit:fileLimit;
   const patch=await runProcess('git',['diff','--no-color','--no-ext-diff','--no-textconv','--unified=2',start,request.candidateSha],
     {cwd:directory,signal,maxCapture:limit+1});
   if(patch.code || Buffer.byteLength(patch.stdout)>limit || /^Binary files /m.test(patch.stdout) ||
@@ -154,10 +160,11 @@ async function reviewPacket(directory, request, signal, provider) {
   return {mode:incremental?'incremental':'full',incremental,text:'Complete patch from '+start+'. Review inline in one response. Do not run tests or repeat git diff.\n'+compactPatch(patch.stdout)+context};
 }
 
+const inlineLimit=288*1024;
 function inlineReview(provider,packet,input){
   const bytes=Buffer.byteLength(input);
-  return bytes<=32*1024 || (provider==='codex'&&packet.mode!=='scoped'&&
-    bytes<=96*1024&&bytes+Buffer.byteLength(packet.text)<=288*1024);
+  if(provider!=='codex'||packet.mode==='scoped')return bytes<=32*1024;
+  return bytes<=96*1024&&bytes+Buffer.byteLength(packet.text)<=inlineLimit;
 }
 
 function review(config, stateDir, artifacts) {

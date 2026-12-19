@@ -199,3 +199,13 @@ test('manual marks are versioned and cannot rewrite a failed automated case in e
   assert.equal(results.c1.status,'FAIL');
   assert.match(results.c1.summary,/Mismatch.*手工 PASS/s);
 });
+
+test('confirmation includes inputs, client, normalized assertions and exact request values',()=>{
+  const text=[
+    {action:'fill',client:'second',target:'name',value:'A B'},
+    {action:'assertChecked',target:'enabled',expected:false},
+    {action:'response',method:'PATCH',path:'/api',body:{items:[false,'false',null]},status:200,field:'ok',value:'false'}
+  ].map(require('../delivery/export-xlsx.cjs').formatStep).join('\n');
+  for(const part of ['[second]','[name]','A B','[enabled]','状态为 false','PATCH /api','"items" = [false，"false"，null]','HTTP 200','ok="false"'])
+    assert.ok(text.includes(part),part);
+});

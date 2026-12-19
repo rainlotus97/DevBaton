@@ -105,8 +105,8 @@ function workspaceTools(registry){
             sources:item.original.sources.map(({name,type})=>({name,type})),
             plan:plan&&{title:plan.title,baseSha:plan.baseSha,behaviors:plan.behaviors,
               tasks:plan.tasks.map(({id,title,paths,dependsOn,execution,agent})=>({id,title,paths,dependsOn,execution,agent})),
-              cases:plan.cases.map(({id,expected,owner,steps,projectCaseSource})=>({
-                id,expected,owner,reused:!!projectCaseSource,steps:steps?.map(({action,testId,client,status})=>[client,action,testId,status].filter(Boolean).join(' '))
+              cases:plan.cases.map(({id,expected,owner,steps,precondition,title,projectCaseSource})=>({
+                id,title,precondition,expected,owner,reused:!!projectCaseSource,steps:steps?.map(require('../export-xlsx.cjs').formatStep)
               }))}};
         }
         const version=args.version??(await p.call('get_brief',{briefId:args.briefId})).version;
