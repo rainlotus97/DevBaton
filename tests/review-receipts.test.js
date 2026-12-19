@@ -129,6 +129,7 @@ test('partial continuation reuses only byte-identical verified sections and reop
  const run=(text=original,prior=priorAudit)=>focus({...request,deliveryHistory:{priorAudit:prior}},paths,text,original);
  const result=run();
  assert.deepEqual(result.reused.paths,['server.js']);
+ assert.deepEqual(result.citations,[['server.js',32,'reject(staleRevision)']]);
  assert.deepEqual(result.files,['ui.js','miss.js']);
  assert.equal(result.blockers.length,1);
  assert.ok(!result.patch.includes('server.js'));
@@ -136,4 +137,24 @@ test('partial continuation reuses only byte-identical verified sections and reop
  assert.equal(run(original,{...priorAudit,digest:'2'.repeat(64)}),undefined);
  assert.equal(run(original,{...priorAudit,notes:notes.slice(0,-1)}),undefined);
  console.log('observation 3 sections, reused 1 verified, re-audited disputed + missing, changed bytes and bad digest fall back');
+});
+test('evidence follow-up carries only verified citations without asking for another file review',()=>{
+ const source=new Map(),spec=contract(request,ranges(patch,source),'full').spec;
+ const notes=[{...rows[0],summary:rows[0].summary+' `unrelated()` and `reject(staleRevision)`'},...rows.slice(1)];
+ const audit=evaluate(spec,notes,source);
+ assert.deepEqual(audit.citations,[['server.js',32,'reject(staleRevision)']]);
+ assert.deepEqual(evaluate(spec,[{...notes[0],line:33}],source).citations,[]);
+ const agent='audit',sha='c'.repeat(40),log={version:VERSION,type:'review/log',sha256:'e'.repeat(64)};
+ const check={candidateSha:sha,agent,revision:'rev',context:{coverage:audit},log};
+ const run={candidateSha:sha,revision:'rev',previousReviewNotes:notes,stageAttempts:[
+   {stage:'review',status:'REVIEW',result:{check}}]};
+ const history=()=>require('../delivery/review.cjs').reviewHistory(null,run,{reviewAgent:agent},{get:()=>Buffer.from('logged')});
+ assert.deepEqual(history().verifiedCitations,audit.citations);
+ const follow=contract({...request,deliveryHistory:history()},{},'evidence');
+ assert.doesNotMatch(follow.prompt,/For each changed file/);
+ assert.doesNotMatch(require('../delivery/review-coverage.cjs').worksheet(follow.spec),/Check each file/);
+ assert.equal(evaluate(follow.spec,[]).complete,false);
+ check.candidateSha='b'.repeat(40);
+ assert.equal(history().verifiedCitations,undefined);
+ assert.equal(history().reaudit,true);
 });

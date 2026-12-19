@@ -45,6 +45,7 @@ function contract(request,files,mode){
   const examples=Object.entries(files).map(([p,lines])=>[p,lines?.[0]??null]);
   const prompt=[
     'Mandatory review receipt for PASS (also supply coverage on REVIEW to preserve the audit). Use the findings schema. Combine references to keep it short.',
+    mode==='evidence'?'The code audit is already recorded for this commit. Resolve all outstanding questions against the new observations. No fresh file citations required. Flag any contradiction or newly uncovered defect.':
     'For each changed file provide a distinct note with exact path and line of a changed addition (original line for delete-only). Quote an exact changed expression (at least six characters when possible) inside backticks in your summary. Explain the affected invariant, a failure path and what prevents it. For deletion-only files cite the REMOVED expression and original line, never nearby context. For binary or mode-only files use null line. Candidate anchors [path,example line] '+JSON.stringify(examples)+'.',
     'Use [behavior], [standards], [performance], [memory] on separate concrete findings. Set behavior to each required ID at least once: '+JSON.stringify(goals)+'. Cite each case ID and its measured final control (when present) in the SAME summary with outcome: '+JSON.stringify(cases)+'.',
     spec.disputes?'For each previous blocking note in order cite [D1], [D2], etc. in a resolution with the new observation.':'',
@@ -71,7 +72,7 @@ function worksheet({files,goals,cases,disputes}){
   return [
     'End of evidence. Return ONLY JSON. status is PASS, REVIEW (missing proof) or FAIL (defect).',
     'Complete every findings row below. Keep each behavior ID and bracketed tag. Replace placeholders with concise, specific reasoning, one risk and the guard or gap per row. Additional rows allowed. For any defect or missing proof use severity "blocking" and state location, impact and precise gap.',
-    'Check each file independently of its row ordering. Set the correct changed line (example numbers only). In the same summary quote an EXACT changed expression of 6+ characters in backticks. For pure deletions use old lines, binary/mode-only null.',
+    paths.length?'Check each file independently of its row ordering. Set the correct changed line (example numbers only). In the same summary quote an EXACT changed expression of 6+ characters in backticks. For pure deletions use old lines, binary/mode-only null.':'',
     'Fill each [evidence] row separately: retain its ID and control, replace <measured outcome> with the actual observed value vs expectation or the specific gap. No combined case verdicts.',
     disputes?'Resolve each earlier blocker in order with a new observation marked [D1], [D2] etc.':'',
     JSON.stringify({status:'<verdict>',findings:slots})
@@ -99,7 +100,7 @@ function locate(findings,source){
   return corrected;
 }
 function evaluate(spec,findings,source){
-  const missing=[];
+  const missing=[],citations=[];
   const seen=new Set();
   const rows=findings.filter(f=>{
     const body=f.summary.replace(/\[[^\]]+\]/g,'').trim().toLowerCase();
@@ -111,22 +112,28 @@ function evaluate(spec,findings,source){
   for(const [name,lines] of Object.entries(spec.files)){
     const changed=source?.get(name);
     const cite=changed&&[...changed.values()].some(s=>s.trim().length>=6);
-    if(!rows.some(r=>{
+    let literal;
+    const hit=rows.find(r=>{
       if(r.path!==name)return false;
       if(lines===null)return false; // No verified index for this path.
       if(!lines.length)return r.line===null;
       if(!lines.includes(r.line))return false;
       if(!cite)return !source||changed?.has(r.line)===true;
       const line=changed.get(r.line);
-      return [...r.summary.matchAll(/`([^`\n]+)`/g)].some(([,literal])=>
-        literal.trim().length>=6&&line.includes(literal));
-    }))missing.push('改动行 '+name);
+      literal=Array.from(r.summary.matchAll(/`([^`\n]+)`/g),m=>m[1])
+        .find(q=>q.trim().length>=6&&line.includes(q));
+      return !!literal;
+    });
+    if(!hit){missing.push('改动行 '+name);continue}
+    // Index only the exact literal actually verified against the local patch.
+    // This is context for follow-ups, never a substitute for evaluating a new diff.
+    citations.push([name,hit.line,literal||null]);
   }
   for(const id of spec.goals)if(!rows.some(r=>r.behavior===id))missing.push('目标 '+id);
   const has=(s,v)=>!v||s.split(/[^a-zA-Z0-9._-]+/).some(t=>t.replace(/\.$/,'')===v)||(/[^\w.-]/.test(v)&&s.includes(v));
   for(const [id,control] of spec.cases)if(!rows.some(r=>has(r.summary,id)&&has(r.summary,control)))missing.push('用例 '+id);
   for(let i=1;i<=spec.disputes;i++)if(!rows.some(r=>r.summary.includes('[D'+i+']')))missing.push('争议 D'+i);
-  return {version:1,complete:!missing.length,missing,files:Object.keys(spec.files).length,
+  return {version:1,citations,complete:!missing.length,missing,files:Object.keys(spec.files).length,
     goals:spec.goals.length,cases:spec.cases.length,digest:revisionFor([spec,findings])};
 }
 // Deduplicate only exact assertion text that is visible in this very prompt.

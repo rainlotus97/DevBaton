@@ -48,7 +48,10 @@ function focus(request,files,current,original){
     else inspect.push(f);
   }
   if(!keep.length||!inspect.length)return;
-  return {files:inspect,patch:inspect.map(p=>b.get(p)).join(''),blockers,
+  const kept=new Set(keep);
+  const citations=audit.citations.filter(([name])=>kept.has(name));
+  if(citations.length!==keep.length)return;
+  return {files:inspect,citations,patch:inspect.map(p=>b.get(p)).join(''),blockers,
     reused:{sha:parent.sha,log:parent.log,digest:parent.digest,paths:keep,notesHash:revisionFor(parent.notes)}};
 }
 module.exports={prior,focus};

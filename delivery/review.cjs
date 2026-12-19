@@ -107,7 +107,13 @@ function reviewHistory(db,run,config,artifacts){
     history.reaudit=true;
     if(attempt?.status==='REVIEW'&&row?.candidateSha===run.candidateSha&&row.revision===run.revision&&
        row.agent===(run.reviewAgent||config.reviewAgent)&&row.context?.coverage?.complete){
-      try{if(artifactRef(row.log).type==='review/log'&&artifacts.get(row.log).length)history.reaudit=false}catch{}
+      try{
+        if(artifactRef(row.log).type==='review/log'&&artifacts.get(row.log).length){
+          history.reaudit=false;
+          const audit=row.context.coverage;
+          if(audit.citations?.length)history.verifiedCitations=audit.citations;
+        }
+      }catch{}
     }
   }
   // submit_session_candidate switches sessionMode off before checks start.
@@ -216,7 +222,7 @@ async function reviewPacket(directory, request, signal, provider) {
     if(!original.code&&Buffer.byteLength(original.stdout)<=limit){
       const names=await git(directory,['diff','--name-only','-z',start,request.candidateSha],signal,true);
       const part=names.length<2**20&&continuation.focus(request,names.split('\0').filter(Boolean),patch.stdout,original.stdout);
-      if(part)return {mode:'focused',incremental:false,source,anchors:coverage.ranges(part.patch,source),reused:part.reused,blockers:part.blockers,
+      if(part)return {mode:'focused',incremental:false,source,anchors:coverage.ranges(part.patch,source),reused:part.reused,blockers:part.blockers,verified:part.citations,
         text:'Follow-up. Verified unchanged sections from '+previousAudit.sha+' are indexed in reused.paths. Audit all remaining changes and disputes, including effects on unchanged dependencies. Request missing dependencies if necessary.\n'+compactPatch(part.patch)};
     }
   }
@@ -263,7 +269,7 @@ function review(config, stateDir, artifacts) {
         const projected=supplemental?.request||request;
         const scopedRequest=history&&!packet.incremental?{...projected,deliveryHistory:{...projected.deliveryHistory,
           priorAudit:undefined,previousCandidateSha:undefined,acceptedRun:undefined,bridge:undefined,
-          ...(packet.reused&&{previousNotes:packet.blockers,disputedOnParent:undefined,reused:packet.reused})}}:projected;
+          ...(packet.reused&&{previousNotes:packet.blockers,disputedOnParent:undefined,reused:packet.reused,verifiedCitations:packet.verified})}}:projected;
         const diff=packet.mode!=='scoped'?undefined:await git(directory,['diff','--stat',request.baseSha,request.candidateSha],signal);
         const packetInput=store=>reviewInput(coverage.compact(scopedRequest,packet),diff,evidenceGaps,store,incrementalDiff,true);
         const input=packetInput();
@@ -284,6 +290,8 @@ function review(config, stateDir, artifacts) {
             'Driver executes; QA independently audits evidence. Join case, candidate, traceSha, verifiedSteps [step,client,action,target,expected,observed] and QA rationale. Flag missing assertions, conflicting provenance or required separate execution.'
           ]:[]),
           ...(supplemental?['Supplement rows cannot replace gates. sameProofAs indexes supplements from 1. Keep unresolved risks. PreviouslyReviewed is not resolution. Do not re-request proven facts absent a contradiction.']:[]),
+          ...(scopedRequest.deliveryHistory?.verifiedCitations?['verifiedCitations is the validated prior code index [file,line,exact changed literal or null]. Focus on open disputes and impacts. Reopen a verified section only for new risks or conflicting evidence.']:[]),
+          packet.mode==='evidence'?'Report all remaining evidence gaps in one response as blocking, with location and reason. Missing proof alone means REVIEW.':
           'Report ALL blocking defects across all changed files in one single response with path, line, impact and behavior. Recheck prior disputes against requirements. Missing proof alone: REVIEW listing all precise gaps, not a code failure.',
           ...(provider==='dsh'?[]:[audit.prompt,
           'Return only JSON {"status":"PASS"|"FAIL"|"REVIEW","findings":[{"severity":"blocking"|"note","path":string|null,"line":integer|null,"summary":string,"behavior":string|null}]}.']),
@@ -311,6 +319,8 @@ function review(config, stateDir, artifacts) {
           findings.push(...report.findings);
           const corrected=coverage.locate(findings,packet.source);
           const receipt={...coverage.evaluate(audit.spec,findings,packet.source),corrected,...(packet.reused&&{reused:packet.reused})};
+          const verified=packet.mode==='evidence'?history.verifiedCitations:packet.verified;
+          if(verified)receipt.citations=[...verified,...receipt.citations];
           if(context)context.coverage=receipt;
           status = report.status==='FAIL'&&!findings.some(row=>row.severity==='blocking')?'REVIEW':report.status !== 'REVIEW' && findings.some(row => row.severity === 'blocking') ? 'FAIL' : report.status;
           if(status==='PASS'&&!receipt.complete){
