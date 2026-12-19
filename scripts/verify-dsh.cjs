@@ -49,7 +49,7 @@ async function verify(){
       assert.match(await status.innerText(),/任务/);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton').then(r=>r.status)),403);
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton?session=invalid',{headers:{'X-DevBaton':'1'}}).then(r=>r.status)),409);
-      await status.getByText('需求与设计').click();
+      await status.getByRole('button',{name:'需求与设计',exact:true}).click();
       const pin=status.getByTestId('baton.pin').first();
       if(!i&&await pin.count()){
         await pin.click();
@@ -60,10 +60,9 @@ async function verify(){
         });
         console.log('Pinned version in isolated session');
       }
-      await status.getByText('需求与设计').click();
-      await status.getByText('运行记录与核验').click();
+      await status.getByRole('button',{name:'运行记录与核验'}).click();
       await status.getByTestId('baton.run').first().click();
-      await status.getByTestId('baton.detail').waitFor();
+      await status.locator('[data-testid="baton.detail"][aria-busy="false"]').waitFor();
       assert.equal(await p.evaluate(()=>fetch('/api/devbaton'+location.search,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':'fake'}}).then(r=>r.status)),409);
       console.log(i?'Reload':'Open',(await status.innerText()).slice(0,32));
     }

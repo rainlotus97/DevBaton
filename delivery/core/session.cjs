@@ -37,7 +37,7 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
   }
   async function read(id,cwd,focus={},interactive=false){
     const project=await resolve(id,cwd);
-    if(!project)return {version,unbound:true};
+    if(!project)return {version,unbound:true,...(interactive&&{url:origin+'/'})};
     const {entry,call,wf,projectId}=project;
     const link=params=>origin+workspacePath(projectId,new URLSearchParams(params));
     const {cards}=await wf('task_board',boardRequest({action:'list'}));
@@ -81,7 +81,10 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     }
     if(focus.runId){
       const info=await wf('run_brief',{runId:focus.runId});
-      result.detail={phase:info.phase,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total};
+      result.detail={phase:info.phase,next:info.next,checks:info.checks,hold:info.hold,tokens:info.tokenSummary?.total?.total,
+        ...(interactive&&{usage:Object.entries(info.tokenSummary?.byStage||{}).map(([role,usage])=>({
+          role,calls:usage.attempts,total:usage.hasUsage?usage.total:null,unknown:usage.unknownAttempts
+        }))})};
     }
     if(focus.material&&entry.selected){
       const {note,openQuestions,sources,decisions}=await call('design_context',entry.selected);

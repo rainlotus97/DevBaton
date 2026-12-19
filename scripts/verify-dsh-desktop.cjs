@@ -6,7 +6,7 @@ const {spawn}=require('node:child_process');
 const {randomBytes}=require('node:crypto');
 const {once}=require('node:events');
 const assert=require('node:assert/strict');
-const {configure}=require('./dsh-desktop.cjs');
+
 async function verify(){
   const app='/Applications/DeepSeek Harness.app/Contents';
   const runtime=path.join(app,'Resources/app.asar/dsh');
@@ -18,8 +18,13 @@ async function verify(){
   const fixture=path.join(modules,'baton-fixture');
   const secret=randomBytes(32).toString('base64url');
   const env={DSH_HOME:home,HOME:home,TMPDIR:home,ELECTRON_RUN_AS_NODE:'1',PATH:process.env.PATH};
-  let child,timer;
+  let child,timer,live;
+  let {configure}=require('./dsh-desktop.cjs');
   try{
+    if(process.argv.includes('--live')){
+      live=await require('./dsh-live-pilot.cjs').prepare(home);
+      configure=live.configure;
+    }
     fs.mkdirSync(fixture,{recursive:true});
     fs.writeFileSync(path.join(profile,'package.json'),JSON.stringify({name:'dsh-profile-desktop',private:true,dependencies:{},
       dsh:{profile:{bundles:['dsh-base','dsh-web-app','dsh-desktop-host'].map(x=>'@deepseek-ai/'+x)}}}));
@@ -33,7 +38,7 @@ async function verify(){
       import fs from 'node:fs';
       export const inject=['sessionController','workspaceRegistry'];
       export async function apply(ctx){
-        const w=await ctx.workspaceRegistry.create(${JSON.stringify(process.cwd())});
+        const w=await ctx.workspaceRegistry.create(${JSON.stringify(live?.cwd||process.cwd())});
         await ctx.sessionController.create({workspaceId:w.id});
         const {items}=await ctx.sessionController.list({},AbortSignal.timeout(3000));
         fs.writeFileSync('session',items[0].sessionId);
@@ -68,9 +73,10 @@ async function verify(){
     if(!response.ok)console.log(logs.slice(-6));
     assert.equal(response.status,200);
     const data=await response.json();
-    assert.equal(data.projectId,'devbaton');
+    assert.equal(data.projectId,live?.projectId||'devbaton');
     const post=(ticket,other={})=>fetch(endpoint,{method:'POST',headers:{...headers,'X-Baton-Ticket':ticket,...other},redirect:'error',signal:AbortSignal.timeout(12000)});
     assert.equal((await post('invalid')).status,409);
+    if(live)await live.exercise(data,post,async id=>(await fetch(endpoint+'&run='+encodeURIComponent(id),{headers})).json());
     if(data.briefs.length){
       const ticket=data.briefs[0].ticket;
       assert.equal((await post(ticket,{origin:'https://example.org'})).status,403);
@@ -93,7 +99,7 @@ async function verify(){
         configure(home,'remove');
         assert.ok(!fs.existsSync(path.join(modules,'devbaton-dsh')));
       }
-    }finally{fs.rmSync(home,{recursive:true,force:true})}
+    }finally{live?.stop();fs.rmSync(home,{recursive:true,force:true})}
   }
 }
 verify().catch(error=>{console.error(error.message);process.exitCode=1});
