@@ -148,6 +148,7 @@ async function stdio(registry) {
 }
 function bridge(registry,port=address.port){
   const shared=require('./desktop/selection.cjs').selections(registry);
+  const codex=require('./desktop/codex.cjs').panels(()=>'http://127.0.0.1:'+server.address().port);
   const mcp=require('./desktop/http.cjs').mcpHttp(()=>session(registry,shared,'http://127.0.0.1:'+server.address().port));
   const tools=workspaceTools(registry);
   const allowed=['open_workspace','design_catalog','design_preview','design_manage','compose_brief','design_context','design_turn','find_reference','read_reference','task'];
@@ -164,6 +165,7 @@ function bridge(registry,port=address.port){
         res.writeHead(200,{'Content-Type':'image/x-icon','Cache-Control':'no-cache'});
         return res.end(fs.readFileSync(path.resolve(__dirname,'../assets/favicon.ico')));
       }
+      if(own&&route.startsWith('/codex/'))return await codex(req,res);
       if(route==='/mcp'){
         if(!own)return send(res,403,{error:'收集扩展不能调用工作流'});
         return await mcp(req,res);

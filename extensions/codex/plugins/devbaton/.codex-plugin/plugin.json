@@ -1,0 +1,16 @@
+{
+  "name": "devbaton",
+  "version": "1.0.0",
+  "description": "在 Codex 会话旁打开本地 DevBaton 工作台，关联需求、批注和交付证据。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "DevBaton",
+    "shortDescription": "当前项目的任务、批注和测试证据",
+    "defaultPrompt": ["打开当前项目的 DevBaton 工作台", "读取本会话的 DevBaton 批注", "查看当前项目的测试与评审"],
+    "category": "Productivity",
+    "brandColor": "#18213A",
+    "composerIcon": "./assets/devbaton.svg",
+    "logo": "./assets/devbaton.svg"
+  }
+}

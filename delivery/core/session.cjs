@@ -26,7 +26,7 @@ function ticket(store,value,until,max=128){
 
 // Only the host knows the real session root. Re-resolve even cached connections
 // on every request. Never carry a pending action over a rebind.
-function sessions(connect=()=>new Client(endpoint),clock=Date.now){
+function sessions(connect=()=>new Client(endpoint),clock=Date.now,verifyBinding=()=>{}){
   const entries=new Map();
   async function resolve(id,cwd){
     if(!id||!cwd)throw Error('需要本地会话');
@@ -42,10 +42,12 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
       try{match=await client.call('open_workspace',{directory:cwd,lookupOnly:true})}
       catch(error){
         if(!error.message.includes('目录绑定已失效'))throw error;
+        verifyBinding(id,undefined);
         if(entry.projectId){entries.delete(id);return resolve(id,cwd)}
         return {entry,changed:true};
       }
       const {projectId}=match;
+      verifyBinding(id,projectId);
       if(entries.get(id)!==entry)throw Error('会话已切换');
       if(!projectId){
         if(entry.projectId){entries.delete(id);return resolve(id,cwd)}
@@ -270,6 +272,11 @@ function sessions(connect=()=>new Client(endpoint),clock=Date.now){
     entry.generating=undefined;
     return {...entry.selected,openQuestions:next.openQuestions};
   }
-  return {read,act,discuss,inspect};
+  // Opening a panel and scoping a note need identity, not a task-board query.
+  async function locate(id,cwd){
+    const {projectId}=await resolve(id,cwd);
+    return projectId?{projectId}:{unbound:true};
+  }
+  return {read,act,discuss,inspect,locate,release:id=>entries.delete(id)};
 }
 module.exports={sessions};

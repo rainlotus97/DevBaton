@@ -1,7 +1,7 @@
-window.__ModuleLoader__.load({
-  id:'devbaton-dsh',
-  factory(require){
-    const {createElement:h,useEffect,useState,useRef}=require('react');
+// This classic script is also served directly in the Codex side browser.
+// Neither host owns the workbench state, actions, dialogs or styles.
+function createDevBatonPanel(React,request=window.fetch.bind(window)){
+    const {createElement:h,useEffect,useState,useRef}=React;
     const css=`
       .db-space{--ink:#191919;--sub:#626262;--line:#e5e5e5;--bg:#fff;--soft:#f6f6f6;--accent:#3065ed;--tint:#edf3ff;--ok:#008456;--pass:#e7f6ef;--warn:#a3470a;--wait:#fff2df;color:var(--ink);line-height:1.5;font-size:13px;min-width:0;width:100%;text-align:left;overflow-wrap:anywhere}
       @media(prefers-color-scheme:dark){.db-space{--ink:#f4f4f4;--sub:#bcbcbc;--line:#444;--bg:#242424;--soft:#323232;--accent:#9bbaff;--tint:#283653;--ok:#87dfb7;--pass:#173f35;--warn:#ffc384;--wait:#49331e}}
@@ -12,7 +12,7 @@ window.__ModuleLoader__.load({
       .db-space button:disabled{opacity:.55;cursor:default}
       .db-space .db-primary{display:inline-flex;align-items:center;gap:7px;font-weight:650;background:var(--accent);color:var(--bg);padding:8px 14px}
       .db-space .db-primary:hover{background:var(--accent);opacity:.88}
-      .db-space{display:flex;flex:1;height:100%;flex-direction:column;max-height:calc(var(--dsh-conversation-viewport-height,100dvh) - var(--dsh-composer-height,152px) - 16px);min-height:0;overflow:hidden;background:var(--bg);container-type:inline-size}
+      .db-space{display:flex;flex:1;height:100%;flex-direction:column;max-height:var(--baton-height,calc(var(--dsh-conversation-viewport-height,100dvh) - var(--dsh-composer-height,152px) - 16px));min-height:0;overflow:hidden;background:var(--bg);container-type:inline-size}
       .db-space .db-panel{display:flex;flex-direction:column;min-height:0;flex:1;width:100%;max-width:var(--baton-panel-width,760px);margin:0 auto;padding:8px clamp(8px,3cqi,32px)}
       .db-space .db-box{border:1px solid var(--line);border-radius:14px;background:var(--bg);overflow:hidden;margin-bottom:12px}
       .db-space .db-box summary{cursor:pointer;padding:12px 16px;font-weight:600}
@@ -97,6 +97,16 @@ window.__ModuleLoader__.load({
         .db-space .db-categories button{margin:0;width:auto;flex:none;padding:8px}
         .db-space .db-field :is(input[type=text],select){width:min(160px,100%)}
       }
+      .db-space .db-top strong{display:inline-flex;align-items:center;gap:8px;min-width:0}
+      @container(max-width:540px){
+        .db-space .db-top{gap:6px;padding-inline:2px}
+        .db-space .db-top .db-grow{flex:1 1 44%}
+        .db-space .db-top button:nth-last-child(3){margin-left:auto}
+        .db-space .db-top button{font-size:12px;padding:6px 7px}
+        .db-space .db-nav{gap:clamp(8px,3.4cqi,18px);font-size:12px}
+        .db-space .db-field{flex-wrap:wrap}
+        .db-space .db-grid strong{font-size:20px}
+      }
       .db-space .db-frame{overflow:auto;max-height:58dvh;background:var(--soft)}
       .db-space .db-frame button{padding:0;display:block;min-width:100%;cursor:zoom-in}
       .db-space .db-frame img{display:block;margin:auto}
@@ -131,7 +141,7 @@ window.__ModuleLoader__.load({
       useEffect(()=>{
         if(!ticket)return;
         const ctrl=new AbortController();
-        fetch(url,{headers:{'X-DevBaton':'1','X-Baton-Inspect':ticket},signal:ctrl.signal})
+        request(url,{headers:{'X-DevBaton':'1','X-Baton-Inspect':ticket},signal:ctrl.signal})
           .then(async r=>{const data=await r.json();if(!ctrl.signal.aborted)set({ticket,data:r.ok?data:{error:data.error||'详情已过期'}})})
           .catch(()=>{if(!ctrl.signal.aborted)set({ticket,data:{error:'连接中断，请关闭后重试'}})});
         return ()=>ctrl.abort();
@@ -172,7 +182,7 @@ window.__ModuleLoader__.load({
         if(inFlight.current)return;
         inFlight.current=true;lock(true);notify('');
         try{
-          const response=await fetch(url,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':ticket,
+          const response=await request(url,{method:'POST',headers:{'X-DevBaton':'1','X-Baton-Ticket':ticket,
             ...(form&&{'Content-Type':'application/json','X-Baton-Form':'1'})},body:form&&JSON.stringify(form)});
           const value=await response.json();
           if(!response.ok)return notify(value.error||'未确认操作。请关闭并重新打开，核对版本、输入和项目权限。');
@@ -303,7 +313,7 @@ window.__ModuleLoader__.load({
           h('button',{className:'db-primary',disabled:busy,onClick:update?close:confirm},
             update?'完成':busy?'处理中…':'确认')));
     }
-    function Panel({sessionId,quote}){
+    function Panel({sessionId,quote,endpoint='/api/devbaton',accessory,revision,discuss='请'}){
       // Stay inside the host's resizable conversation column. The handles
       // belong to DSH and should remain draggable along their entire height.
       const panel=useRef(null);
@@ -330,7 +340,7 @@ window.__ModuleLoader__.load({
       const [sheet,open]=useState(null),[version,showVersion]=useState('');
       const show=(title,ticket,name,test)=>ticket&&button(name,()=>open({title,ticket,project:row.projectId}),test,'db-mini');
       const [view,tab]=useState('总览');
-      const url='/api/devbaton?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
+      const url=endpoint+'?session='+encodeURIComponent(sessionId)+'&run='+encodeURIComponent(run);
       const headers={'X-DevBaton':'1'};
       useEffect(()=>{
         if(!sessionId||busy||pending||sheet)return;
@@ -338,7 +348,7 @@ window.__ModuleLoader__.load({
         const ctrl=new AbortController();
         async function sync(){
           try{
-            const response=await fetch(url,{headers,signal:ctrl.signal});
+            const response=await request(url,{headers,signal:ctrl.signal});
             const data=await response.json();
             if(!ctrl.signal.aborted)update({...data,run});
             if(data.restart)return;
@@ -349,12 +359,12 @@ window.__ModuleLoader__.load({
         }
         sync();
         return ()=>{ctrl.abort();clearTimeout(timer)};
-      },[url,count,busy,pending,sheet]);
+      },[url,count,busy,pending,sheet,revision]);
       useEffect(()=>{select('');open(null);tab('总览')},[row.projectId]);
       async function confirm(){
         lock(true);
         try{
-          const r=await fetch(url,{method:'POST',headers:{...headers,'X-Baton-Ticket':pending.ticket}});
+          const r=await request(url,{method:'POST',headers:{...headers,'X-Baton-Ticket':pending.ticket}});
           const data=await r.json();
           if(typeof data.queued==='string'){select(data.queued);tab('任务')}
           else if(data.replay){select(data.replay);tab('测试与评审')}
@@ -373,8 +383,8 @@ window.__ModuleLoader__.load({
       const note=text=>text&&h('div',{className:'db-text'},text);
       const label=text=>h('strong',{className:'db-clamp',title:text},text);
       const go=v=>{tab(v);ask(null);notify('')};
-      const comment=(ref,title='批注')=>quote&&button(title,()=>quote('[DevBaton · '+row.projectId+'] '+ref+' '),'baton.quote','db-mini');
-      const create=()=>comment('请用 devbaton_discuss 新建需求并和我梳理验收标准。需求为','＋ 新需求');
+      const comment=(ref,title='批注',subject=ref,kind='note')=>quote&&button(title,()=>quote(ref,row.projectId,{title,subject,kind}),'baton.quote','db-mini');
+      const create=()=>comment(discuss+'新建需求并和我梳理验收标准。需求为','＋ 新需求','保存到当前项目并关联本次会话。不会自动启动计划或派发任务。','brief');
       const intent=(title,ticket,desc)=>button(title,()=>start({ticket,label:desc}),'baton.plan','db-primary');
       function discussion(){
         const d=row.discussion;
@@ -382,19 +392,19 @@ window.__ModuleLoader__.load({
         const ref='需求 '+d.briefId+' v'+d.version;
         return box('discussion',
           line('head',grow(h('strong',null,d.plan?.title||d.title)),badge('v'+d.version),
-            badge(d.busy?'规划中':d.adopted?'已采纳':d.proposed?'待确认':'讨论中','db-pass'),comment(ref+'，请用 devbaton_discuss 追加以下补充。')),
-          note(d.note),note(d.reply),
+            badge(d.busy?'规划中':d.adopted?'已采纳':d.proposed?'待确认':'讨论中','db-pass'),comment(ref+'，'+discuss+'追加以下补充。','批注',(d.plan?.title||d.title)+' · v'+d.version)),
+          note(d.note!==(d.plan?.title||d.title)&&d.note),note(d.reply),
           ...(d.sources||[]).map((s,i)=>line('s'+i,badge(s.type),grow(s.name))),
           ...(d.decisions||[]).map((x,i)=>line('d'+i,badge('已确认','db-pass'),grow(x))),
-          ...(d.openQuestions||[]).map((x,i)=>line('q'+i,badge('待澄清','db-wait'),grow(x),comment(ref+'，请记录对「'+x+'」的回答。','回答'))),
+          ...(d.openQuestions||[]).map((x,i)=>line('q'+i,badge('待澄清','db-wait'),grow(x),comment(ref+'，请记录对「'+x+'」的回答。','回答',x))),
           ...(d.plan?.behaviors||[]).map(b=>line('b'+b.id,badge('验收标准'),grow(b.requirement,muted(b.flow)))),
           ...(d.plan?.tasks||[]).map(t=>line('t'+t.id,badge(t.id),grow(h('strong',null,t.title),
-            muted([t.agent,...(t.paths||[]),t.dependsOn?.length?'依赖 '+t.dependsOn.join('、'):''].filter(Boolean).join(' · '))),comment(ref+' 任务 '+t.id))),
+            muted([t.agent,...(t.paths||[]),t.dependsOn?.length?'依赖 '+t.dependsOn.join('、'):''].filter(Boolean).join(' · '))),comment(ref+' 任务 '+t.id,'批注',t.title))),
           ...(d.plan?.cases||[]).map(c=>h('details',{key:'case'+c.id},
             h('summary',null,(c.reused?'复用 · ':'')+c.id+' · '+(c.steps?.length||0)+' 步'),note(c.title),note(c.precondition&&'前置条件 · '+c.precondition),
-            note(c.steps?.join('\n')),note('预期结果 · '+c.expected),line('comment',comment(ref+' 用例 '+c.id)))),
+            note(c.steps?.join('\n')),note('预期结果 · '+c.expected),line('comment',comment(ref+' 用例 '+c.id,'批注',c.title)))),
           note(d.warning||d.error),
-          !d.busy&&line('act',grow(muted(d.plan?'基线 '+(d.plan.baseSha||'').slice(0,10):'可在下方继续讨论')),
+          !d.busy&&line('act',grow(muted(d.plan?'基线 '+(d.plan.baseSha||'').slice(0,10):'可在当前会话继续讨论')),
             ...(d.generate||[]).map(g=>intent((d.plan?'修订':'生成')+'计划 · '+g.agent,g.ticket,'使用 '+g.agent+' 规划这份需求，将消耗模型用量')),
             d.adopt&&intent('确认计划',d.adopt,'采纳 v'+d.version+' 的任务、依赖及用例，保存为草案'),
             d.queue&&intent(d.immediate?'确认并启动':'加入看板',d.queue,d.immediate?'将按依赖自动启动 '+d.immediate+' 个任务，可能产生模型费用。本次不自动提审。':'创建运行并等待手动派发，预检可能立即启动')));
@@ -403,7 +413,7 @@ window.__ModuleLoader__.load({
         if(view==='总览')return [
           h('div',{key:'stats',className:'db-grid'},[['看板任务',row.total,'任务'],['可启动',row.ready,'任务'],['测试用例',row.cases,'用例库']].map(([name,value,target])=>
             h('button',{type:'button',key:name,onClick:()=>go(target)},muted(name),h('strong',null,value)))),
-          caption('当前需求'),discussion()||box('intro',line('intro',grow(h('strong',null,'从对话开始'),muted('在下方描述需求，或关联已有讨论。确认计划后再派发任务。')),
+          caption('当前需求'),discussion()||box('intro',line('intro',grow(h('strong',null,'从对话开始'),muted('在当前会话描述需求，或关联已有讨论。确认计划后再派发任务。')),
             button('关联需求',()=>go('需求与设计'),null,'db-mini'))),
           caption('最近运行'),...row.runs.slice(0,4).map(r=>box(r.id,line('run',grow(label(r.title),muted(r.candidate)),
             badge(phase[r.phase]||r.phase),button('查看',()=>{select(r.id);go('测试与评审')})))),
@@ -412,14 +422,14 @@ window.__ModuleLoader__.load({
           ...row.briefs.map(b=>box(b.id,line('brief',grow(label(b.title),muted('版本 '+b.version)),
             show(b.title,b.view,'详情','baton.brief'),b.selected?badge('已选','db-pass'):button('关联',()=>start({ticket:b.ticket,label:'关联 '+b.title+' · v'+b.version}),'baton.pin','db-mini')))),
           row.designs.length>0&&caption('设计资料'),
-          ...row.designs.map(d=>box('design-'+d.id,line('design',grow(label(d.title)),show(d.title,d.view,'预览','baton.design'),comment('请关联设计稿 '+d.id+' 新建需求。','引用'))))];
+          ...row.designs.map(d=>box('design-'+d.id,line('design',grow(label(d.title)),show(d.title,d.view,'预览','baton.design'),comment('请关联设计稿 '+d.id+' 新建需求。','引用',d.title))))];
         if(view==='测试与评审')return row.runs.length?row.runs.map(r=>{
           const expanded=run===r.id;
           return box(r.id,line('run',
             grow(button((expanded?'⌄  ':'›  ')+r.title,()=>select(expanded?'':r.id),'baton.run','db-title'),
               muted([r.candidate,r.tokens!=null?'累计已报 '+Number(r.tokens).toLocaleString('en-US')+' Token':'用量未报'].filter(Boolean).join(' · '))),
             badge(phase[r.phase]||r.phase,r.phase==='complete'?'db-pass':r.phase==='awaiting_acceptance'?'db-wait':''),
-            comment('运行 '+r.id+'，请核对检查结果。'),show(r.title,r.view,r.phase==='awaiting_acceptance'?'终验详情':'查看证据','baton.runView')),
+            comment('运行 '+r.id+'，请核对检查结果。','批注',r.title),show(r.title,r.view,r.phase==='awaiting_acceptance'?'终验详情':'查看证据','baton.runView')),
             expanded&&h('div',{className:'db-note','data-testid':'baton.detail','aria-busy':row.run!==run||!row.detail},
               row.run!==run||!row.detail?'正在读取检查结果…':[
                 h('div',{key:'usage',className:'db-muted'},(row.detail.usage||[]).map(u=>
@@ -432,7 +442,7 @@ window.__ModuleLoader__.load({
                   return h('section',{key:c.check},
                     line('result',badge(c.status,c.status==='PASS'?'db-pass':'db-wait'),
                       grow(h('strong',null,checks[c.check]||c.check),muted(c.summary||(f&&[f.id,f.step,f.action,f.testId,f.summary].filter(Boolean).join(' · ')))),
-                      comment('运行 '+r.id+' 检查 '+c.check+' '+c.status)),
+                      comment('运行 '+r.id+' 检查 '+c.check+' '+c.status,'批注',r.title+' · '+(checks[c.check]||c.check))),
                     ...(c.results||[]).map(v=>line(v.id,badge(v.status),grow(v.id,muted([
                       v.steps!=null&&v.steps+' 步',v.assertions!=null&&v.assertions+' 项断言',v.control].filter(Boolean).join(' · '))))),
                     ...(c.assessments||[]).map(v=>line('qa'+v.id,badge(v.status),grow(v.id,muted(v.reason)))),
@@ -447,10 +457,14 @@ window.__ModuleLoader__.load({
             button('复跑',()=>start({ticket:c.ticket,label:'在 '+row.head+' 运行 '+c.id+'，会实际操作测试应用'}),'baton.replay','db-primary'))):[empty('暂无可直接复跑的用例。')])];
         return row.cards.length?row.cards.map(c=>line(c.runId+':'+c.id,grow(h('strong',null,c.title),
           muted([c.agent==='current-session'?'':c.agent,c.reason].filter(Boolean).join(' · '))),
-          comment('运行 '+c.runId+' 任务 '+c.id),c.ticket?button('开始',()=>start({run:c.runId,ticket:c.ticket,label:'启动 '+c.title+(c.units?.length>1?' · 同组 '+c.units.join('、'):'')}),'baton.start','db-primary'):null)):empty('暂无待办。可在需求与设计中关联资料，或查看运行记录。');
+          comment('运行 '+c.runId+' 任务 '+c.id,'批注',c.title),c.ticket?button('开始',()=>start({run:c.runId,ticket:c.ticket,label:'启动 '+c.title+(c.units?.length>1?' · 同组 '+c.units.join('、'):'')}),'baton.start','db-primary'):null)):empty('暂无待办。可在需求与设计中关联资料，或查看运行记录。');
       }
+      const mark=h('svg',{viewBox:'0 0 40 40',width:22,height:22,'aria-hidden':true,style:{flex:'none'}},
+        h('rect',{width:40,height:40,rx:11,fill:'#18213a'}),
+        h('path',{d:'M8.5 21 16 28.5M13 15 17.5 10',stroke:'#ffcb52',strokeWidth:6,strokeLinecap:'round'}),
+        h('path',{d:'M20 24.5 32 10.5',stroke:'#fff',strokeWidth:6,strokeLinecap:'round'}));
       const tasks=()=>[
-        h('div',{key:'top',className:'db-row db-top'},h('strong',null,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),show('项目设置',row.settings,'项目设置','baton.settings'),button('检查更新',()=>start({ticket:row.checkUpdate,title:'检查更新',label:'将连接 GitHub，比较本地版本与 dev 分支。不会下载或安装更新。'})),reload,create()),
+        h('div',{key:'top',className:'db-row db-top'},h('strong',null,mark,row.projectId),grow(muted(row.inbox?'资料项目 · 仅需求与设计':'开发接力')),show('项目设置',row.settings,'项目设置','baton.settings'),button('检查更新',()=>start({ticket:row.checkUpdate,title:'检查更新',label:'将连接 GitHub，比较本地版本与 dev 分支。不会下载或安装更新。'})),reload,create()),
         h('div',{key:'nav',className:'db-nav'},['总览','需求与设计','任务','测试与评审','用例库'].map(v=>
           h('button',{key:v,type:'button','aria-pressed':view===v,disabled:busy,onClick:()=>go(v)},v))),
         h('div',{key:view,className:'db-list'},content())];
@@ -458,7 +472,7 @@ window.__ModuleLoader__.load({
         (pending||version)?h(Prompt,{pending,update:version,busy,close:()=>{ask(null);showVersion('')},confirm}):
           message&&h('div',{key:'msg',role:'status',className:'db-row db-action'},grow(message),button('关闭',()=>notify('')));
       return h('div',{ref:panel,className:'db-space',onKeyDown:e=>{if(e.key==='Escape'&&(pending||sheet||version))e.stopPropagation()}},
-        h('style',null,css),
+        h('style',null,css),accessory,
         h('div',{'data-testid':'baton.status',className:'db-panel'},
           !sessionId?empty('请先选择工作区并新建会话。'):row.error||row.unbound?
             group('help',line('title',grow(h('strong',null,row.error||'接入当前工作区'),muted(row.restart?'未派发新的任务。':row.error?'请检查本机服务，连接恢复后会自动重试。':row.binding?.directory||'请先打开本机目录')),reload),
@@ -469,14 +483,23 @@ window.__ModuleLoader__.load({
             row.projectId?tasks():empty('正在读取当前项目…'),action,
           sheet&&sheet.project===row.projectId&&h(Sheet,{...sheet,key:sheet.ticket,url,close:()=>open(null),done:msg=>{open(null);notify(msg);refresh(x=>x+1)}})));
     }
+    return Panel;
+}
+if(window.__ModuleLoader__)window.__ModuleLoader__.load({
+  id:'devbaton-dsh',
+  factory(require){
+    const React=require('react');
+    const {createElement:h}=React;
+    const Panel=createDevBatonPanel(React);
     // Host adapter. Keep the composer, focus and send action owned by DSH.
     function Conversation({sessionId,useInput,inputActions,openView}){
       const draft=useInput(s=>s.draft);
-      const quote=inputActions?.setDraft&&((text)=>{
+      const quote=inputActions?.setDraft&&((ref,projectId)=>{
+        const text='[DevBaton · '+projectId+'] '+ref+' ';
         inputActions.setDraft((draft?draft+'\n':'')+text);
         openView?.('chat','');
       });
-      return h(Panel,{sessionId,quote,key:sessionId});
+      return h(Panel,{sessionId,quote,key:sessionId,discuss:'请用 devbaton_discuss '});
     }
     return {inject:['slots'],apply(ctx){
       const name='conversation.view';
