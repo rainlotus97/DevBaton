@@ -58,12 +58,12 @@ test('Codex pins requirements and annotations to one conversation and rejects st
   assert.equal(state.material.briefId,brief.briefId);
   assert.equal(state.annotations[0].text,note.text);
   assert.deepEqual((await owner.call('panel_context',{...args,after:state.through})).annotations,[]);
-  for(let i=0;i<5;i++)assert.equal((await save()).status,200);
+  for(let i=0;i<6;i++)assert.equal((await save()).status,200);
   const page=await owner.call('panel_context',args);
   assert.equal(page.annotations.length,5);
   assert.equal(page.more,true);
   const tail=await owner.call('panel_context',{...args,after:page.through});
-  assert.deepEqual(tail.annotations.map(n=>n.id),[6]);
+  assert.deepEqual(tail.annotations.map(n=>n.id),[7]);
   assert.equal(tail.more,false);
   await assert.rejects(other.call('panel_context',args));
   await assert.rejects(owner.call('panel_context',{...args,directory:second}));
@@ -78,7 +78,7 @@ test('Codex pins requirements and annotations to one conversation and rejects st
   registry.bindings.set({directory,projectId:c.projectId});
   assert.equal((await save()).status,409);
   await assert.rejects(owner.call('panel_context',args));
-  console.log('observation one pinned brief, six annotations in two pages, zero repeated or cross-session notes; rebind rejected');
+  console.log('observation one pinned brief, seven annotations with acknowledgements, zero repeated or cross-session notes; rebind rejected');
 });
 
 test('Codex browser connects a nested workspace and exercises shared navigation settings and annotation handoff',async t=>{
@@ -150,4 +150,44 @@ test('Codex browser connects a nested workspace and exercises shared navigation 
   assert.equal((await client().call('open_panel',{directory})).unbound,true);
   assert.deepEqual(errors,[]);
   console.log('observation Chromium confirmed nested binding, pinned note and matching requirement, settings footer, five tabs, no navigation; nested repo invalidated old panel');
+});
+
+test('Codex keeps unacknowledged notes during retries and recovers both bounded queues after receipt',async t=>{
+  const {first:directory,client,origin}=await fixture(t);
+  const c=client();
+  const {projectId}=await new Client(origin+'/mcp').call('open_workspace',{directory});
+  const open=()=>c.call('open_panel',{directory});
+  const note=({url},text)=>fetch(origin+'/codex/session',{method:'POST',headers:{
+    'x-devbaton':'1','x-baton-view':new URL(url).hash.slice(1),origin,'x-baton-note':'1'
+  },body:JSON.stringify({projectId,reference:'验收标准',text})});
+  const panel=await open();
+  const read=after=>c.call('panel_context',{directory,panelId:panel.panelId,after});
+  for(let i=1;i<=32;i++)assert.equal((await note(panel,String(i))).status,200);
+  assert.equal((await note(panel,'overflow')).status,409);
+  const first=await read(0);
+  assert.equal(first.through,5);
+  assert.deepEqual((await read(0)).annotations,first.annotations);
+  await assert.rejects(read(32));
+  assert.equal((await note(panel,'still full')).status,409);
+  const second=await read(first.through);
+  assert.equal(second.annotations[0].text,'6');
+  assert.equal((await note(panel,'33')).status,200);
+  const seen=first.annotations.concat(second.annotations);
+  let page=second;
+  for(let i=0;i<8&&page.annotations.length;i++){
+    page=await read(page.through);
+    seen.push(...page.annotations);
+  }
+  assert.deepEqual(seen.map(n=>n.text),Array.from({length:33},(_,i)=>String(i+1)));
+  assert.deepEqual(page.annotations,[]);
+  assert.equal((await note(panel,'34')).status,200);
+  const others=await Promise.all(Array.from({length:31},open));
+  for(const other of others)assert.equal((await note(other,'unread')).status,200);
+  await assert.rejects(open(),/批注/);
+  assert.equal((await read(33)).annotations[0].text,'34');
+  await assert.rejects(open(),/批注/);
+  assert.deepEqual((await read(34)).annotations,[]);
+  assert.equal((await open()).projectId,projectId);
+  assert.equal((await c.call('panel_context',{directory,panelId:others[0].panelId})).annotations[0].text,'unread');
+  console.log('observation recovered space after cursor acknowledgement at both limits, retained 33 ordered notes and other unread panels');
 });

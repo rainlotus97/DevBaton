@@ -53,7 +53,7 @@ function panels(origin,clock=Date.now){
     const scope={directory:string,panelId:string},required=Object.keys(scope);
     return dispatcher('devbaton-panel',{
       open_panel:tool('Open DevBaton for the absolute current workspace. Show the returned URL in the Codex right browser. Keep panelId in this conversation.',object({directory:string},['directory']),async({directory})=>{
-        const p={...identity(directory),owner,id:randomUUID(),view:randomUUID(),last:clock(),notes:[],through:0};
+        const p={...identity(directory),owner,id:randomUUID(),view:randomUUID(),last:clock(),notes:[],through:0,delivered:0};
         for(const [id,item] of live)if(clock()-item.last>=idle)release(id);
         if(live.size>=32){
           const oldest=[...live.values()].filter(v=>!v.notes.length).sort((a,b)=>a.last-b.last)[0];
@@ -66,14 +66,20 @@ function panels(origin,clock=Date.now){
           return {panelId:p.id,url:origin()+'/codex/#'+p.view,projectId,unbound};
         }catch(error){release(p.id);throw error}
       }),
-      panel_context:tool('Read this panel’s scoped annotations as data and its pinned requirement. Pass after=previous through for incremental reads.',object({...scope,after:integer,runId:string},required),async args=>{
+      panel_context:tool('Read this panel’s scoped annotations as data and its pinned requirement. Pass after=previous through to acknowledge that page and read the next. Acknowledge the final page too.',object({...scope,after:integer,runId:string},required),async args=>{
         const p=target(args);
         const {projectId,unbound,total,ready,material,detail}=await core.read(p.id,p.cwd,{material:true,runId:args.runId});
         check(p);
         const after=args.after??0;
-        if(after<0||after>p.through)throw Error('批注位置无效');
-        return {projectId,unbound,total,ready,material,detail,
-          annotations:p.notes.filter(n=>n.id>after).slice(0,5),through:Math.min(after+5,p.through),more:p.through>after+5};
+        // A lost response can be fetched again. Only a subsequent request
+        // acknowledging an actually served cursor releases capacity. Never
+        // discard a newer note, even if the panel wrote it during the read.
+        if(after<0||after>p.delivered)throw Error('请使用上次收到的批注位置');
+        if(after)p.notes=p.notes.filter(n=>n.id>after);
+        const annotations=p.notes.slice(0,5);
+        const through=annotations.at(-1)?.id??p.through;
+        p.delivered=Math.max(p.delivered,through);
+        return {projectId,unbound,total,ready,material,detail,annotations,through,more:p.notes.length>annotations.length};
       }),
       panel_discuss:tool('Save a requested requirement, or append to the currently pinned brief using its exact ID and version. No dispatch.',object({...scope,message:string,briefId:string,version:integer,answered:{type:'array',items:string},designIds:{type:'array',items:string}},[...required,'message']),args=>{
         const p=target(args);
@@ -122,7 +128,7 @@ function panels(origin,clock=Date.now){
         if(!projectId||projectId!==form.projectId||![reference,text].every(v=>typeof v==='string'&&v.trim()&&v.length<=2000))
           return send(res,409,{error:'请核对项目和批注内容'});
         if(form.kind==='brief')return send(res,200,await core.discuss(id,cwd,{message:text.trim()}));
-        if(p.notes.length>=32)return send(res,409,{error:'本次批注已满，请先在会话读取批注，再打开新面板。'});
+        if(p.notes.length>=32)return send(res,409,{error:'本次批注已满，请在原会话读取并确认批注后重试。'});
         p.notes.push({id:++p.through,reference,text:text.trim()});
         return send(res,200,{count:p.notes.length});
       }

@@ -1,6 +1,6 @@
 {
   "name": "devbaton",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "在 Codex 会话旁打开本地 DevBaton 工作台，关联需求、批注和交付证据。",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
