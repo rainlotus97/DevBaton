@@ -552,7 +552,7 @@ test('check_workspace probes silently without MCP App UI, caches unbound status 
     assert.ok(data.result,JSON.stringify(data.error));
     return data.result;
   }
-  const init=await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'codex-desktop',version:'1'},
+  const init=await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'Antigravity',version:'1'},
     capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:[mimeType]}}}});
   assert.match(init.instructions,/check_workspace/);
   assert.match(init.instructions,/bound:false/);
@@ -564,6 +564,27 @@ test('check_workspace probes silently without MCP App UI, caches unbound status 
   assert.equal(checkTool._meta?.ui,undefined);
   assert.equal(checkTool.annotations?.readOnlyHint,true);
   assert.equal(openTool._meta?.ui?.resourceUri,uri);
+
+  // Codex MCP client never receives inline MCP App iframe metadata on open_workspace
+  // (even when UI capability is advertised), preventing popups in resumed legacy threads.
+  const codexHeaders={'Content-Type':'application/json',Accept:'application/json'};
+  async function codexRpc(method,params){
+    const response=await fetch(origin+'/mcp',{method:'POST',headers:codexHeaders,body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params})});
+    if(method==='initialize')codexHeaders['Mcp-Session-Id']=response.headers.get('mcp-session-id');
+    const data=await response.json();
+    assert.ok(data.result,JSON.stringify(data.error));
+    return data.result;
+  }
+  const codexInit=await codexRpc('initialize',{protocolVersion:'2025-11-25',
+    clientInfo:{name:'codex-mcp-client',title:'Codex',version:'0.179.0'},
+    capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:[mimeType]}}}});
+  assert.equal(codexInit.capabilities.resources,undefined);
+  const {tools:codexTools}=await codexRpc('tools/list',{});
+  assert.equal(codexTools.find(row=>row.name==='open_workspace')._meta?.ui,undefined);
+  assert.equal(codexTools.find(row=>row.name==='check_workspace')._meta?.ui,undefined);
+  const legacyLookup=await codexRpc('tools/call',{name:'open_workspace',arguments:{directory:alpha,lookupOnly:true}});
+  assert.deepEqual(legacyLookup.structuredContent,{projectId:null});
+  assert.match(legacyLookup.content[0].text,/skipSession/);
 
   // Unbound folder: silent probe creates no project/binding and remembers per threadId.
   const first=await rpc('tools/call',{name:'check_workspace',arguments:{directory:alpha},_meta:{threadId:'thread-1'}});

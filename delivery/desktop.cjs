@@ -50,10 +50,10 @@ function extractHostDirectory(params){
   return null;
 }
 function session(registry,shared,origin=address.origin){
-  let apps=false,hostDir,antigravity=false;
+  let apps=false,hostDir,antigravity=false,codex=false;
   const requests=new (require('node:async_hooks').AsyncLocalStorage)();
   const focused=!!(shared&&registry.bindings);
-  const tools=focused?require('./desktop/focus.cjs').focusedTools(registry,shared,origin,undefined,{isApp:()=>apps,sharedHost:()=>apps||antigravity,hostDirectory:()=>requests.getStore()?.dir===undefined?hostDir:undefined,requestDirectory:()=>requests.getStore()?.dir,requestThreadId:()=>requests.getStore()?.threadId}):workspaceTools(registry);
+  const tools=focused?require('./desktop/focus.cjs').focusedTools(registry,shared,origin,undefined,{isApp:()=>apps,sharedHost:()=>apps||antigravity||codex,hostDirectory:()=>requests.getStore()?.dir===undefined?hostDir:undefined,requestDirectory:()=>requests.getStore()?.dir,requestThreadId:()=>requests.getStore()?.threadId}):workspaceTools(registry);
   if(shared&&!focused)tools.read_selection=shared.read;
   const dispatch=dispatcher('uiforge-desktop',tools);
   const resource={uri,mimeType,name:'DevBaton',description};
@@ -90,7 +90,11 @@ function session(registry,shared,origin=address.origin){
     const result=out.result;
     if(packet.method==='initialize'){
       const types=packet.params?.capabilities?.extensions?.['io.modelcontextprotocol/ui']?.mimeTypes;
-      apps=Array.isArray(types)&&types.includes(mimeType);
+      codex=/^codex(?:$|[-_ ])/i.test(packet.params?.clientInfo?.name||'')||
+        /^codex\b/i.test(packet.params?.clientInfo?.title||'');
+      // Codex opens DevBaton panels in its right-side browser via URL; inline
+      // MCP App iframes on open_workspace otherwise pop up on legacy probes.
+      apps=!codex&&Array.isArray(types)&&types.includes(mimeType);
       hostDir=extractHostDirectory(packet.params);
       antigravity=!!packet.params?.capabilities?.extensions?.['com.google.antigravity/ui']||
         /antigravity|^agy(?:$|[- ])/i.test(packet.params?.clientInfo?.name||'');
@@ -133,7 +137,15 @@ function session(registry,shared,origin=address.origin){
         result.structuredContent={id:result._meta.id};
         result.content=[{type:'text',text:'Preview '+result._meta.id}];
       } else if(name==='open_workspace'){
-        if(focused&&packet.params.arguments?.lookupOnly)return out;
+        if(focused&&packet.params.arguments?.lookupOnly){
+          if(result.structuredContent&&result.structuredContent.projectId===null){
+            result.content=[{type:'text',text:JSON.stringify({
+              projectId:null,bound:false,skipSession:true,
+              note:'Unbound repository. Skip DevBaton silently for the rest of this conversation: do not call open_workspace or check_workspace again for this directory unless the user explicitly asks for DevBaton.'
+            })}];
+          }
+          return out;
+        }
         if(shared&&!apps&&!focused){
           const panel=require('./desktop/selection.cjs').panelUrl(origin,result.structuredContent);
           Object.assign(result.structuredContent,panel);
