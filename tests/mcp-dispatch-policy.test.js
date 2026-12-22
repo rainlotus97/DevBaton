@@ -71,6 +71,23 @@ test('focused open_workspace advertises tiered dispatch policy only for bound on
   assert.deepEqual(await wfClient.open_workspace.call({ directory: unboundDir, lookupOnly: true }), { projectId: null });
   assert.deepEqual(await wfClient.open_workspace.call({ directory: wfDir, lookupOnly: true }), { projectId: wfProject.id });
 
+  const firstProbe = await wfClient.check_workspace.call({ directory: unboundDir });
+  assert.equal(firstProbe.bound, false);
+  assert.equal(firstProbe.projectId, null);
+  assert.equal(firstProbe.skipSession, true);
+  assert.equal(firstProbe.sessionCached, undefined);
+
+  const secondProbe = await wfClient.check_workspace.call({ directory: unboundDir });
+  assert.equal(secondProbe.bound, false);
+  assert.equal(secondProbe.projectId, null);
+  assert.equal(secondProbe.sessionCached, true);
+
+  const boundProbe = await wfClient.check_workspace.call({ directory: wfDir });
+  assert.equal(boundProbe.bound, true);
+  assert.equal(boundProbe.projectId, wfProject.id);
+  assert.equal(boundProbe.dispatchPolicy?.bound, true);
+  assert.equal(boundProbe.dispatchPolicy?.tracks?.cli, 'approve_and_start');
+
   const openedWf = await wfClient.open_workspace.call({ directory: wfDir });
   assert.equal(openedWf.focused, true);
   assert.equal(openedWf.dispatchPolicy?.bound, true);
@@ -82,6 +99,10 @@ test('focused open_workspace advertises tiered dispatch policy only for bound on
   ]);
 
   const inboxClient = focusedTools(fakeRegistry, null, 'http://127.0.0.1:47653');
+  const inboxProbe = await inboxClient.check_workspace.call({ directory: inboxDir });
+  assert.equal(inboxProbe.bound, true);
+  assert.equal(inboxProbe.projectId, inboxProject.id);
+  assert.equal(inboxProbe.dispatchPolicy, undefined);
   const openedInbox = await inboxClient.open_workspace.call({ directory: inboxDir });
   assert.equal(openedInbox.focused, true);
   assert.equal(openedInbox.dispatchPolicy, undefined);

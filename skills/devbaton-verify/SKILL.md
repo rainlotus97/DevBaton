@@ -3,7 +3,7 @@ name: devbaton-verify
 description: DevBaton 桌面端验收入口。根据项目与设备选择 Web、鸿蒙、Android、iOS、Qt 或服务接口验证流程，核对候选版本、真实断言和证据，定位返修责任。用于执行或复核验收。
 ---
 
-先确认工作目录、已批准的任务与用例。在已绑定项目用 open_workspace(directory, lookupOnly=true) 查找工作台，按需读取运行摘要和用例。只查看测试中心时保留只读行为。执行范围以用户要求为准。
+先确认工作目录、已批准的任务与用例。在已绑定项目用 check_workspace(directory) 静默查找工作台（无 UI，若 bound=false 则本会话跳过 DevBaton），按需读取运行摘要和用例。只查看测试中心时保留只读行为。执行范围以用户要求为准。
 
 独立复跑优先使用测试中心的项目用例。已提供 workflow(action="test_assets") 时，先读取默认摘要，再用 input.action="read"、revision 和所选 ids 按需展开。核对目标、写入风险和隔离数据。获准执行后用 input.action="run" 和项目当前 baseSha 复跑，用 run_brief 查结果。不要启动额外模型或把诊断结果写成正式验收。只看提示区可见不能证明保存成功，持久化要重开后读值。控件唯一但值不符时先核对预期、数据和环境，不自动改应用或改预期。
 

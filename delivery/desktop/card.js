@@ -1043,8 +1043,15 @@ async function init(){
       // Directory probes can also update the side pane. Never leave the
       // previous project's data visible for an unbound or failed probe.
       if(result.isError||data&&Object.hasOwn(data,'projectId')){
-        setup({projects:[],chooseBound:true});
-        void openPanel(data?.projectId?{projectId:data.projectId}:{chooseProject:true});
+        if(data?.projectId){
+          setup({projects:[],chooseBound:true});
+          void openPanel({projectId:data.projectId});
+        }else if(pinned||workspaceId||current){
+          setup({projects:[],chooseBound:true});
+          void openPanel({chooseProject:true});
+        }else{
+          setup({projects:[],focused:true});
+        }
       }
     };
     app.onhostcontextchanged=theme;

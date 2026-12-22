@@ -539,3 +539,60 @@ test('Antigravity-style reused MCP App switches projects, clears previous drafts
   await pick(a).waitFor();
   assert.deepEqual(errors,[]);
 });
+
+test('check_workspace probes silently without MCP App UI, caches unbound status per thread/session, and activates bound projects directly',async t=>{
+  const {alpha,beta,origin,registry,client,capture}=await fixture(t);
+  const {mimeType,uri}=require('../delivery/desktop.cjs');
+  const headers={'Content-Type':'application/json',Accept:'application/json'};
+  let id=0;
+  async function rpc(method,params){
+    const response=await fetch(origin+'/mcp',{method:'POST',headers,body:JSON.stringify({jsonrpc:'2.0',id:++id,method,params})});
+    if(method==='initialize')headers['Mcp-Session-Id']=response.headers.get('mcp-session-id');
+    const data=await response.json();
+    assert.ok(data.result,JSON.stringify(data.error));
+    return data.result;
+  }
+  const init=await rpc('initialize',{protocolVersion:'2025-11-25',clientInfo:{name:'codex-desktop',version:'1'},
+    capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:[mimeType]}}}});
+  assert.match(init.instructions,/check_workspace/);
+  assert.match(init.instructions,/bound:false/);
+
+  const {tools}=await rpc('tools/list',{});
+  const checkTool=tools.find(row=>row.name==='check_workspace');
+  const openTool=tools.find(row=>row.name==='open_workspace');
+  assert.ok(checkTool);
+  assert.equal(checkTool._meta?.ui,undefined);
+  assert.equal(checkTool.annotations?.readOnlyHint,true);
+  assert.equal(openTool._meta?.ui?.resourceUri,uri);
+
+  // Unbound folder: silent probe creates no project/binding and remembers per threadId.
+  const first=await rpc('tools/call',{name:'check_workspace',arguments:{directory:alpha},_meta:{threadId:'thread-1'}});
+  assert.equal(first.structuredContent.bound,false);
+  assert.equal(first.structuredContent.projectId,null);
+  assert.equal(first.structuredContent.skipSession,true);
+  assert.equal(first.structuredContent.sessionCached,undefined);
+  assert.equal(registry.bindings.match(alpha),null);
+  assert.deepEqual(await registry.list(),[]);
+
+  const repeat=await rpc('tools/call',{name:'check_workspace',arguments:{directory:alpha},_meta:{threadId:'thread-1'}});
+  assert.equal(repeat.structuredContent.bound,false);
+  assert.equal(repeat.structuredContent.sessionCached,true);
+
+  const otherThread=await rpc('tools/call',{name:'check_workspace',arguments:{directory:alpha},_meta:{threadId:'thread-2'}});
+  assert.equal(otherThread.structuredContent.bound,false);
+  assert.equal(otherThread.structuredContent.sessionCached,undefined);
+
+  // Once bound externally, check_workspace immediately clears unbound cache and activates project scope without open_workspace UI.
+  const bound=await client().call('open_workspace',{directory:alpha});
+  const design=await capture(bound.projectId);
+  const activated=await rpc('tools/call',{name:'check_workspace',arguments:{directory:alpha},_meta:{threadId:'thread-1'}});
+  assert.equal(activated.structuredContent.bound,true);
+  assert.equal(activated.structuredContent.projectId,bound.projectId);
+  const catalog=await rpc('tools/call',{name:'design_catalog',arguments:{projectId:bound.projectId}});
+  assert.deepEqual(catalog.structuredContent.items.map(i=>i.id),[design.id]);
+
+  // Unbound beta remains unbound and isolated from alpha.
+  const betaProbe=await rpc('tools/call',{name:'check_workspace',arguments:{directory:beta},_meta:{threadId:'thread-1'}});
+  assert.equal(betaProbe.structuredContent.bound,false);
+  assert.equal(betaProbe.structuredContent.projectId,null);
+});
