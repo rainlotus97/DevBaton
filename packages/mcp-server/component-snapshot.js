@@ -43,6 +43,7 @@ function exportComponent({ bundleId, itemId }) {
     viewport: item.viewport, componentContract: irDoc.componentContract || { props: [], callbacks: [] },
     files: {
       svg: file(item.svgPath, 'image/svg+xml'), ir: file(item.irPath, 'ir2/document'),
+      summary: save('design/summary', Buffer.from(JSON.stringify(require('../ir2-core/design-context').summary(irDoc)))),
       blueprint: file(item.blueprintPath, 'ir2/blueprint'), baseline: file(item.imagePath, 'image/png'),
       handoff: file(item.handoffPath, 'text/markdown'),
       code: Object.fromEntries(Object.keys(item.codeFiles || {}).sort().map(lang => [lang, file(item.codeFiles[lang], `code/${lang}`)])),

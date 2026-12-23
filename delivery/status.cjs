@@ -28,6 +28,7 @@ function classifyRunStatus(run) {
     const isArchived = run.decision?.action === 'closed' || !!run.closed || !!run.decision?.manual || !!run.manualAccepted;
     return isArchived ? DELIVERY_STATUS.ARCHIVED : DELIVERY_STATUS.DONE;
   }
+  if (run.phase === 'manual' && run.manual?.localOnly && run.manual.checkStatus !== 'PASS') return DELIVERY_STATUS.PAUSED;
   if (run.phase === 'awaiting_acceptance' || run.phase === 'manual') {
     return DELIVERY_STATUS.AWAITING_ACCEPTANCE;
   }
@@ -48,7 +49,16 @@ function classifyDeliveryItem(draft, latestRun) {
   return DELIVERY_STATUS.DRAFTING;
 }
 
+// Waiting for a commit is a substate, not a new lifecycle phase.
+function waitingForCandidate(run) {
+  const units = Object.values(run.units || {});
+  return !!run.sessionMode && run.phase === 'develop' &&
+    classifyRunStatus(run) === DELIVERY_STATUS.IN_PROGRESS &&
+    units.length > 0 && units.every(unit => unit.state === 'PASS');
+}
+
 module.exports = {
+  waitingForCandidate,
   DELIVERY_STATUS,
   DELIVERY_STATUS_LABELS,
   classifyRunStatus,

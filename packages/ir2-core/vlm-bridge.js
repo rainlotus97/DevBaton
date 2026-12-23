@@ -208,13 +208,24 @@
         if (node.type === 'Text') {
           const newText = typeof entry === 'string' ? entry : entry?.content;
           if (typeof newText === 'string' && newText.trim().length > 0) {
-            node.text.content = newText;
-            const rawConf = typeof entry === 'object' && Number.isFinite(entry.confidence) ? entry.confidence : 0.92;
-            node.text.ocrConfidence = Math.max(0, Math.min(1, rawConf));
-            node.meta = {
-              ...(node.meta || {}),
-              provenance: typeof entry === 'object' && entry.source ? entry.source : 'ocr_or_vlm_patch'
+            const confidence = Number.isFinite(entry.confidence) ? Math.max(0, Math.min(1, entry.confidence)) : null;
+            const reading = {
+              source: entry.source || 'manual_patch', version: entry.version || 'patch/1', confidence,
+              glyph: node.text.fallbackGlyphAssetId || node.meta?.reading?.glyph
             };
+            const sensitive = /[0-9０-９%％¥￥$€]/u.test(newText);
+            if (sensitive && (entry.automatic || entry.source || confidence !== null) &&
+                (confidence === null || confidence < 0.95) && entry.confirmed !== true) {
+              node.meta = { ...node.meta, ocr: { ...reading, sensitive: true, requiresConfirmation: true } };
+              return;
+            }
+            node.text.content = newText;
+            if (confidence === null) delete node.text.ocrConfidence;
+            else node.text.ocrConfidence = confidence;
+            node.meta = {
+              ...(node.meta || {}), provenance: reading.source, reading
+            };
+            delete node.meta.ocr;
 
             if (/^[\d:.,°%\s+-]+$/.test(newText.trim())) {
               node.text.style.fontVariantNumeric = 'tabular-nums';
@@ -570,25 +581,17 @@
       const blob = new Blob([monoSvg], { type: 'image/svg+xml;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       try {
-        await new Promise((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
-            ctx.drawImage(img, padX, padY, w, targetH);
-            URL.revokeObjectURL(url);
-            resolve();
-          };
-          img.onerror = (err) => {
-            URL.revokeObjectURL(url);
-            reject(err);
-          };
-          img.src = url;
-        });
+        // decode() also resolves on Playwright's script-disabled import page.
+        const img = new Image();
+        img.src = url;
+        await img.decode();
+        ctx.drawImage(img, padX, padY, w, targetH);
         out.push({
           id: it.id,
           pngBase64: canvas.toDataURL('image/png'),
           minWordX: 0
         });
-      } catch (_) { }
+      } catch (_) { } finally { URL.revokeObjectURL(url); }
     }
     return out;
   }

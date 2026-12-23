@@ -48,6 +48,17 @@ function validateBaseline(draft) {
   for (const behavior of draft.behaviors) {
     requireThat(typeof behavior.requirement === 'string' && behavior.requirement.trim() &&
       typeof behavior.flow === 'string' && behavior.flow.trim(), `${behavior.id}: requirement and flow are required`);
+    for (const field of ['architecture', 'codeDesign']) {
+      if (behavior[field] !== undefined) {
+        const valid = (typeof behavior[field] === 'string' && behavior[field].trim()) || isRecord(behavior[field]);
+        requireThat(valid, `${behavior.id}: ${field} must be a non-empty string or object`);
+      }
+    }
+    if (behavior.flows !== undefined) {
+      const valid = Array.isArray(behavior.flows) || isRecord(behavior.flows) ||
+        (typeof behavior.flows === 'string' && behavior.flows.trim());
+      requireThat(valid, `${behavior.id}: flows must be an array, object, or non-empty string`);
+    }
     distinctList(behavior.cases, behavior.id + ': cases');
     requireThat(behavior.cases.length && behavior.cases.every(key => caseIds.has(key)), `${behavior.id}: missing acceptance case`);
     requireThat(['none', 'reuse', 'add', 'change'].includes(behavior.api?.decision), `${behavior.id}: choose an API decision`);
@@ -74,8 +85,16 @@ function validateBaseline(draft) {
   for (const test of draft.cases) {
     id(test.check, 'check');
     requireThat(typeof test.expected === 'string' && test.expected.trim() && taskIds.has(test.owner), `${test.id}: expected outcome and task owner are required`);
+    if (test.priority !== undefined) {
+      requireThat(['L0', 'L1', 'L2', 'P0', 'P1', 'P2', 'P3'].includes(test.priority), `${test.id}: invalid priority`);
+    }
+    if (test.category !== undefined) {
+      requireThat(['functional', 'ui_visual', 'boundary_error'].includes(test.category), `${test.id}: invalid category`);
+    }
+    if (test.verifyMode !== undefined) {
+      requireThat(['auto_ui', 'auto_func', 'manual'].includes(test.verifyMode), `${test.id}: invalid verifyMode`);
+    }
   }
-  const paths = [];
   const byId = new Map(draft.tasks.map(task => [task.id, task]));
   for (const task of draft.tasks) {
     distinctList(task.behaviors, task.id + ': behaviors');
@@ -83,23 +102,8 @@ function validateBaseline(draft) {
     distinctList(task.dependsOn ?? [], task.id + ': dependencies');
     requireThat(task.behaviors.length && task.behaviors.every(behavior => behaviorIds.has(behavior)), `${task.id}: unknown behavior`);
     requireThat(typeof task.title === 'string' && task.title.trim(), `${task.id}: title is required`);
-    for (const scope of task.paths || []) {
-      requireThat(typeof scope === 'string' && scope.length && !/^[./]|[\\:\x00]/.test(scope) &&
-        !scope.split('/').some(part => !part || part === '.' || part === '..'), `${task.id}: invalid write scope`);
-      const folded = scope.normalize('NFC').toLowerCase();
-      requireThat(!paths.some(([other, owner]) => owner !== task.id &&
-        (folded === other || folded.startsWith(`${other}/`) || other.startsWith(`${folded}/`))), `${task.id}: overlapping write ownership for ${scope}`);
-      paths.push([folded, task.id]);
-    }
     requireThat(task.paths?.length, `${task.id}: write scope is required`);
     requireThat((task.dependsOn || []).every(dep => taskIds.has(dep)), `${task.id}: unknown dependency`);
-  }
-  requireThat([...behaviorIds].every(behavior => draft.tasks.some(task => task.behaviors.includes(behavior))), 'Some behaviors have no development task');
-  for (const test of draft.cases) {
-    const linked = draft.behaviors.filter(behavior => behavior.cases.includes(test.id));
-    requireThat(linked.length, test.id + ': orphan acceptance case');
-    requireThat(linked.every(behavior => byId.get(test.owner).behaviors.includes(behavior.id)),
-      test.id + ': case owner must implement the linked behavior');
   }
   const visiting = new Set();
   const done = new Set();
@@ -112,6 +116,39 @@ function validateBaseline(draft) {
     done.add(key);
   }
   draft.tasks.forEach(task => visit(task.id));
+  const ancestors = new Map();
+  function ancestorsOf(key) {
+    if (ancestors.has(key)) return ancestors.get(key);
+    const set = new Set();
+    for (const dep of byId.get(key)?.dependsOn || []) {
+      set.add(dep);
+      for (const grand of ancestorsOf(dep)) set.add(grand);
+    }
+    ancestors.set(key, set);
+    return set;
+  }
+  function dependsTransitively(a, b) {
+    return ancestorsOf(a).has(b);
+  }
+  const paths = [];
+  for (const task of draft.tasks) {
+    for (const scope of task.paths || []) {
+      requireThat(typeof scope === 'string' && scope.length && !/^[./]|[\\:\x00]/.test(scope) &&
+        !scope.split('/').some(part => !part || part === '.' || part === '..'), `${task.id}: invalid write scope`);
+      const folded = scope.normalize('NFC').toLowerCase();
+      requireThat(!paths.some(([other, owner]) => owner !== task.id &&
+        !dependsTransitively(task.id, owner) && !dependsTransitively(owner, task.id) &&
+        (folded === other || folded.startsWith(`${other}/`) || other.startsWith(`${folded}/`))), `${task.id}: overlapping write ownership for ${scope}`);
+      paths.push([folded, task.id]);
+    }
+  }
+  requireThat([...behaviorIds].every(behavior => draft.tasks.some(task => task.behaviors.includes(behavior))), 'Some behaviors have no development task');
+  for (const test of draft.cases) {
+    const linked = draft.behaviors.filter(behavior => behavior.cases.includes(test.id));
+    requireThat(linked.length, test.id + ': orphan acceptance case');
+    requireThat(linked.every(behavior => byId.get(test.owner).behaviors.includes(behavior.id)),
+      test.id + ': case owner must implement the linked behavior');
+  }
   return { order: [...done], revision: revisionFor(saved) };
 }
 

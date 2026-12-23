@@ -21,7 +21,7 @@ function validateSvg(svg) {
     '请粘贴不超过 16 MiB 的单个 SVG');
   const invalid = '请粘贴一份完整且格式正确的 SVG';
   const parser = new SaxesParser({ xmlns: true, additionalNamespaces: { '': SVG, xlink: XLINK } });
-  const stack = [], ids = new Map();
+  const stack = [], ids = new Map(), catalog = {};
   let root, count = 0;
   parser.on('error', () => { throw new Error(invalid); });
   const declaration = () => { throw new Error('SVG 不允许脚本、事件、实体或外部声明'); };
@@ -31,7 +31,19 @@ function validateSvg(svg) {
   parser.on('opentag', tag => {
     const parent = stack.at(-1);
     const backdrop = tag.local === 'div' && tag.uri === 'http://www.w3.org/1999/xhtml' && parent?.tag === 'foreignObject';
-    if (!parent) requireThat(tag.name === 'svg' && tag.uri === SVG, invalid);
+    if (!parent) {
+      requireThat(tag.name === 'svg' && tag.uri === SVG, invalid);
+      const attr = key => tag.attributes[key]?.value?.trim();
+      const view = attr('viewBox')?.split(/[\s,]+/).map(Number);
+      const size = ['width', 'height'].map((key, i) => {
+        const value = attr(key);
+        return /^(?:\d+\.?\d*|\.\d+)(?:px)?$/.test(value) ? parseFloat(value) : view?.[i + 2];
+      });
+      if (size.every(n => Number.isFinite(n) && n > 0)) catalog.size = size;
+    } else if (stack.length === 1 && tag.local === 'g' && (catalog.groups?.length || 0) < 3) {
+      const group = tag.attributes['data-name']?.value || tag.attributes.id?.value;
+      if (group && group.length <= 24) (catalog.groups ||= []).push(group);
+    }
     requireThat(parent?.tag !== 'div' && parent?.tag !== 'style' &&
       (backdrop || (tag.uri === SVG && (tags.has(tag.local) || /^fe[A-Z]\w+$/.test(tag.local)))),
       'SVG 含不支持的元素，请移除脚本、动画或嵌入网页');
@@ -83,7 +95,7 @@ function validateSvg(svg) {
     for (const child of node.children) visit(child, depth + 1);
   }
   visit(root, 0);
-  return { source: svg.trim().replace(/^<\?xml\s+[^?]*\?>/i, ''), nodes };
+  return { source: svg.trim().replace(/^<\?xml\s+[^?]*\?>/i, ''), nodes, catalog };
 }
 
 // Runs via Playwright against a blank offline page. Parse in a detached XML
@@ -116,20 +128,65 @@ function mount(source) {
   return { width, height };
 }
 
-async function render(browser, source) {
+function validatedSource(svg) {
+  const { source, nodes } = validateSvg(svg);
+  requireThat(nodes <= 5000, 'IR 转换最多支持 5000 个展开后的 SVG 节点，请拆分设计后重试');
+  return source;
+}
+
+async function renderDesign(browser, svg, options = {}) {
+  return renderValidated(browser, validatedSource(svg), options);
+}
+
+async function renderValidated(browser, source, options = {}) {
+  const platform = options.sourcePlatform;
+  const sourcePlatform = platform && platform !== 'svg' ? platform :
+    /master_svg|mastergo/i.test(source) ? 'mastergo' : /figma/i.test(source) ? 'figma' :
+      /lanhu|蓝湖/i.test(source) ? 'lanhu' : 'svg';
   const page = await browser.newPage({ javaScriptEnabled: false, offline: true, serviceWorkers: 'block', deviceScaleFactor: 1 });
+  try {
+    return await extract(page, source, sourcePlatform, options);
+  } finally {
+    await page.close();
+  }
+}
+
+// These switches select trusted built-in passes only. They never relax XML
+// validation or accept source code, local filenames or executable plugin names.
+function preprocessOptions(input = {}) {
+  return { stripComments: input.stripComments !== false, snapToGrid: input.snapToGrid === true, ocr: input.ocr !== false,
+    adapters:require('../packages/ir2-core/design-adapters').validate(input.adapters) };
+}
+
+async function extract(page, source, sourcePlatform, { thumbnail = true, preprocess }) {
   await page.route('**/*', route => route.abort('blockedbyclient'));
   await page.setContent(`<!DOCTYPE html><meta http-equiv="Content-Security-Policy"
-    content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'">
+    content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'">
     <body style="margin:0!important;padding:0!important;overflow:hidden!important">`);
   const size = await page.evaluate(mount, source);
   await page.setViewportSize(size);
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(Array.from(document.querySelectorAll('svg image'), async el => {
+      const image = new Image();
+      image.src = el.href.baseVal;
+      await image.decode();
+    }));
+  });
   const options = { type: 'png', omitBackground: true, animations: 'disabled' };
-  const baseline = await page.screenshot(options);
+  // The compositor may still be presenting the previous viewport even after fonts.ready.
+  // Require consecutive identical captures, including alpha, before caching a baseline.
+  let baseline;
+  for(let attempt=0;attempt<5;attempt++){
+    await require('node:timers/promises').setTimeout(50);
+    const frame=await page.screenshot(options);
+    if(baseline && baseline.equals(frame))break;
+    requireThat(attempt<4,'SVG 原图仍在变化，请检查字体与图片加载');
+    baseline=frame;
+  }
   const scale = Math.min(1, 360 / size.width, 240 / size.height);
   let preview = baseline;
-  if (scale < 1) {
+  if (thumbnail && scale < 1) {
     await page.evaluate(scale => {
       document.body.style.transformOrigin = '0 0';
       document.body.style.transform = 'scale(' + scale + ')';
@@ -140,56 +197,155 @@ async function render(browser, source) {
   }
   // Only the trusted project extractor runs. It mutates use elements, hence
   // capture the original image first.
-  const runtime = ['utils', 'style-parser', 'l1-extractor', 'layout-normalizer', 'layout-infer']
+  const runtime = ['utils', 'style-parser', 'l1-extractor', 'layout-normalizer', 'layout-infer', 'vlm-bridge']
     .map(file => fs.readFileSync(path.join(__dirname, '../packages/ir2-core', file + '.js'), 'utf8')).join('\n;');
   await page.evaluate(runtime + '\n;void 0;');
-  const ir = await page.evaluate(sourcePlatform => {
-    const scene = window.IR2.L1Extractor.extractL1Scene(document.body.firstElementChild);
-    const doc = window.IR2.LayoutInfer.buildIR2Document(scene, { sourcePlatform });
-    // The layout pass folds a full-size box into its artboard. For a single
-    // shape retain the real artboard as well so the layer can still be bound.
-    if (scene.flatNodes.length === 1 && doc.root.id !== 'root_canvas' && !doc.root.children?.length) {
-      const { root } = window.IR2.LayoutInfer.buildIR2Document({ ...scene, flatNodes: [] }, { sourcePlatform });
-      root.children = [doc.root];
-      doc.root = root;
-      doc.componentContract = window.IR2.LayoutNormalizer.annotateComponentContracts(doc, {});
+  const passes = preprocessOptions(preprocess);
+  const adapters = require('../packages/ir2-core/design-adapters');
+  const layers = passes.adapters.some(r=>r.match.attribute) ? await page.evaluate(adapters.layerMatches, passes.adapters) : [];
+  const ir = await page.evaluate(({ sourcePlatform, passes }) => {
+    const svg = document.body.firstElementChild;
+    if (passes.stripComments) {
+      const walker = document.createTreeWalker(svg, NodeFilter.SHOW_COMMENT);
+      const comments = [];
+      while (walker.nextNode()) comments.push(walker.currentNode);
+      comments.forEach(node => node.remove());
     }
-    doc.meta.viewport.devicePixelRatio = 1;
-    return doc;
-  }, /master_svg|mastergo/i.test(source) ? 'mastergo' : /figma/i.test(source) ? 'figma' : 'svg');
+    const scene = window.IR2.L1Extractor.extractL1Scene(svg);
+    return window.IR2.LayoutInfer.buildIR2Document(scene, { sourcePlatform, snapToGrid: passes.snapToGrid });
+  }, { sourcePlatform, passes });
+  adapters.annotate(ir,passes.adapters,sourcePlatform,layers);
+  if (passes.ocr) await annotateOutlines(page, ir);
   return { ir, baseline, preview };
 }
 
-async function captureSvg({ svg, name, platform }, blobs) {
-  const { source, nodes } = validateSvg(svg);
-  requireThat(nodes <= 5000, 'IR 转换最多支持 5000 个展开后的 SVG 节点，请拆分设计后重试');
-  requireThat(platform === 'web' || platform === 'arkui', '请选择 Web 或 ArkUI 项目');
-  requireThat(name === undefined || typeof name === 'string', '请提供 SVG 名称');
-  name = name?.trim() || '粘贴的 SVG';
-  requireThat(name.length <= 255, 'SVG 名称过长');
+// OCR suggestions are never promoted to original text. The original glyph
+// asset, box and image are still the source of truth, even on machines with OCR.
+async function annotateOutlines(page, ir) {
+  const targets = new Map();
+  const overlays = new Set(ir.meta?.occluded?.map(row => row.coveredBy));
+  const foreground = new Set();
+  function visit(node, inOverlay = false) {
+    inOverlay ||= overlays.has(node.id);
+    if (node?.meta?.needsOcr) {
+      targets.set(node.id, node);
+      if (inOverlay) foreground.add(node.id);
+    }
+    node?.children?.forEach(child => visit(child, inOverlay));
+  }
+  visit(ir.root);
+  if (!targets.size) return;
+  // Keep the raster and inference budget bounded even on very large artboards.
+  // Spread samples across the document instead of abandoning the entire page.
+  const eligible = [...targets.values()].filter(n => {
+    const b = n.layout?.boundingBox;
+    return n.text?.fallbackGlyphAssetId && b?.width > 0 && b.height > 0 &&
+      b.width / Math.max(8, b.height) <= 80;
+  });
+  const count = Math.min(64, eligible.length);
+  if (!count) return;
+  const priority = eligible.filter(n => foreground.has(n.id)).slice(0, Math.floor(count/2));
+  const rest = eligible.filter(n => !priority.includes(n));
+  const remaining = count - priority.length;
+  const selected = priority.concat(Array.from({length:remaining}, (_,i) =>
+    rest[Math.floor(i * (rest.length - 1) / Math.max(1, remaining - 1))]));
+  const assets = Object.fromEntries(selected.map(n => {
+    const id = n.text.fallbackGlyphAssetId;
+    return [id, ir.assets[id]];
+  }));
+  const crops = await page.evaluate(doc => window.IR2.VlmBridge.renderOcrGlyphCrops(doc), {
+    root:{children:selected.map(({id,type,meta,text,layout})=>({id,type,meta,text,layout}))}, assets
+  });
+  if (!crops.length) return;
+  const { recognizeGlyphCrops } = require('../packages/ir2-core/local-ocr');
+  const unique = new Map();
+  for (const crop of crops) {
+    if (!unique.has(crop.pngBase64)) unique.set(crop.pngBase64, crop);
+  }
+  const { texts, engine } = await recognizeGlyphCrops([...unique.values()], { singleLine:true });
+  for (const { id, pngBase64 } of crops) {
+    const candidate = texts[unique.get(pngBase64).id];
+    // Symbol-only guesses are indistinguishable from icons and decoration.
+    // Keep the outline asset and request confirmation instead of suggesting text.
+    if (!candidate || !/[\p{L}\p{N}]/u.test(candidate)) continue;
+    const node = targets.get(id);
+    if (!node) continue;
+    node.meta.ocr = {
+      source: engine, version: 'local-ocr/2', confidence: 'unverified', requiresConfirmation: true,
+      ...(/[0-9０-９%％¥￥$€]/u.test(candidate) ? { sensitive: true } : { candidate })
+    };
+  }
+}
+
+// Cache only immutable derived bytes, never project references or mutable IR.
+// Content-addressed manifests are written anew to the requesting project.
+const renders = new Map();
+let idle;
+function expireRenders() {
+  if (idle) return idle.refresh();
+  idle = setTimeout(() => {
+    renders.clear();
+    cacheBytes = 0;
+    idle = undefined;
+  }, 10 * 60 * 1000);
+  idle.unref();
+}
+let cacheBytes = 0;
+const CACHE_BYTES = 24 * 1024 * 1024;
+async function captureOnce(svg, source, preprocess) {
+  const key = hash(svg) + ':' + JSON.stringify(preprocessOptions(preprocess));
+  const hit = renders.get(key);
+  if (hit) {
+    renders.delete(key);
+    renders.set(key, hit);
+    expireRenders();
+    return { ...hit, ir: JSON.parse(hit.document), cacheHit: true };
+  }
   const { chromium } = require('playwright-core');
   const { launchBrowser } = require('../packages/verifier/playwright-collector');
-  const { validateIR2 } = require('../packages/ir2-core/validator');
-  const { emitCompactBlueprint, emitAgentHandoff } = require('../packages/emitters/handoff-emitter');
-  const { emitHtmlDocument } = require('../packages/emitters/html-emitter');
-  const { emitArkUI } = require('../packages/emitters/arkui-emitter');
   const browser = await launchBrowser(chromium);
-  let timer, result;
+  let timer;
   try {
-    result = await Promise.race([render(browser, source), new Promise((_, reject) => {
+    const result = await Promise.race([renderValidated(browser, source, { preprocess }), new Promise((_, reject) => {
       timer = setTimeout(() => reject(new Error('SVG 渲染超时，请简化图层后重试')), 20000);
     })]);
+    const { ir, preview, baseline } = result;
+    const document = JSON.stringify(ir);
+    const size = Buffer.byteLength(document) + preview.length + baseline.length;
+    if (size <= CACHE_BYTES && !renders.has(key)) {
+      while (renders.size >= 16 || cacheBytes + size > CACHE_BYTES) {
+        const oldest = renders.keys().next().value;
+        cacheBytes -= renders.get(oldest).size;
+        renders.delete(oldest);
+      }
+      renders.set(key, { size, document, preview, baseline });
+      cacheBytes += size;
+      expireRenders();
+    }
+    return { ...result, cacheHit: false };
   } finally {
     clearTimeout(timer);
     await browser.close();
   }
-  const { ir, baseline, preview } = result;
+}
+
+async function captureSvg({ svg, name, platform, design = {} }, blobs) {
+  const source = validatedSource(svg);
+  requireThat(platform === 'web' || platform === 'arkui', '请选择 Web 或 ArkUI 项目');
+  requireThat(name === undefined || typeof name === 'string', '请提供 SVG 名称');
+  name = name?.trim() || '粘贴的 SVG';
+  requireThat(name.length <= 255, 'SVG 名称过长');
+  const { validateIR2 } = require('../packages/ir2-core/validator');
+  const { emitCompactBlueprint, emitAgentHandoff } = require('../packages/emitters/handoff-emitter');
+  const { emitHtmlDocument } = require('../packages/emitters/html-emitter');
+  const { emitArkUI } = require('../packages/emitters/arkui-emitter');
+  const { ir, baseline, preview, cacheHit } = await captureOnce(svg, source, design.preprocess);
   const report = validateIR2(ir);
   requireThat(report.valid && ir.root?.id, '无法生成有效 IR2，请检查 SVG 图层。' + report.errors.slice(0, 2).join(' '));
   const opts = { viewportWidth: ir.meta.viewport.width, scalePct: 100, scaleMode: 'proportional', textPolicy: 'auto' };
   const lang = platform === 'arkui' ? 'arkui' : 'html';
   const code = lang === 'arkui' ? emitArkUI(ir, opts) : emitHtmlDocument(ir, opts);
-  const blueprint = emitCompactBlueprint(ir);
+  const blueprint = emitCompactBlueprint(ir, design.compression);
   const handoff = emitAgentHandoff(ir, opts);
   const assets = Object.entries(ir.assets).filter(([, asset]) => asset.kind === 'svg')
     .map(([id, asset]) => ({ name: id + '.svg', ref: blobs.put('image/svg+xml', Buffer.from(asset.content)) }));
@@ -198,6 +354,7 @@ async function captureSvg({ svg, name, platform }, blobs) {
     viewport: ir.meta.viewport, componentContract: ir.componentContract || { props: [], callbacks: [] },
     files: {
       svg: blobs.put('image/svg+xml', Buffer.from(svg)), ir: blobs.put('ir2/document', ir),
+      summary: blobs.put('design/summary', require('../packages/ir2-core/design-context').summary(ir, design)),
       blueprint: blobs.put('ir2/blueprint', blueprint), baseline: blobs.put('image/png', baseline),
       preview: blobs.put('image/png', preview), handoff: blobs.put('text/markdown', Buffer.from(handoff)),
       code: { [lang]: blobs.put('code/' + lang, Buffer.from(code)) }, assets
@@ -208,7 +365,7 @@ async function captureSvg({ svg, name, platform }, blobs) {
       { check: 'component-runtime', status: 'NOT_RUN' }
     ]
   };
-  return { ref: blobs.put('ui-forge/component', manifest), manifest, rootId: ir.root.id };
+  return { ref: blobs.put('ui-forge/component', manifest), manifest, rootId: ir.root.id, cacheHit };
 }
 
-module.exports = { captureSvg, validateSvg };
+module.exports = { captureSvg, validateSvg, renderDesign };

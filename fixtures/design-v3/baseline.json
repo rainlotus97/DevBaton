@@ -1,0 +1,116 @@
+{
+  "schema": "design/3",
+  "browser": "159.0.8154.59",
+  "platform": "darwin",
+  "note": "Estimated tokens use the same heuristic on minified JSON. No provider usage is implied.",
+  "fixtures": [
+    {
+      "file": "collapsible-settings.svg",
+      "referenceHtml": {
+        "geometry": 100,
+        "pixelMatch": 0.9486,
+        "adaptive": true,
+        "stress": true,
+        "states": true,
+        "driftIds": []
+      },
+      "svgSha256": "745b8b5b7e79a27e4d477db909d60abdbc12d00b1f359fbc593612bc32721975",
+      "irSha256": "e46a2d39c8f138c1ea6ed8f3b2199e808ccdf1e4428ce74fbe81776c2f192c63",
+      "pngSha256": "273c876a012a6f078c628ecad0b92ada8d26995c71cac51cdc4091bf2674267e",
+      "svgBytes": 2861,
+      "irBytes": 15579,
+      "blueprintBytes": 6565,
+      "summaryBytes": 614,
+      "blueprintEstimate": 2673,
+      "summaryEstimate": 275,
+      "componentEstimate": 2449,
+      "firstComponentPageEstimate": 1500,
+      "paginated": true
+    },
+    {
+      "file": "horizontal-status-bar.svg",
+      "referenceHtml": {
+        "geometry": 100,
+        "pixelMatch": 0.9684,
+        "adaptive": true,
+        "stress": true,
+        "states": true,
+        "driftIds": []
+      },
+      "svgSha256": "c978575a60ed6f468448b7e743aaacc36c97eb7ec89b0deca4ff200bb9959121",
+      "irSha256": "cb2ee7d445ab8d2f172add437a5b7bb599fa87279310da3366a53c9fbd562f1c",
+      "pngSha256": "3e0d7ef1e80507dec51cec986668468afd30574252e0d7176bb2581f8c6aeb6c",
+      "svgBytes": 4161,
+      "irBytes": 16177,
+      "blueprintBytes": 6103,
+      "summaryBytes": 422,
+      "blueprintEstimate": 2494,
+      "summaryEstimate": 190,
+      "componentEstimate": 2426,
+      "firstComponentPageEstimate": 1500,
+      "paginated": true
+    },
+    {
+      "file": "responsive-dashboard.svg",
+      "referenceHtml": {
+        "geometry": 100,
+        "pixelMatch": 0.8267,
+        "adaptive": true,
+        "stress": true,
+        "states": true,
+        "driftIds": []
+      },
+      "svgSha256": "c8101ced68cb803456b40b360b6acb71146dc3b64f466331bd4d6aa81081489d",
+      "irSha256": "1bf11370db6779c9c95d8a5a8aace900d0e1df082cbea5f05f6abd667071d60b",
+      "pngSha256": "1b93a0e9933be19b32c846b10d8828a6c2371f9ec7339c9384c4d4ebc7a16719",
+      "svgBytes": 3237,
+      "irBytes": 17400,
+      "blueprintBytes": 7488,
+      "summaryBytes": 520,
+      "blueprintEstimate": 3084,
+      "summaryEstimate": 235,
+      "componentEstimate": 3179,
+      "firstComponentPageEstimate": 1500,
+      "paginated": true
+    },
+    {
+      "file": "ship-card.svg",
+      "referenceHtml": {
+        "geometry": 100,
+        "pixelMatch": 0.9407,
+        "adaptive": true,
+        "stress": true,
+        "states": true,
+        "driftIds": []
+      },
+      "svgSha256": "66cc1f9e6d46cb3dfc87c55a7b37fcbc04ca4384e00fb921bb59aca6ec29406f",
+      "irSha256": "9643f339a5fded9010e2aa67b72f5aee38b0a1bc90111e23fc7379a510d130fd",
+      "pngSha256": "247df46c6d841f96bce4f6d175450cd863787dbfe02c4203cf77320b3af7e4ba",
+      "svgBytes": 5446,
+      "irBytes": 27811,
+      "blueprintBytes": 8845,
+      "summaryBytes": 471,
+      "blueprintEstimate": 3592,
+      "summaryEstimate": 210,
+      "componentEstimate": 3573,
+      "firstComponentPageEstimate": 1500,
+      "paginated": true
+    }
+  ],
+  "labels": {
+    "synthetic": 30,
+    "text": [
+      37,
+      37
+    ],
+    "controls": [
+      5,
+      5
+    ],
+    "semantics": [
+      6,
+      6
+    ],
+    "issues": []
+  }
+}

@@ -65,7 +65,8 @@
             : '原生精确';
         texts.push({
           id: node.id,
-          content: node.text.content,
+          content: typeof node.text === 'string' ? node.text : node.text.content,
+          ...(node.text.spans ? { spans: node.text.spans } : {}),
           x: round(bb.x, 1),
           y: round(bb.y, 1),
           w: round(bb.width, 1),
@@ -219,13 +220,24 @@
    * Generate a token-optimized IR2-Lite Component Blueprint (JSON) that strips
    * redundant boundingBoxes and folds repeated subtrees for minimal AI context usage.
    */
-  function emitCompactBlueprint(irDoc) {
+  // A structural signature only says which nodes can share a template.
+  // Preserve every divergent leaf, including deletions and state=false.
+  function changes(template, row, path = [], out = []) {
+    if (template === row) return out;
+    if (template && row && typeof template === 'object' && typeof row === 'object' &&
+        Array.isArray(template) === Array.isArray(row)) {
+      for (const key of new Set([...Object.keys(template), ...Object.keys(row)])) {
+        changes(template[key], row[key], [...path, key], out);
+      }
+    } else {
+      out.push(row === undefined ? [path] : [path, row]);
+    }
+    return out;
+  }
+
+  function emitCompactBlueprint(irDoc, { foldRepeaters = true, project = value => value } = {}) {
     function pruneNode(node) {
       if (!node) return null;
-      // Fold non-template repeater duplicates to save tokens
-      if (node.meta?.repeaterIndex !== undefined && node.meta.repeaterIndex > 0) {
-        return null;
-      }
       const L = node.layout || {};
       const out = {
         id: node.id,
@@ -233,6 +245,13 @@
         trust: node.meta?.trustLevel || 'normalized_flow'
       };
       if (node.name) out.name = node.name;
+      if (node.meta?.interactive) out.interactive = node.meta.interactive;
+      if (node.meta?.ocr) out.ocr = node.meta.ocr;
+      for (const key of ['state', 'selected', 'checked', 'disabled', 'visible', 'status', 'active']) {
+        const value = node[key] ?? node.meta?.[key];
+        if (value !== undefined) out[key] = value;
+      }
+      if (node.style?.opacity !== undefined) out.opacity = node.style.opacity;
       if (L.padding) out.padding = L.padding;
       if (L.gap) out.gap = L.gap;
       if (L.alignItems) out.alignItems = L.alignItems;
@@ -243,7 +262,8 @@
       if (node.style?.border) out.border = node.style.border;
       if (node.type === 'Text' && node.text) {
         out.text = {
-          content: node.text.content,
+          content: typeof node.text === 'string' ? node.text : node.text.content,
+          ...(node.text.spans ? { spans: node.text.spans } : {}),
           fontSize: node.text.style?.fontSize,
           lineHeight: node.text.style?.lineHeight?.value,
           fontWeight: node.text.style?.fontWeight,
@@ -266,10 +286,19 @@
       }
       if (node.meta?.repeater) out.repeater = node.meta.repeater;
       if (Array.isArray(node.children) && node.children.length > 0) {
-        const kids = node.children.map(pruneNode).filter(Boolean);
+        const kids = [];
+        const templateId = node.meta?.repeater?.templateNodeId;
+        const template = foldRepeaters && templateId && node.children.find(c => c.id === templateId);
+        const base = template && pruneNode(template);
+        node.children.forEach((child, index) => {
+          if (child === template) kids.push(base);
+          else if (base && child.meta?.repeaterIndex > 0 && child.meta.repeaterTemplateId === templateId) {
+            (out.variants ||= []).push({ index, id: child.id, changes: changes(base, pruneNode(child)) });
+          } else kids.push(pruneNode(child));
+        });
         if (kids.length) out.children = kids;
       }
-      return out;
+      return project(out, node);
     }
 
     return {
@@ -309,18 +338,18 @@
       '',
       '## 2. 纯组件化与解耦硬性规范',
       `- **禁止绑定具体业务页面**：将当前设计实现为独立可复用组件（当前契约已提取 ${propsCount} 个入参 Props、${cbCount} 个交互回调 Callbacks）。`,
-      '- **数据驱动 + 回调上抛**：所有动态文本、数值、状态、列表项（尤其是标有 `repeater` 的同构行/网格）必须通过 `props` 循环渲染；所有点击/切换/筛选交互通过 `onXxx` 回调传出，并提供一份默认 Mock Props 以便独立预览与单测。',
+      '- **数据驱动 + 回调上抛**：所有动态文本、数值、状态、列表项（尤其是标有 `repeater` 的同构行/网格）必须通过 `props` 循环渲染。按 variants 的 index 插入模板副本，changes 为 [属性路径数组,新值]，省略新值表示删除。所有点击/切换/筛选交互通过 `onXxx` 回调传出，并提供一份默认 Mock Props 以便独立预览与单测。',
       '- **空值与超长文本兜底**：对关键数值设置缺省展示（如 `--`）与合理的弹性空间（单行数值不截断、长标题支持安全换行或省略）。',
       '',
       '## 3. 跨端布局与图表规范（目标端：' + targetPlatform + '）',
       `- **基准尺寸与等比/流体自适应**：设计基准画布为 \`${vp.width}x${vp.height}\`。外层宽高变化时，优先使用 Flex/Grid 弹性布局与 \`Repeater\`；卡片/仪表盘容器支持等比缩放（\`componentScale\`）防止内部撑破。`,
       '- **布局优先级（严禁滥用绝对定位）**：一律优先使用 `Row` / `Column` / `Grid` + 居中对齐（`alignItems: center`）+ `padding`/`gap`；Web/Flutter/Compose 禁止用 `position: absolute` 堆砌普通行；鸿蒙 ArkUI 允许仅在真实叠层处使用原生 `Stack`。',
-      '- **Canvas / 图表区域**：任何 `type: "Canvas"`（含 `chartMeta`）的节点均代表动态数据图表，必须对照 `ground-truth.png` 与 `chartMeta`（`chartKind`、`seriesColors`、`axisLabels`）使用原生 Canvas / ECharts / 图表组件实现可交互图表，禁止照搬静态矩形或路径。',
+      '- **Canvas / 图表区域**：`chartMeta` 只提供线索。核对原稿与需求后区分装饰、图表、仪表盘、拓扑、设备图和交互。确认动态内容后用两组数据验证变化。',
       '',
       '## 4. 四步执行与自检清单',
       '1. 读取 `ground-truth.png` + `blueprint-ir2-lite.json`（确认布局结构、`tokens` 与 `componentContract`）。',
       '2. 声明组件 `Props` 与 `Callbacks` 类型接口（含默认 Mock 数据）。',
-      '3. 使用 `Flex`/`Grid` 实现骨架，直接引用 `assets/*.svg` 图标，用循环实现 `Repeater`，用图表组件实现 `Canvas`。',
+      '3. 使用 `Flex`/`Grid` 实现骨架，直接引用 `assets/*.svg` 图标，用循环实现 `Repeater`，按已确认意图实现 `Canvas`。',
       '4. 对照 `ground-truth.png` 验收：字号/行高/字重一致、上下左右对称留白一致、圆角/背景/边框无遗漏、缩放不变形。'
     ].join('\n');
   }

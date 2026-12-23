@@ -18,7 +18,7 @@ function dispatchInfo(config, tasks, checks) {
     const online = desktopStatus(spec);
     const policy = config.modelRoles?.[role];
     const primary = {developer:config.defaultAgent,qa:config.qaAgent,review:config.reviewAgent}[role];
-    rows.push({role, name, type:online !== null ? 'desktop' : spec.provider ? 'cli' : 'custom',
+    rows.push({role, name, type:online !== null ? 'desktop' : spec.provider==='pi' ? 'embedded' : spec.provider ? 'cli' : 'custom',
       ...(online !== null && {offline:!online}), ...(spec.provider && {provider:spec.provider,
         model:name === primary && policy ? policy.model : spec.model || ''})});
   }

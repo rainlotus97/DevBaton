@@ -1,12 +1,13 @@
+import {usagePanel} from './usage.js';
+import {standardsPanel} from './standards.js';
+import { onboardingPanel } from './onboarding.js';
+import { storagePanel } from './storage.js';
 import { sections, enableImport } from './sections.js';
 import { modelCenter } from './model-center.js';
 import { handoffCenter } from './handoff-ui.js';
 import { createWorkflowClient } from './ui/api.js';
 import { createStore } from './ui/store.js';
-import { createHomeView } from './ui/home-view.js';
-import { createPlanView } from './ui/plan-view.js';
-import { createTestsView } from './ui/tests-view.js';
-import { createArchiveView } from './ui/archive-view.js';
+import { createHomeView, createPlanView, createTestsView, createArchiveView } from '../../web/src/index.tsx';
 import { t, bi, formatStamp, labelProgress } from './ui/i18n.js';
 import sample from '../examples/ui-cases.json';
 
@@ -15,7 +16,13 @@ const commands = [
   ['task', '新建任务', 'New task · UI, bug, technical change'],
   ['brief', '需求规划', 'Plan from a brief'], ['tasks', '任务记录', 'Task history'], ['assets', '设计资源', 'Design assets'],
   ['workflow', '项目交付', 'Project delivery'], ['status', '交付状态', 'Progress'],
-  ['test', '功能黑盒测试', 'Black-box tests'], ['testui', '导出 UI 测试', 'Export UI tests'],
+  ['test', '测试中心', 'Test center'],
+  ['verify', '跨平台功能验收', 'Select platform and verify evidence'],
+  ['web', 'Web 页面与组件验收', 'Browser and component tests'],
+  ['board', '鸿蒙设备验收', 'OpenHarmony and HarmonyOS'],
+  ['mobile', '移动端验收', 'Android and iOS'],
+  ['qt', 'Qt 桌面验收', 'Qt Widgets and QML'],
+  ['testui', '导出 UI 测试', 'Export UI tests'],
   ['review', '评审', 'Review'], ['pr', '合并请求', 'Pull requests'], ['read', '读取交接', 'Read handoff'],
   ['settings', '目录绑定', 'Folder bindings'], ['plan', '任务编排', 'Plan tasks and assign agents'], ['help', '命令帮助', 'Command guide']
 ];
@@ -25,7 +32,7 @@ async function request(path, data) {
   const res = await fetch(path, {
     method: 'POST',
     headers: { 'X-UIForge-Inbox': '1', 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(['/storage','/onboarding'].includes(path) ? 120000 : data?.catalog ? 35000 : 15000),
     body: JSON.stringify(data)
   });
   const body = await res.json();
@@ -33,16 +40,28 @@ async function request(path, data) {
   return body;
 }
 
-export function workbench({ $, element, mac, standalone, initial, call, tasks, refresh, go, choose, projects, forget, activeProject, reloadDesigns }) {
+export function workbench({ $, element, mac, standalone, initial, call, tasks, refresh, refreshProjects, go, choose, projects, forget, activeProject, reloadDesigns }) {
   const list = $('projectList');
   const pages = sections({ $, element, request, refresh, choose, forget });
   if (standalone) enableImport({ $, request, active: activeProject, reload: reloadDesigns });
 
   const store = createStore();
   const wf = createWorkflowClient({ standalone, call });
+  if(standalone){
+    window.addEventListener('devbaton-models-saved',e=>wf.clearCache(e.detail.projectId));
+    window.addEventListener('storage',e=>{
+      const prefix='devbaton.models.';
+      if(e.key?.startsWith(prefix))window.dispatchEvent(new CustomEvent('devbaton-models-saved',
+        {detail:{projectId:e.key.slice(prefix.length)}}));
+    });
+  }
 
   let selected;
+  if(standalone)standardsPanel({$,wf,active:()=>selected});
+  if(standalone)onboardingPanel({$,element,request,create:pages.create,active:()=>selected});
   let openModels = new URLSearchParams(location.search).get('models') === '1';
+  const storage = standalone && storagePanel({$,element,request});
+  const usage = standalone && usagePanel({$,wf});
   const models = standalone && modelCenter({ $, element, request });
   const handoffs = standalone && handoffCenter({ $, element, request, refresh });
 
@@ -54,7 +73,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     openModels: openModelsModal,
     openBindings: openBindingsModal
   });
-  const planView = createPlanView({ $, element, call, wf, go, store, tasks });
+  const planView = createPlanView({ $, element, call, wf, go, store, tasks, openModels:standalone ? openModelsModal : undefined });
   const testsView = createTestsView({ $, element, call, wf, go, store });
   const archiveView = createArchiveView({ $, element, call, wf, go, store });
 
@@ -66,6 +85,13 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     const query = $('searchProjects').value.trim().toLowerCase();
     const rows = available();
     list.replaceChildren();
+    const empty=!rows.length;
+    $('firstPick').classList.toggle('no-projects',empty);
+    for(const [tag,key] of [['h1',empty?'project.start':'project.pickTitle'],['p',empty?'project.startHint':'project.pickHint']]){
+      const item=$('firstPick').querySelector(tag);
+      item.dataset.i18n=key;
+      item.textContent=t(key);
+    }
     $('searchProjects').hidden = rows.length < 6;
     for (const p of rows) {
       if ((p.label + ' ' + p.id).toLowerCase().indexOf(query) < 0) continue;
@@ -79,18 +105,34 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
       const remove = element('button', t('common.delete'), 'removeProject');
       remove.setAttribute('aria-label', bi('删除项目 ', 'Remove ') + p.label);
       remove.onclick = () => pages.remove(p);
-      row.append(link, remove);
+      row.append(link);
+      if(!p.preview||p.profile==='inbox')row.append(remove);
       list.append(row);
     }
     $('emptyResults').hidden = !!list.childElementCount || !rows.length;
   }
 
   $('searchProjects').oninput = picker;
+  const reloadProjects=$('refreshProjects');
+  reloadProjects.textContent=bi('刷新项目','Refresh projects');
+  reloadProjects.onclick=async()=>{
+    if(reloadProjects.disabled)return;
+    reloadProjects.disabled=true;
+    reloadProjects.textContent=bi('刷新中…','Refreshing…');
+    try {
+      await refreshProjects();
+      if($('pickProject').open||!$('firstPick').hidden)picker();
+      reloadProjects.textContent=bi('刷新项目','Refresh projects');
+    } catch {
+      reloadProjects.textContent=bi('刷新失败，重试','Refresh failed. Retry');
+    } finally {reloadProjects.disabled=false;}
+  };
   $('switchProject').onclick = () => {
     $('searchProjects').value = '';
     picker();
     $('switchList').append($('pickerPanel'));
     $('pickProject').showModal();
+    void reloadProjects.onclick();
     if (!$('searchProjects').hidden) $('searchProjects').focus();
   };
   $('pickProject').onclose = () => {
@@ -146,7 +188,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('boardPlan').hidden = !standalone;
     $('boardPlan').onclick = () => { $('projectBoard').close(); go('plan', project.id); };
     $('boardRuns').hidden = project.profile === 'inbox';
-    if (!$('boardRuns').hidden) $('boardRuns').href = '/workflows/' + encodeURIComponent(project.id) + '/';
+    if (!$('boardRuns').hidden) $('boardRuns').href = '/?view=plan&projectId=' + encodeURIComponent(project.id);
     else $('boardRuns').removeAttribute('href');
 
     if (!$('projectBoard').open) $('projectBoard').showModal();
@@ -185,18 +227,30 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   $('projectBoard').onclose = () => { if (!$('projectBoard').open) active = null; };
 
   function directory(view, project) {
+    if(selected?.id!==project?.id){
+      wf.clearCache();
+      store.nextEpoch();
+      $('projectBoard').close();
+    }
     selected = project;
     store.setProject(project);
     store.state.view = view || 'home';
-    planView.stopPoll();
+    if (view !== 'plan' || !project?.online) planView.stopPoll();
 
     if (models) models(project);
+    if (usage) usage(project);
     if (handoffs) handoffs(project);
     if (models && openModels && project && !$('modelsOpen').hidden) {
       openModels = false;
       $('modelsOpen').click();
     }
 
+    if(storage)storage(project);
+    $('setupOpen').hidden=!standalone;
+    $('standardsOpen').hidden=$('setupOpen').hidden||!project?.online||project.profile==='inbox';
+    $('setupLabel').textContent=document.documentElement.lang==='en'?'Setup':'安装与接入';
+    $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));
+    $('newProjectEntry').hidden=!standalone||!project;
     const ready = !!project?.online, first = !project;
     const showingHome = !first && (view === 'home' || !ready);
     const showingPlan = !first && ready && view === 'plan';
@@ -209,6 +263,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('testsPage').hidden = !showingTests;
     $('archivePage').hidden = !showingArchive;
     $('firstPick').hidden = !first;
+    document.body.classList.toggle('picking-project',first);
     $('welcome').hidden = true;
     $('switchProject').hidden = first;
     $('projectName').textContent = project?.label || '';
@@ -220,7 +275,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('routeTitle').textContent = t('assets.title');
     const showStudio = showingAssets && project.profile !== 'inbox';
     $('openStudio').hidden = !showStudio;
-    if (showStudio) $('openStudio').href = '/workflows/' + encodeURIComponent(project.id) + '/?view=workbench';
+    if (showStudio) $('openStudio').href = '/workflows/' + encodeURIComponent(project.id) + '/studio/';
 
     for (const [key, screen] of Object.entries({
       home: 'home',
@@ -268,7 +323,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     const q = $('commandSearch').value.trim().toLowerCase().replace(/^\$?devbaton\s*/, '').replace(/^--?/, '');
     const matches = commands.filter(item => item.join(' ').toLowerCase().includes(q));
     $('commandRows').replaceChildren(...matches.map(([id, cn, en]) => {
-      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'test', 'assets', 'read', 'help'].includes(id) ? '-' : ' -') + id;
+      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'test', 'assets', 'read', 'help', 'verify', 'web', 'board', 'mobile', 'qt'].includes(id) ? '-' : ' -') + id;
       const button = element('button', '');
       button.append(element('code', cmd), element('span', cn), element('small', en));
       button.onclick = async () => {
@@ -304,8 +359,12 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
 
   return {
     directory,
+    invalidate:id=>wf.clearCache(id),
     board,
     deepLink() {
+      if(initial.get('setup')==='1'&&!$('setupOpen').hidden)$('setupOpen').click();
+      if (initial.get('view') === 'new-project') pages.create();
+      if (initial.get('view') === 'storage' && !$('storageOpen').hidden) $('storageOpen').click();
       if (initial.get('view') === 'help') $('helpEntry').click();
       if (initial.get('view') === 'testui') {
         try {
@@ -338,9 +397,38 @@ function initExport($) {
     output = null;
     $('generate').disabled = false;
     $('exportSummary').textContent = '';
+    previewCases();
     for (const key of ['copyTests', 'downloadTests', 'exportCode']) $(key).hidden = true;
   }
-  $('testKit').onclick = () => $('uiKit').showModal();
+  function previewCases(){
+    const content=$('caseInput').value.trim();
+    const list=$('exportCases');
+    list.replaceChildren();
+    let rows;
+    try{
+      const data=content?JSON.parse(content):[];
+      rows=Array.isArray(data)?data:data?.cases;
+      if(!Array.isArray(rows))throw Error();
+    }catch{
+      $('exportCount').textContent=bi('格式有误，请展开高级编辑','Invalid format. Check the advanced editor.');
+      return;
+    }
+    $('exportCount').textContent=bi(rows.length+' 条用例',rows.length+' cases');
+    if(!rows.length)list.textContent=bi('可从测试中心带入草案用例，或载入模板查看示例。','Choose draft cases in Test center or load a sample.');
+    for(const item of rows.slice(0,30)){
+      const row=document.createElement('div');
+      const title=document.createElement('strong');
+      title.textContent=String(item?.title||item?.id||'—')+' · '+(item?.steps?.length||0)+bi(' 步',' steps');
+      row.append(title,document.createTextNode(String(item?.expected||'')));
+      list.append(row);
+    }
+    if(rows.length>30)list.append(bi('仅预览前 30 条，导出包含全部用例。','Showing 30. All cases will be exported.'));
+  }
+  $('testKit').onclick = () => {
+    $('caseEditor').open=false;
+    previewCases();
+    $('uiKit').showModal();
+  };
   $('caseInput').placeholder = bi('粘贴用例 JSON 或打开文件', 'Paste case JSON or open a file');
   $('caseInput').oninput = reset;
   $('restoreExample').onclick = () => { $('caseInput').value = example(); reset(); };
@@ -353,7 +441,7 @@ function initExport($) {
     const v = version;
     try {
       const text = await file.text();
-      if (version === v) $('caseInput').value = text;
+      if (version === v) { $('caseInput').value = text; previewCases(); }
     } catch { if (version === v) $('exportSummary').textContent = bi('无法读取文件', 'Failed to read file'); }
   };
   const formats = document.querySelectorAll('[data-format]');
@@ -368,7 +456,10 @@ function initExport($) {
     const v = version;
     $('generate').disabled = true;
     try {
-      const input = JSON.parse($('caseInput').value);
+      if (!$('caseInput').value.trim()) throw Error(bi('请先带入用例或载入模板。','Open cases or load the example first.'));
+      let input;
+      try { input=JSON.parse($('caseInput').value); }
+      catch { throw Error(bi('用例格式有误，请检查文件或展开高级编辑。','Invalid case file. Check the advanced editor.')); }
       if (input?.version !== undefined && !['devbaton/ui-cases/v1', 'uiforge/page-cases/v1'].includes(input.version))
         throw Error(bi('无法识别用例版本', 'Unrecognized case version'));
       const result = await request('/export-ui', { target, cases: Array.isArray(input) ? input : input.cases });

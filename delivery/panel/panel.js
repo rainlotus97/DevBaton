@@ -645,6 +645,19 @@ function prStatus(run) {
   return section;
 }
 
+function candidateFrame(address,sha,run) {
+  const target=new URL(address);
+  if(target.protocol!=='http:'||target.hostname!=='127.0.0.1'||!target.port||
+      target.origin===location.origin||target.username||target.password||(sha&&sha!==run.candidateSha))
+    throw Error('预览地址或候选版本不匹配');
+  const frame=traceId(node('iframe'),'preview.candidate');
+  frame.title='候选应用';
+  frame.referrerPolicy='no-referrer';
+  frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-forms');
+  frame.src=target.href;
+  return frame;
+}
+
 function traceId(el, id) {
   el.dataset.testid = id;
   return el;
@@ -729,29 +742,33 @@ function humanReview(run) {
     card.append(prior);
   }
   const links=[], boxes=[];
+  const stage=node('div',undefined,'candidate-frame');
   const controls=node('div',undefined,'actions');
   if (!done && m.previewAvailable) {
     const close=button('关闭预览',async()=>{
       await call('stop_preview',{runId:run.id});
-      for(const [link] of links){link.removeAttribute('href');link.hidden=true;}
+      stage.replaceChildren();
+      for(const [link] of links)link.hidden=true;
       close.hidden=true;start.hidden=false;
     });
     const start=traceId(button('启动本地预览',async()=>{
-      const {url}=await call('start_preview',key);
+      const {url,candidateSha}=await call('start_preview',key);
+      const frame=candidateFrame(url,candidateSha,run);
+      stage.replaceChildren(frame);
       for(const [link,path] of links){
         const target=new URL(path,url);
         if(target.origin!==new URL(url).origin) continue;
-        link.href=target.href;link.hidden=false;
+        link.onclick=()=>{frame.src=target.href;frame.scrollIntoView({block:"nearest"});};link.hidden=false;
       }
       start.hidden=true;close.hidden=false;
     },true),'manual.preview');
     close.hidden=true;
-    controls.append(start,previewLink('打开预览 ↗','/'),close);
-    card.append(controls,node('small','启动后可展开各项验证，直接打开对应页面。历史回放只用于查看记录。'));
+    controls.append(start,previewLink('回到首页','/'),close);
+    card.append(controls,stage,node('small','启动后可展开各项验证，在本页切换预览内容。'));
   }
   function previewLink(label,path) {
-    const link=node('a',label);
-    link.target='_blank';link.rel='noopener noreferrer';link.hidden=true;
+    const link=node('button',label);
+    link.type='button';link.hidden=true;
     links.push([link,path]);return link;
   }
   const counter=node('h3');
@@ -768,7 +785,7 @@ function humanReview(run) {
       const test=run.caseExpectations.find(t=>t.id===id);
       if(!test)continue;
       const line=node('p',id+' · '+test.expected,'item');
-      if(!done && test.path?.startsWith('/'))line.append(' ',previewLink('打开页面 ↗',test.path));
+      if(!done && test.path?.startsWith('/'))line.append(' ',previewLink('预览页面',test.path));
       info.append(line);
     }
     row.append(check,info);card.append(row);
@@ -826,16 +843,11 @@ function acceptanceCard(run) {
     const links = node('div', undefined, 'actions');
     const manage = fold('预览选项','preview.options');
     const open = async () => {
-      const { url } = await call('start_preview', key);
-      links.replaceChildren();
-      const link = traceId(node('a','打开预览 ↗'),'preview.candidate');
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      links.append(link);
+      const { url, candidateSha, simulation } = await call('start_preview', key);
+      const frame=candidateFrame(url,candidateSha,run);
+      links.replaceChildren(node('small',simulation?'模拟预览 · 数据隔离':'候选版本预览'),frame);
       start.hidden = true;
       manage.hidden = false;
-      link.click();
     };
     const start = traceId(button('打开在线预览',open,true),'accept.preview');
     manage.hidden = true;
@@ -848,8 +860,9 @@ function acceptanceCard(run) {
       manage.hidden = true;
       start.hidden = false;
     }), node('small','重置不会清空外部数据库。'));
-    actions.append(start,links,manage);
-    heading.after(actions);
+    actions.append(start,manage);
+    links.className='candidate-frame';
+    heading.after(actions,links);
   } else if (run.platform === 'arkui') {
     const build = run.evidence.findLast(row => row.status === 'PASS' && row.candidateSha === run.candidateSha &&
       row.hap?.type === 'application/vnd.openharmony.hap');

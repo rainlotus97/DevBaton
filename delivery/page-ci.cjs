@@ -11,7 +11,7 @@ const { webCases, testing } = require('./testing.cjs');
 const { readLibrary } = require('./page-cases.cjs');
 const { parseConfig } = require('./server.cjs');
 const { protectEnvironment } = require('./jobs.cjs');
-const { artifacts, revisionFor, VERSION, requireThat } = require('./protocol.cjs');
+const { artifacts, revisionFor, VERSION, requireThat, id } = require('./protocol.cjs');
 
 async function verify(file) {
   const out = path.resolve('reports/page-cases');
@@ -24,7 +24,8 @@ async function verify(file) {
     const config = file ? parseConfig(file) : { platform: 'web', repo: path.join(__dirname, 'examples/demo'),
       caseLibrary: { demo: true, path: 'page-cases.json' } };
     protectEnvironment(config);
-    const sha = await git(config.repo, ['rev-parse', 'HEAD']);
+    const sha = file ? await git(config.repo, ['rev-parse', 'HEAD']) :
+      revisionFor(['host.cjs','delivery-options.json','page-cases.json'].map(name=>fs.readFileSync(path.join(config.repo,name),'utf8')));
     const suite = await readLibrary(config, sha);
     report = { ...report, source: suite.source, platform: config.platform, candidateSha: sha };
     if (!file) {
@@ -46,7 +47,18 @@ async function verify(file) {
       report = { ...report, status: result.status, summary: result.message || result.checks[0].summary,
         cases: result.checks[0].cases || [] };
     }
+    // The temporary content store is deleted at exit. Copy the journal and
+    // its referenced frames before publishing the result, even for failures.
+    const evidence = fs.mkdtempSync(path.join(out,'run-'));
+    report.evidenceDirectory=path.basename(evidence);
     for (const row of report.cases) {
+      id(row.id,'page case ID');
+      const folder=path.join(evidence,row.id);
+      fs.mkdirSync(folder);
+      for(const [filename,ref] of [['steps.json',row.trace],['events.log',row.log],['block.json',row.blockProof],
+        ...(row.frames||[]).map((frame,i)=>[i+'.png',frame])]){
+        if(ref)fs.writeFileSync(path.join(folder,filename),blobs.get(ref));
+      }
       if (row.screenshot) fs.writeFileSync(path.join(out, row.id + '.png'), blobs.get(row.screenshot));
       if (row.trace) fs.writeFileSync(path.join(out, row.id + '.json'), blobs.get(row.trace));
       console.log(row.status, row.id, row.summary || '');
@@ -57,13 +69,17 @@ async function verify(file) {
     }
   } catch (error) {
     report.summary = error.message;
-    report.status = 'UNAVAILABLE';
+    report.status = report.evidenceDirectory ? 'INVALID' : 'UNAVAILABLE';
     throw error;
   } finally {
+    if(report.evidenceDirectory)fs.writeFileSync(path.join(out,report.evidenceDirectory,'results.json'),JSON.stringify(report,null,2)+'\n');
     fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify(report, null, 2) + '\n');
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
+module.exports={verify};
+if(require.main===module){
 const { values } = parseArgs({ options: { config: { type: 'string', short: 'c' } } });
 verify(values.config).catch(error => { console.error(error.message); process.exitCode = 1; });
+}

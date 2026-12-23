@@ -21,11 +21,12 @@ function location(config) {
 }
 
 // Use the existing stage tools in-process. Only the workflow MCP listens on a socket.
-async function launch(config, marker) {
+async function launch(config, marker, filename) {
   const address = location(config);
   const fingerprint = revisionFor(config);
   const info = projectInfo(config);
   protectEnvironment(config);
+  require('./github-auth.cjs').prepareLocal(config);
   const clients = new Map(), cleanup = [], databases = [];
   const root = config.artifacts || path.join(config.state, 'artifacts');
   const blobs = { ...artifacts(root), root };
@@ -55,7 +56,7 @@ async function launch(config, marker) {
   clients.set('local:ui', require('./components.cjs').localComponents);
   const runner = require('./runner.cjs').createRunner(db, config, blobs, clients);
   const instance = randomUUID();
-  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief) });
+  const server = serve('workflow-mcp', runner.tools, { instance, workspaceKey:require('./inbox.cjs').workspaceKey(config), port: address.port, panel: require('./panel.cjs').panel(config, runner.listenBrief, filename) });
   await once(server, 'listening');
   const stopFile = path.join(config.state, instance + '.stop');
   writeAtomic(marker, JSON.stringify({ ...address, pid: process.pid, fingerprint, instance }));
@@ -124,14 +125,18 @@ async function doctor(config) {
     for(const name of new Set(names)){
       try{
         const agent=require('./agents.cjs').assertAgentRole(config,name,role);
-        if(!executable(agent.command||agent.provider))errors.push('Unavailable agent: '+name);
+        if(!executable(agent.provider==='agy-cli'?'agy':agent.command||agent.provider)){
+          // A hybrid workspace must stay reachable to configure a different CLI.
+          const editable=config.v3 && config.modelCenter && config.v3.workflow.execution!=='cli';
+          (editable?warnings:errors).push('Unavailable agent: '+name);
+        }
       }catch(error){if(!errors.includes(error.message))errors.push(error.message);}
     }
   }
   for (const key of checks.filter(key => !['review', 'qa'].includes(key))) {
     const spec = config.checks?.[key];
     if (!spec) { errors.push('Missing check: ' + key); continue; }
-    if (spec.mode === 'visual' && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
+    if (spec.mode === 'visual' && spec.verifier && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
     if (spec.mode === 'web') {
       const { chromium } = require('playwright-core');
       const locations = spec.browserExecutable ? [spec.browserExecutable] : [chromium.executablePath(),
@@ -164,9 +169,9 @@ function active(file) {
 
 async function main() {
   const { values, positionals: [command, arg, file] } = parseArgs({ allowPositionals: true,
-    options: { config: { type: 'string', short: 'c', default: 'project.yaml' } } });
+    options: { agent:{type:'string'},brief:{type:'string'},revision:{type:'string'},config: { type: 'string', short: 'c', default: 'project.yaml' } } });
   if (!command || command === 'help') {
-    return console.log('npm run delivery -- <doctor|up|serve|plan|start|status|watch|preview|accept|call|down> [runId or tool [args.json|-]] -c project.yaml');
+    return console.log('npm run delivery -- <doctor|up|serve|discuss|adopt|plan|start|board|status|watch|preview|accept|call|down> [runId or tool [args.json|-]] -c project.yaml');
   }
   const filename = path.resolve(values.config);
   const config = parseConfig(filename);
@@ -177,7 +182,7 @@ async function main() {
     if (!result.ready) process.exitCode = 1;
     return print(result);
   }
-  if (command === 'serve') return launch(config, marker);
+  if (command === 'serve') return launch(config, marker, filename);
   const existing = active(marker);
   if (command === 'down') {
     if (!existing) return print({ stopped: true });
@@ -197,7 +202,7 @@ async function main() {
     const logfile = path.join(config.state, 'manager.log');
     const log = fs.openSync(logfile, 'a', 0o600);
     const child = fork(__filename, ['serve', '-c', filename], {
-      detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
+      windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log, 'ipc'], execArgv: []
     });
     fs.closeSync(log);
     await new Promise((resolve, reject) => {
@@ -217,6 +222,52 @@ async function main() {
   const dashboard = require('./desktop/endpoint.cjs').dashboard(filename,address.panel);
   if (['plan', 'start', 'preview', 'accept'].includes(command)) {
     return require('./terminal.cjs').interactive(client, command, arg, file, dashboard);
+  }
+  if (command === 'discuss') {
+    requireThat(arg, '提供需求文件或 - 从标准输入读取');
+    const text=fs.readFileSync(arg==='-'?0:arg,'utf8').trim();
+    requireThat(text,'请输入本轮需求');
+    const {planners}=await client.call('list_briefs');
+    const agent=values.agent||planners[0];
+    requireThat(agent&&planners.includes(agent),'请选择规划执行器 '+planners.join(' / '));
+    const base=values.brief?await client.call('get_brief',{briefId:values.brief}):
+      await client.call('create_brief',{input:{note:text}});
+    const {briefId,version}=base;
+    console.log('需求',briefId,'· 只读规划',agent);
+    const turn=await client.call('brief_turn',{briefId,version,agent,...(values.brief?{message:text}:{})});
+    for(let i=0;i<300;i++){
+      await delay(1500);
+      const item=await client.call('get_brief',{briefId});
+      if(item.busy)continue;
+      requireThat(item.version===turn.version+1,'需求已在其他会话更新，请重新查看');
+      requireThat(!item.error,item.error);
+      console.log('需求版本',item.version,item.messages.at(-1)?.text);
+      for(const q of item.openQuestions||[])console.log('待确认',q);
+      if(item.proposed){
+        for(const b of item.plan.behaviors)console.log(b.requirement,b.flow,b.edgeCases||'');
+        for(const g of item.testCoverage.groups)for(const gap of g.gaps)console.log(g.id,gap);
+        console.table(item.plan.tasks.map(t=>({任务:t.id,内容:t.title,范围:t.paths.join(', '),依赖:t.dependsOn?.join(', ')})));
+        console.table(item.plan.cases.map(c=>({用例:c.id,步骤:c.steps?.length,预期:c.expected})));
+        console.log('核对完整提案后可采纳', 'adopt',briefId,item.version);
+      }
+      return;
+    }
+    throw Error('等待超时，规划可能仍在运行。请查看需求 '+briefId+'，不要重复发送。');
+  }
+  if(command==='adopt'){
+    requireThat(arg&&/^[1-9]\d*$/.test(file),'请指定已核对的需求 ID 和提案版本号');
+    const saved=await client.call('adopt_plan',{briefId:arg,version:Number(file)});
+    console.log('已采纳为草案',saved.draftId,'· 尚未开工');
+    return;
+  }
+  if(command==='board'){
+    const {cards}=await client.call('task_board',{action:'list'});
+    console.table(cards.map(c=>({运行:c.runId,任务:c.id,内容:c.title,状态:c.reason||'可开始',联动:c.units.join(', ')})));
+    if(!arg&&!file)return;
+    const card=cards.find(c=>c.runId===arg&&c.id===file);
+    requireThat(card?.ready,'请指定就绪任务的运行 ID 和任务 ID');
+    requireThat(values.revision===card.revision,'核对任务组后重新执行，并附加 --revision '+card.revision);
+    return print(await client.call('task_board',{action:'start',runId:arg,unitId:file,revision:card.revision}));
   }
   if (command === 'call') {
     const args = file ? JSON.parse(fs.readFileSync(file === '-' ? 0 : file, 'utf8')) : {};

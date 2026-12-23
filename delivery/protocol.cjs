@@ -6,8 +6,8 @@ const VERSION = 'delivery/v1';
 const SHA = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 const HASH = /^[a-f0-9]{64}$/;
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
-const PLATFORMS = ['web', 'arkui'];
-const VERDICTS = ['PASS', 'FAIL', 'REVIEW', 'NOT_RUN', 'UNAVAILABLE', 'CANCELED'];
+const PLATFORMS = ['web', 'arkui', 'android', 'ios', 'qt', 'generic'];
+const VERDICTS = ['PASS', 'FAIL', 'BLOCK', 'INVALID', 'REVIEW', 'NOT_RUN', 'UNAVAILABLE', 'CANCELED'];
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message);
@@ -100,7 +100,7 @@ function evidence(request, check, status, details = {}) {
 
 function verifyGate(request, checks, required) {
   return required.filter(check => !checks.some(result => result.check === check &&
-    result.version === VERSION && result.status === 'PASS' && result.candidateSha === request.candidateSha &&
+    result.version === VERSION && require('./gates.cjs').acceptable(result) && result.candidateSha === request.candidateSha &&
     result.revision === request.revision && result.platform === request.platform));
 }
 

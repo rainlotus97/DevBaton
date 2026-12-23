@@ -5,11 +5,35 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { id, requireThat, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
 const jobs = require('./jobs.cjs');
-const { git, worktree, removeWorktree } = require('./git.cjs');
+const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { invokeAgent } = require('./worker.cjs');
 const { quality } = require('./quality.cjs');
-const { brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
+const { journal, blockCase } = require('./verify/steps.cjs');
+const { normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
 const { qaPrompt } = require('./context.cjs');
+
+// Visual requirements can be stated in any language. Offer the same
+// read-only frame index to QA regardless of the wording of a functional case.
+function qaFrames(rows,root){
+  if(!root)return [];
+  return rows.flatMap(row=>{
+    const files=(row.frames||[]).filter(f=>f.type==='image/png'&&/^[a-f0-9]{64}$/.test(f.sha256))
+      .map(f=>f.sha256);
+    return files.length?[{id:row.id,png:[...new Set(files)]}]:[];
+  });
+}
+
+function qaScreenshots(rows,artifacts){
+  const frames=qaFrames(rows,artifacts.root);
+  if(!frames.length)return {images:false,externalIndex:false,
+    guidance:'No functional screenshots. Audit control assertions separately. Report missing evidence for any unsupported visual claim.'};
+  const index=JSON.stringify({directory:artifacts.root,cases:frames});
+  const externalIndex=Buffer.byteLength(index)>8192;
+  const source=externalIndex?'Screenshot index: '+path.join(artifacts.root,
+    artifacts.put('qa/frames',frames.map(r=>({...r,directory:artifacts.root}))).sha256):index;
+  return {images:true,externalIndex,guidance:
+    'For visual claims inspect relevant images by joining directory and png filename. If unavailable report missing evidence. Do not infer fidelity from text.\n'+source};
+}
 
 function execute(command, context, variables = {}) {
   requireThat(Array.isArray(command) && command.length && command.every(part => typeof part === 'string'), 'Trusted command configuration is missing');
@@ -18,59 +42,115 @@ function execute(command, context, variables = {}) {
   return jobs.runProcess(exe === 'node' ? process.execPath : exe, args, { maxCapture: 64 * 1024, ...context });
 }
 
+// Only pass explicitly public test names to QA. This is untrusted context
+// from a successful build, never an alternative to browser evidence.
+function publicChecks(command,data) {
+  if(data.code!==0||!['node',process.execPath].includes(command[0])||!command.includes('--test'))return [];
+  const names=[];
+  for(const line of data.stdout.split(/\r?\n/)){
+    const match=/^(?:✔|ok \d+ -) \[public\] ([^\x00-\x1f#]{1,180}?)?(?: \([\d.]+ms\))?$/.exec(line);
+    if(match?.[1])names.push(match[1]);
+    if(names.length>=12)break;
+  }
+  return names;
+}
+
 // Inspect identity, visibility and value in one DOM snapshot. Resolving the
 // first matching control would let an invisible duplicate pass the assertion.
 function inspectControl(nodes, action) {
   if (nodes.length !== 1) return { reason: nodes.length ? '匹配到 ' + nodes.length + ' 个同 ID 控件' : '未找到控件' };
   const node = nodes[0];
+  // During a pending update the previous value may accidentally satisfy a
+  // check. Keep visibility and action probes available for loading states.
+  if (['text','value','selected','checked'].includes(action) && node.closest('[aria-busy="true"]'))
+    return {reason:'控件正在更新，等待最终值'};
   const box = node.getBoundingClientRect();
   if (!node.isConnected || box.width <= 0 || box.height <= 0 ||
       !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true })) {
     return { reason: '控件不可见' };
   }
+  const flag = (name, fallback) => {
+    const aria = node.getAttribute('aria-' + name);
+    return aria == null ? fallback : ['true','false'].includes(aria) ? aria === 'true' : undefined;
+  };
+  const checked = flag('checked', node.matches('input[type=checkbox],input[type=radio]') && !node.indeterminate ? node.checked : undefined);
+  const selected = flag('selected', node.matches('option') ? node.selected : undefined);
+  const enabled = !node.matches(':disabled') && !node.closest('[aria-disabled=true],[inert]');
+  const control = { unique: true, visible: true, type: node.localName, role: node.getAttribute('role')?.slice(0,50),
+    enabled, checked, selected };
+  // Opt-in, static public help text only. Collect in the assertion's DOM
+  // snapshot. Never infer success from associated text or read form values.
+  const ref=node.getAttribute('aria-describedby');
+  if(['text','enabled','checked','selected','visible'].includes(action) && ref && /^[\w-]{1,96}$/.test(ref)){
+    const matches=document.querySelectorAll('#'+CSS.escape(ref));
+    const help=matches[0];
+    if(matches.length===1 && help.matches('p[data-public-description="true"],span[data-public-description="true"]') &&
+        !help.isContentEditable && !help.children.length && !help.closest('[aria-hidden=true],[aria-busy=true],[inert]') &&
+        help.checkVisibility({checkOpacity:true,checkVisibilityCSS:true,contentVisibilityAuto:true})){
+      const area=help.getBoundingClientRect();
+      if(area.width>0 && area.height>0 && area.bottom>0 && area.right>0 && area.top<innerHeight && area.left<innerWidth)
+        control.publicDescription=help.innerText.trim().slice(0,320);
+    }
+  }
+  const detail = { control, path: location.pathname, bounds: [box.left, box.top, box.right, box.bottom] };
   if (action === 'text') return typeof node.innerText === 'string'
-    ? { value: node.innerText.trim().slice(0, 8193), path: location.pathname } : { reason: '控件无可读文字' };
+    ? { ...detail, value: node.innerText.trim().slice(0, 8193) } : { reason: '控件无可读文字' };
   if (action === 'value') {
     if (node.type === 'password') return { masked: true };
     if (!node.matches('input,select,textarea')) return { reason: '不是表单控件' };
-    return { value: node.value.slice(0, 8193), path: location.pathname };
+    return { ...detail, value: node.value.slice(0, 8193) };
   }
-  return { value: '唯一可见', path: location.pathname };
+  if (['enabled','checked','selected'].includes(action)) return control[action] === undefined
+    ? { reason: '控件缺少对应属性' } : { ...detail, value: String(control[action]) };
+  return { ...detail, value: '唯一可见' };
 }
 
 async function webControl(page, step, signal, timeout) {
   const locator = page.getByTestId(step.testId);
   const end = performance.now() + timeout;
-  const comparing = step.action === 'text' || step.action === 'value';
+  const comparing = controls.includes(step.action) && step.action !== 'visible';
   for (;;) {
     signal.throwIfAborted();
-    const snapshot = await locator.evaluateAll(inspectControl, step.action);
-    if (snapshot.masked) throw Object.assign(new Error('密码字段不可作为值断言'), { masked: true });
+    const { masked, reason, value, ...detail } = await locator.evaluateAll(inspectControl, step.action);
+    if (masked) throw Object.assign(new Error('密码字段不可作为值断言'), { masked: true });
     const remaining = Math.ceil(end - performance.now());
-    if (!snapshot.reason && (!comparing || snapshot.value === step.value)) {
+    if (!reason && (!comparing || value === step.value)) {
       const options = { timeout: Math.max(remaining, 1) };
-      if (step.action === 'click') {
-        await locator.click(options);
-        return { observed: '已点击' };
-      }
-      if (step.action === 'fill') {
-        await locator.fill(step.value, options);
-        return { observed: '已输入' };
-      }
-      if (step.action === 'select') {
-        await locator.selectOption({ value: step.value }, options);
-        return { observed: '已选择' };
-      }
-      return { observed: snapshot.value, path: snapshot.path };
+      try {
+        if (step.action === 'click') {
+          await locator.click(options);
+          return { observed: '已点击', ...detail };
+        }
+        if (step.action === 'fill') {
+          await locator.fill(step.value, options);
+          return { observed: '已输入', ...detail };
+        }
+        if (step.action === 'select') {
+          await locator.selectOption({ value: step.value }, options);
+          return { observed: '已选择', ...detail };
+        }
+        if (step.action === 'scroll') {
+          await locator.hover(options);
+          await page.mouse.wheel(0, step.direction === 'up' ? -400 : 400);
+          return { observed: '已滚动', ...detail };
+        }
+        return { observed: value, ...detail };
+      } catch (error) { throw Object.assign(error, { detail }); }
     }
     if (remaining <= 0) throw Object.assign(new Error('等待控件超时'), {
-      name: 'TimeoutError', observed: snapshot.reason ?? snapshot.value
+      name: 'TimeoutError', observed: reason ?? value, detail
     });
     await delay(Math.min(remaining, 60), undefined, { signal });
   }
 }
 
 async function webStep(page, step, url, signal, timeout) {
+  if (step.action === 'back') {
+    const before = page.url();
+    const response = await page.goBack();
+    requireThat(response?.ok() || (!response && page.url() !== before), '无法返回上一页');
+    return { observed: '已返回' };
+  }
   if (step.action === 'reload' || step.action === 'go') {
     const response = step.action === 'go' ? await page.goto(url(step.path)) : await page.reload();
     requireThat(!response || response.ok(), 'HTTP ' + response?.status());
@@ -98,6 +178,15 @@ async function webCases(spec, cases, context, artifacts) {
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
   requireThat(cases.length, 'No approved Web cases');
+  if(origin.port==='0'){
+    requireThat(spec.start?.some(arg=>arg.includes('{port}')),'动态端口需要 {port} 占位符');
+    const socket=require('node:net').createServer();
+    const ready=require('node:events').once(socket,'listening');
+    socket.listen(0,origin.hostname);
+    await ready;
+    origin.port=String(socket.address().port);
+    await new Promise(resolve=>socket.close(resolve));
+  }
   cases.forEach(validateWeb);
   context.signal.throwIfAborted();
   const reachable = () => fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(750) })
@@ -108,7 +197,7 @@ async function webCases(spec, cases, context, artifacts) {
   context.signal.addEventListener('abort', cancel, { once: true });
   let stopped;
   const probe = require('./pilot-evidence.cjs').probe(spec,context);
-  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: 600000 }, { port: origin.port })
+  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: context.endurance?86400000:600000 }, { port: origin.port })
     .then(value => { stopped = brief(value.stderr || 'Web process exited', 400); }).catch(error => { stopped = error.message; });
   let browser;
   function url(relative) {
@@ -132,13 +221,48 @@ async function webCases(spec, cases, context, artifacts) {
     if (!browser) throw failure;
     const reports = [];
     let screenshotAttempts = 0;
-    for (const test of cases) {
-      const page = await browser.newPage({ serviceWorkers: 'block' });
+    const normalizedCases=cases.map(normalized);
+    for(let iteration=1;iteration<=(context.endurance?.rounds??1);iteration++){
+    reports.length=0;
+    for (const test of normalizedCases) {
+      const started=Date.now();
       const timeout = spec.stepTimeoutMs ?? 5000;
-      page.setDefaultTimeout(timeout);
-      page.setDefaultNavigationTimeout(spec.navigationTimeoutMs ?? 15000);
       const record = caseRecord(test, 'web/steps', artifacts);
-      const witness=require('./pilot-evidence.cjs').watch(page,test,probe.log);
+      const clients = new Map(), network = [];
+      let page;
+      const trail = journal(test, context, artifacts, () => page.screenshot({ timeout: 5000, scale: 'css',
+        mask: [page.locator('input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,[contenteditable=true]')] }));
+      async function openClient(name, relaunch = false) {
+        if (!clients.has(name)) clients.set(name, await browser.newContext({ serviceWorkers: 'block' }));
+        const client = clients.get(name);
+        const current = client.pages()[0];
+        if (current && !relaunch) return current;
+        if (current) await current.close();
+        const fresh = await client.newPage();
+        fresh.setDefaultTimeout(timeout);
+        fresh.setDefaultNavigationTimeout(spec.navigationTimeoutMs ?? 15000);
+        await fresh.route('**/*', route => {
+          const request = route.request();
+          if (request.isNavigationRequest() && new URL(request.url()).origin !== origin.origin) return route.abort();
+          return route.continue();
+        });
+        fresh.on('pageerror', () => trail.log(name + ' pageerror'));
+        fresh.on('console', entry => trail.log(name + ' console/' + entry.type()));
+        fresh.on('response', response => {
+          if (context.traceOnFailure && network.length < 250) {
+            const request = response.request();
+            network.push([new Date().toISOString(), name, request.method(), request.resourceType(), response.status()].join(' '));
+          }
+          if (response.status() >= 400) trail.log(name + ' HTTP ' + response.status());
+        });
+        return fresh;
+      }
+      async function navigate(client) {
+        const response = await client.goto(origin.href);
+        requireThat(response?.ok(), 'Web 起始页面不可用，HTTP ' + response?.status());
+      }
+      page = await openClient('main');
+      const witness=require('./pilot-evidence.cjs').watch(page,test,probe.log,artifacts);
       const reads=[];
       let writes=0,stepNumber=0;
       // A second client can answer a brief while the observed page stays open.
@@ -160,23 +284,27 @@ async function webCases(spec, cases, context, artifacts) {
       });
       let current;
       try {
-        await page.route('**/*', route => {
-          const request = route.request();
-          if (request.isNavigationRequest() && new URL(request.url()).origin !== origin.origin) return route.abort();
-          return route.continue();
-        });
-        const response = await page.goto(origin.href);
-        requireThat(response?.ok(), 'Web 起始页面不可用，HTTP ' + response?.status());
+        await navigate(page);
+        await trail.initial();
         for (const step of test.steps) {
           context.signal.throwIfAborted();
           current = step;
-          stepNumber++;
-          const observation = await webStep(page, step, url, context.signal, timeout);
+          trail.begin(stepNumber++);
+          const name = step.client || 'main';
+          const opening = !clients.has(name) || step.action === 'relaunch';
+          page = await openClient(name, step.action === 'relaunch');
+          if (opening) await navigate(page);
+          const observation = step.action === 'relaunch' ? { observed: '应用已重启' }
+            : await webStep(page, step, url, context.signal, timeout);
           requireThat(new URL(page.url()).origin === origin.origin, '页面离开了受测站点');
-          record.record(observation);
+          const inspect = controls.includes(step.action) && spec.screenHealth !== false
+            ? (bytes, capture, log) => require('./verify/health.cjs').screenHealth(
+                page, step, observation, bytes, capture, context.signal, log)
+            : undefined;
+          record.record(await trail.end(observation, false, inspect));
           await witness?.step(step.testId);
         }
-        const report=record.pass();
+        const report=trail.finish(record.pass());
         if(witness)report.supplement=await witness.end();
         const versions=(await Promise.all(reads)).filter(Boolean);
         if(versions.length && versions.every(v=>v.id===versions[0].id)){
@@ -202,24 +330,32 @@ async function webCases(spec, cases, context, artifacts) {
           } catch {report.observer={failed:true};}
           finally {await observer.close();}
         }
+        if(context.endurance){
+          report.durationMs=Date.now()-started;
+          report.heap=await page.evaluate(()=>performance.memory?.usedJSHeapSize).catch(()=>undefined);
+        }
         reports.push(report);
       } catch (error) {
         if (stopped || !current || !browser.isConnected() || page.isClosed() || context.signal.aborted ||
           /net::ERR_CONNECTION_(REFUSED|RESET)|Target page, context or browser has been closed/.test(error.message)) throw error;
         if (['fill', 'select'].includes(current.action)) error.observed = '输入或选择失败，请检查控件状态';
-        const row = record.fail(error);
-        if (screenshotAttempts++ < 2) {
-          const screenshot = await page.screenshot({ timeout: 3500, scale: 'css',
-            mask: [page.locator('input[type=password]')] }).catch(() => null);
-          if (screenshot && screenshot.length <= 1024 * 1024) {
-            row.screenshot = artifacts.put('image/png', screenshot);
-          }
-        }
+        if (context.traceOnFailure) network.forEach(line => trail.log('network ' + line));
+        await trail.failed(error);
+        const row = trail.finish(record.fail(error));
+        // Legacy consumers show the first two failure thumbnails. The timeline
+        // keeps every case's original images, including successful cases.
+        if (screenshotAttempts++ < 2 && row.frame != null) row.screenshot = row.frames[row.frame];
         reports.push(row);
-      } finally { await page.close(); }
+      } finally { await Promise.all([...clients.values()].map(client => client.close())); }
+    }
+    if(context.endurance){
+      await context.endurance.onRound(iteration,reports.slice());
+      if(reports.some(r=>r.status!=='PASS'))break;
+    }
     }
     requireThat(!stopped, stopped);
-    return { status: reports.every(test => test.status === 'PASS') ? 'PASS' : 'FAIL', cases: reports };
+    const status = ['FAIL','NOT_RUN'].find(status => reports.some(row => row.status === status)) || 'PASS';
+    return { status, cases: reports };
   } finally {
     controller.abort();
     if (browser) await browser.close();
@@ -271,10 +407,13 @@ async function installArkUI(spec, context, hapRef) {
   requireThat(createHash('sha256').update(fs.readFileSync(hap)).digest('hex') === hapRef.sha256,
     '待安装 HAP 与归档的构建产物不同');
   const installed = await execute(['hdc', '-t', spec.device, 'install', '-r', hap], context);
-  requireThat(installed.code === 0 && /success/i.test(installed.stdout), `HAP install failed: ${installed.stdout} ${installed.stderr}`);
+  const profile = require('./verify/arkui-device.cjs').deviceProfile(spec);
+  const hint = profile.system === 'harmonyos' ? '请核对签名、调试授权及设备兼容性。' : '';
+  requireThat(installed.code === 0 && /\bsuccess(?:ful(?:ly)?)?\b/i.test(installed.stdout) && !/\b(?:fail(?:ed|ure)?|unsuccessful)\b/i.test(installed.stdout),
+    profile.name + ' HAP install failed: ' + hint + installed.stdout + ' ' + installed.stderr);
   const launched = await execute(['hdc', '-t', spec.device, 'shell', 'aa', 'start', '-a', spec.ability, '-b', spec.bundle], context);
   requireThat(launched.code === 0 && /success/i.test(launched.stdout), `Ability start failed: ${launched.stdout} ${launched.stderr}`);
-  return { hap: hapRef, device: spec.device };
+  return { hap: hapRef, device: spec.device, system:profile.system };
 }
 
 function withCaseReport(result, approved, rows) {
@@ -283,8 +422,8 @@ function withCaseReport(result, approved, rows) {
     if (matches.length !== 1 || !['PASS', 'FAIL', 'BLOCK'].includes(matches[0].status)) {
       return { id, status: 'NOT_RUN', summary: 'Expected exactly one PASS, FAIL or BLOCK result for the approved case' };
     }
-    if (matches[0].status === 'BLOCK' && (typeof matches[0].summary !== 'string' || !matches[0].summary.trim())) {
-      return { id, status: 'NOT_RUN', summary: 'Blocked case must include a non-empty reason' };
+    if (matches[0].status === 'BLOCK') {
+      return { id, status: 'NOT_RUN', summary: 'Blocked case requires independent environment proof' };
     }
     return { id, status: matches[0].status, summary: matches[0].summary };
   });
@@ -311,6 +450,12 @@ async function visual(spec, context, output, artifacts, device, request, cases) 
     baseline[key] = artifacts.put(key === 'ir' ? 'ir2/document' : 'image/png', bytes);
     fs.writeFileSync(path.join(inputs, key === 'ir' ? 'ir.json' : 'truth.png'), bytes, { flag: 'wx' });
   }
+  if (spec.mode === 'builtin-visual' || !spec.verifier) {
+    return require('./verify/visual-capture.cjs').captureVisual({
+      spec, context, output, artifacts, device, request, cases, baseline, inputs, execute
+    });
+  }
+  if (cases.length > 1) return { status: 'NOT_RUN', baseline, summary: '每个视觉状态需要独立的检查项和截图' };
   const args = [spec.verifier, '--platform', device ? 'ohos' : 'web',
     '--ir', path.join(inputs, 'ir.json'), '--truth', path.join(inputs, 'truth.png'), '--out', output, '--midscene', 'off',
     ...(device ? ['--device', device.device] : ['--html', existingInside(candidate, spec.html)])];
@@ -323,6 +468,9 @@ async function visual(spec, context, output, artifacts, device, request, cases) 
     .map(name => [name, artifacts.put('image/png', fs.readFileSync(path.join(output, `${name}.png`)))]));
   images.truth = baseline.truth;
   const result = { status: report.status, report: artifacts.put('visual/report', report), baseline, images };
+  if (context.evidence && !images.actual && report.status === 'PASS') {
+    return { ...result, status: 'NOT_RUN', summary: '外部视觉检查未提供本次实际截图' };
+  }
   // A single comparison can attest to one case. Never fan out a global PASS to unrelated cases.
   if (cases.length === 1 && report.cases === undefined) {
     return { ...result, cases: [{ id: cases[0].id, status: report.status }] };
@@ -355,8 +503,7 @@ function resourceQueue() {
   };
 }
 
-function testing(config, stateDir, artifacts) {
-  const reserve = resourceQueue();
+function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   return async (raw, { key, signal, onTool }) => {
     const request = executionRequest(raw, true);
     requireThat(request.project === config.project && request.platform === config.platform, 'Project/platform mismatch');
@@ -375,10 +522,13 @@ function testing(config, stateDir, artifacts) {
     const release = shared ? await reserve(signal) : null;
     try {
       directory = await worktree(config.repo, path.join(stateDir, 'candidates'), key, request.candidateSha, signal);
-      const context = { cwd: directory, signal };
+      const web = config.v3?.platforms?.web;
+      const context = { cwd: directory, signal, candidateSha: request.candidateSha,
+        evidence: config.v3 ? { ...config.v3.testing?.evidence,
+          ...(request.platform === 'web' && web?.screenshots && { screenshots: web.screenshots }) } : null,
+        traceOnFailure: request.platform === 'web' && web?.trace === 'on_failure' };
       requireThat(await git(directory, ['rev-parse', 'HEAD'], signal) === request.candidateSha &&
         !(await git(directory, ['status', '--porcelain'], signal)), 'Test checkout is not the clean candidate');
-      let blocked = false;
       // Compile once before any check that needs to install the package, even
       // if the project lists its functional checks before its build check.
       const isBuild = key => config.checks?.[key]?.mode === 'arkui-build';
@@ -386,17 +536,14 @@ function testing(config, stateDir, artifacts) {
       for (const check of ordered) {
         id(check, 'check');
         const spec = Object.hasOwn(config.checks || {}, check) ? config.checks[check] : null;
-        const needsDevice = usesDevice && ['arkui', 'visual'].includes(spec?.mode);
-        if (needsDevice && unavailable) {
-          checks.push(evidence(request, check, 'UNAVAILABLE', unavailable));
+        const needsDevice = usesDevice && ['arkui', 'visual', 'builtin-visual'].includes(spec?.mode);
+        const approved = cases.filter(test => test.check === check);
+        // A broken build stops dependent device operations. Independent
+        // visual, functional and quality gates must still collect evidence.
+        if (needsDevice && build && build.status !== 'PASS') {
+          checks.push(evidence(request, check, 'NOT_RUN', { summary: '构建未通过，无法安装和验证应用' }));
           continue;
         }
-        // Collect every independent quality measure even if another gate failed.
-        if (blocked && spec?.mode !== 'quality') {
-          checks.push(evidence(request, check, 'NOT_RUN', { summary: 'An earlier gate stopped execution' }));
-          continue;
-        }
-        const approved = (request.cases || []).filter(test => test.check === check);
         const output = path.join(stateDir, 'reports', key, check);
         fs.mkdirSync(output, { recursive: true });
         try {
@@ -412,7 +559,11 @@ function testing(config, stateDir, artifacts) {
           }
           else if (spec.mode === 'quality') {
             requireThat(!approved.length && check !== 'functional', 'Quality metrics cannot attest to an approved case');
-            result = await quality(spec, check, context, output, artifacts, execute);
+            if (spec.command?.some(part => part.includes('{baseSha}'))) {
+              await commitExists(directory, request.baseSha, signal);
+              await git(directory, ['merge-base', '--is-ancestor', request.baseSha, request.candidateSha], signal);
+            }
+            result = await quality(spec, check, { ...context, baseSha: request.baseSha }, output, artifacts, execute);
           }
           else if (spec.mode === 'web') {
             requireThat(request.platform === 'web' && approved.length, 'No approved Web cases');
@@ -425,7 +576,7 @@ function testing(config, stateDir, artifacts) {
                 approved.forEach(require('./uitest.cjs').validateNative);
               }
             }
-            if (needsDevice && !device) {
+            if (needsDevice && !device && !unavailable) {
               validateArkUI(config, true);
               const warning = await deviceWarning(config.arkui, signal);
               if (warning) unavailable = { category: 'DEVICE_UNAVAILABLE', summary: warning };
@@ -434,7 +585,13 @@ function testing(config, stateDir, artifacts) {
                 if (build.status === 'PASS') device = await installArkUI(config.arkui, context, build.hap);
               }
             }
-            if (needsDevice && unavailable) result = { status: 'UNAVAILABLE', ...unavailable };
+            if (needsDevice && unavailable) {
+              const missingTarget = config.v3 && unavailable.summary.startsWith('指定的 OpenHarmony 设备 ') && approved.length &&
+                (spec.uiTest === true || ['visual', 'builtin-visual'].includes(spec.mode) && approved.length === 1);
+              result = missingTarget ? { status: 'BLOCK', ...unavailable,
+                cases: approved.map(test => blockCase(artifacts, request.candidateSha, test.id, unavailable.category, unavailable.summary))
+              } : { status: 'UNAVAILABLE', ...unavailable };
+            }
             else if (needsDevice && build.status !== 'PASS') result = build;
             else if (spec.mode === 'arkui' && spec.uiTest === true) {
               result = await require('./uitest.cjs').runCases(device.device, config.arkui.bundle, config.arkui.ability,
@@ -444,12 +601,15 @@ function testing(config, stateDir, artifacts) {
                 Object.assign(result, unavailable);
               }
             }
-            else if (spec.mode === 'visual') result = await visual(spec, context, output, artifacts, device, request, approved);
+            else if (spec.mode === 'visual' || spec.mode === 'builtin-visual') result = await visual(spec, context, output, artifacts,
+              device && { ...device, bundle: config.arkui.bundle, ability: config.arkui.ability }, request, approved);
             else if (spec.mode === 'arkui' && spec.installOnly === true) result = { status: 'PASS', hap: device.hap };
             else {
               const data = await execute(spec.command, context, { output, device: device?.device || '' });
               result = { status: data.code === 0 ? 'PASS' : 'FAIL', exitCode: data.code,
                 log: artifacts.put('test/log', Buffer.from(`${data.stdout}\n${data.stderr}`)) };
+              const publicNames=publicChecks(spec.command,data);
+              if(publicNames.length)result.publicChecks=publicNames;
               if (approved.length) {
                 requireThat(spec.report, 'Approved cases and an executor report are required');
                 const report = JSON.parse(fs.readFileSync(existingInside(output, spec.report), 'utf8'));
@@ -469,22 +629,40 @@ function testing(config, stateDir, artifacts) {
           const category = /timeout|timed out/i.test(error.message) ? 'ENVIRONMENT_TIMEOUT' : 'EXECUTOR_UNAVAILABLE';
           checks.push(evidence(request, check, 'UNAVAILABLE', { category, summary: brief(error.message, 500) }));
         }
-        if (checks.at(-1).status !== 'PASS') blocked = true;
       }
       let modelError;
       if (includeQA && qaAgent && !verifyGate(request, checks, requested).length) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
         const functional=checks.find(c=>c.check==='functional')?.cases||[];
-        const perCase=functional.length>0 && require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider==='codex'
-          && functional.every(c=>c.lastAssertion?.testId);
-        const qa = await invokeAgent(config, qaAgent, qaPrompt(request, checks, artifacts, undefined, perCase), {
+        const qaProvider=require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider;
+        const perCase=functional.length>0 && ['codex','agy-cli','pi','dsh'].includes(qaProvider)
+          && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
+        const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
+        const {images,externalIndex,guidance}=qaScreenshots(functional,artifacts);
+        const instructions = [
+          ['pi','dsh'].includes(qaProvider)?'Only audit functional controls. Screenshots stay local. Reject unsupported visual claims. Return only JSON {"cases":[{"id":"...","lastControl":"...","status":"PASS|FAIL","reason":"..."}],"status":"PASS|FAIL","summary":"...","caseId":null}.':guidance,
+          'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
+          ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
+            .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
+          ...checks.flatMap(item => item.cases || []).filter(row => row.status === 'BLOCK')
+            .map(row => row.id + ' is environment-blocked with proof. Do not claim it passed. Audit remaining cases only.')
+        ].join('\n');
+        const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
+        // External evidence and visual checks can require tools. Never put them
+        // into a text-only session or equate a screenshot digest with an image.
+        const packetOnly = perCase && !externalIndex && !prompt.includes('"details":') &&
+          cases.every(test=>test.check==='functional') &&
+          !checks.some(row=>config.checks?.[row.check]?.mode==='visual');
+        const qa = await invokeAgent(config, qaAgent, prompt, {
+          packetOnly, qaImages:images,
           ...(perCase && {schema:path.join(__dirname,'qa.schema.json')}),
           cwd: directory, signal, onTool, readOnly: true, role: 'qa'
         }).catch(error => {
           signal.throwIfAborted();
           return { code: 1, context: error.context, log: error.message, message: '' };
         });
-        const unchanged = beforeQA === await git(directory, ['status', '--porcelain', '-z'], signal, true);
+        const unchanged = request.candidateSha === await git(directory, ['rev-parse', 'HEAD'], signal) &&
+          beforeQA === await git(directory, ['status', '--porcelain', '-z'], signal, true);
         let report;
         try { report = JSON.parse(qa.message); } catch { report = {}; }
         const linked = report?.caseId && cases.some(test => test.id === report.caseId);
@@ -494,13 +672,18 @@ function testing(config, stateDir, artifacts) {
         const log = artifacts.put('test/qa-log', Buffer.from(qa.log.slice(-65536)));
         if (qa.failure) modelError = { code: qa.limited ? 'QUOTA' : qa.failure.code,
           message: qa.failure.message, failure: qa.failure, agent: qaAgent, log };
+        if(perCase&&!valid&&!modelError&&qa.code===0&&unchanged){
+          const message=require('./qa-report.cjs').invalidReason(report,functional);
+          modelError={code:'QA_RECEIPT',message,failure:{code:'QA_RECEIPT',message,retryable:false},agent:qaAgent,log};
+        }
         const qaCases = valid && perCase
           ? report.cases.filter(c => c.status === 'FAIL' || c.status === 'BLOCK').map(c => ({ id: c.id, status: c.status, summary: brief(c.reason, 350) }))
           : valid && linked ? [{ id: report.caseId, status: 'FAIL' }] : [];
-        checks.push(evidence(request, 'qa', valid ? report.status : 'UNAVAILABLE', {
+        const verdict=!valid?'UNAVAILABLE':perCase?require('./qa-report.cjs').gateStatus(report,functional):report.status;
+        checks.push(evidence(request, 'qa', verdict, {
           agent: qaAgent, log, context: qa.context, ...modelError,
-          ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...((status==='FAIL'||status==='BLOCK') && {reason:brief(reason,350)})}))}),
-          summary: !unchanged ? '只读 QA 修改了工作区' : qa.failure ? qa.failure.message
+          ...(valid && perCase && {assessments:require('./qa-report.cjs').assessments(report,functional)}),
+          summary: !unchanged ? '只读 QA 修改了工作区' : modelError ? modelError.message
             : valid && perCase ? require('./qa-report.cjs').summary(report)
             : valid ? brief(report.summary, 500) : 'QA 未提供有效的独立验收结论，请查看日志',
           cases: qaCases
@@ -509,10 +692,10 @@ function testing(config, stateDir, artifacts) {
       requireThat(await git(directory, ['rev-parse', 'HEAD'], signal) === request.candidateSha &&
         !(await git(directory, ['diff', '--name-only', 'HEAD'], signal)), 'A test command modified the tracked candidate');
       const missing = verifyGate(request, checks, [...requested, ...(includeQA ? ['qa'] : [])]);
-      const rejected = checks.find(check => check.status === 'FAIL') || checks.find(check => check.status !== 'PASS');
+      const rejected = checks.find(check => check.status === 'FAIL') || checks.find(check => !['PASS','BLOCK'].includes(check.status));
       const deviceHold = unavailable && rejected?.status === 'UNAVAILABLE'
         ? { code: unavailable.category, message: unavailable.summary } : undefined;
-      finalResult = { status: missing.length ? rejected?.status || 'NOT_RUN' : 'PASS', checks, missing, ...deviceHold, ...modelError };
+      finalResult = { status: missing.length ? rejected?.status || 'NOT_RUN' : checks.some(check => check.status === 'BLOCK') ? 'BLOCK' : 'PASS', checks, missing, ...deviceHold, ...modelError };
       return finalResult;
     } finally {
       try {
@@ -526,4 +709,4 @@ function testing(config, stateDir, artifacts) {
   };
 }
 
-module.exports = { testing, webCases };
+module.exports = { testing, webCases, resourceQueue, publicChecks, qaFrames, qaScreenshots };

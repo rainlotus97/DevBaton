@@ -35,7 +35,7 @@ async function setup(t) {
   }});
   t.after(()=>{planning.close();db.close();fs.rmSync(dir,{force:true,recursive:true});});
   const call = async (name,args={}) => (planning.tools[name] || drafts[name]).call(args);
-  return {call,dir,plan:exampleTasks(sha)};
+  return {call,dir,db,config,plan:exampleTasks(sha)};
 }
 
 test('pin multiple designs and original DOCX bytes, preview selectively, reject unknown sources and stale turns',async t=>{
@@ -233,4 +233,253 @@ test('large fan-in graphs are indexed by byte budget and prioritize the selected
   assert.ok(page.next);
   const row=await call('read_brief_section',{...key(turn),name:'tasks',rowId:'unit109'});
   assert.equal(JSON.parse(row.text).dependsOn.length,111);
+});
+
+test('mandatory Story and IR/SR cases are reviewed as one revision, with immutable acceptance criteria',async t=>{
+  const {call,db,config}=await setup(t);
+  const {verify}=require('../delivery/document-policy.cjs');
+  config.v3=require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required',storyTemplate:'说明目录绑定的职责'}});
+  const plan=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const item=await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'请核对',plan}});
+  const b=plan.behaviors[0],architecture=b.architecture;
+  b.architecture='待补充';
+  await assert.rejects(propose,/architecture/);
+  b.architecture=architecture;
+  const steps=plan.cases[0].steps,assertion=steps.pop();
+  steps.push({action:'visible',testId:assertion.testId});
+  await assert.rejects(propose,/实际状态断言/);
+  steps[steps.length-1]=assertion;
+  const proposal=await propose();
+  assert.throws(()=>verify(db,config,proposal.plan,''),/未确认/);
+  const {draftId}=await call('adopt_plan',key(proposal));
+  const {draft}=await call('get_draft',{draftId,version:1});
+  verify(db,config,draft,draftId);
+  draft.cases[0].expected='篡改预期';
+  assert.throws(()=>verify(db,config,draft,draftId),/已修改/);
+});
+
+test('off adds no prompt, optional generation requires an explicit decision for each active document',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  assert.equal(docs.instructions({}),'');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'auto',cases:'auto'}})};
+  const story={generate:false,reason:'单处文案修改'};
+  assert.throws(()=>docs.compile(config,{}, {story}),/documents.cases/);
+  assert.equal(docs.compile(config,{}, {story,cases:story}).cases.generate,false);
+});
+
+test('approved sample exports one Story and a blank IR/SR suite with the same stable case ids',()=>{
+  const plan=require('../docs/examples/first-run-plan.json');
+  const {briefDocument}=require('../delivery/panel/documents.js');
+  const {exportXlsx}=require('../delivery/export-xlsx.cjs');
+  const {unzipSync,strFromU8}=require('fflate');
+  const story=briefDocument({plan,version:1},'Story');
+  assert.doesNotMatch(story,/待补充/);
+  const file=exportXlsx({draft:plan,mode:'blank'});
+  const xml=strFromU8(unzipSync(Buffer.from(file.base64,'base64'))['xl/worksheets/sheet1.xml']);
+  assert.equal(file.count,2);
+  for(const c of plan.cases){
+    assert.ok(story.includes(c.id)&&xml.includes(c.id)&&xml.includes(c.sr));
+    assert.ok(xml.includes(c.precondition)&&xml.includes(c.expected));
+  }
+  assert.match(xml,/mergeCell ref="D2:D3"/);
+  assert.match(xml,/Pass,Failed,Block/);
+});
+
+test('required IR/SR metadata survives library hydration without replacing approved steps or expected values', async t => {
+  const {call,config} = await setup(t);
+  config.v3 = require('../delivery/workflow-config.cjs').resolve({documents:{cases:'required'}});
+  const plan = structuredClone(require('../docs/examples/first-run-plan.json'));
+  const original = plan.cases[0];
+  const library = {version:'uiforge/page-cases/v1',cases:[original]};
+  fs.writeFileSync(path.join(config.repo,'cases.json'),JSON.stringify(library));
+  await git(config.repo,['add','cases.json']);
+  await git(config.repo,['commit','-m','approved cases']);
+  config.caseLibrary={path:'cases.json'};
+  const item = await call('create_brief',{input:{note:plan.behaviors[0].requirement}});
+  const {steps,expected,...metadata}=original;
+  plan.cases[0]={...metadata,libraryId:original.id,steps:[],expected:'不得覆盖库中的预期',status:'PASS'};
+  const context=await call('brief_context',key(item));
+  assert.match(context.rules,/复用 libraryId/);
+  const propose=()=>call('answer_brief',{...key(item),reply:{message:'复用已核对步骤',plan}});
+  const result=await propose();
+  const hydrated=result.plan.cases[0];
+  assert.equal(hydrated.pageSource.caseId,original.id);
+  assert.equal(hydrated.status,undefined);
+  for (const [key,value] of Object.entries(original)) assert.deepEqual(hydrated[key],value);
+  await require('../delivery/page-cases.cjs').verifySources({...config,checks:{functional:{mode:'web'}}},result.plan);
+  const {draft}=await call('get_draft',{draftId:(await call('adopt_plan',key(result))).draftId});
+  assert.equal(draft.cases[0].sr,original.sr);
+  assert.deepEqual(draft.cases[0].steps,steps);
+  assert.equal(draft.cases[0].expected,expected);
+});
+
+test('PNG is opt-in and metered, unstyled HTML and CSS remain inert sources',async t=>{
+  const {call}=await setup(t);
+  const {encodePng}=require('../packages/verifier/png-diff.js');
+  const png=encodePng(4,3,Buffer.alloc(48,255)).toString('base64');
+  const files=[{name:'screen.PNG',base64:png},{name:'widget.html',text:'<button>打开</button><script>alert(1)</script>'},
+    {name:'widget.css',text:'button{color:red}'}];
+  const item=await call('create_brief',{input:{files}});
+  const context=await call('brief_context',key(item));
+  assert.match(context.sources[0].preview,/4 × 3/);
+  assert.match(context.sources[1].preview,/不设像素基准/);
+  assert.match(context.sources[2].preview,/选择器/);
+  assert.ok(!JSON.stringify(context).includes(png));
+  const result=await call('read_brief_source',{...key(item),sourceId:'doc1',detail:'image'});
+  assert.equal(result.base64,png);
+  const updated=await call('brief_context',key(item));
+  assert.equal(updated.designUsage.imageBytes,Buffer.from(png,'base64').length);
+  await assert.rejects(async()=>call('read_brief_source',{...key(item),sourceId:'doc2',detail:'image'}),/PNG/);
+  await assert.rejects(call('create_brief',{input:{files:[{name:'fake.png',text:'no'}]}}),/PNG/);
+});
+
+test('required documents reject nested placeholders, pasted sections and duplicate automation',()=>{
+  const docs=require('../delivery/document-policy.cjs');
+  const config={v3:require('../delivery/workflow-config.cjs').resolve({documents:{story:'required',cases:'required'}})};
+  const draft=structuredClone(require('../docs/examples/first-run-plan.json'));
+  const b=draft.behaviors[0], design=b.codeDesign;
+  b.codeDesign={...design,missing:'TODO'};
+  assert.throws(()=>docs.compile(config,draft),/codeDesign/);
+  b.codeDesign=[b.architecture+' '];
+  assert.throws(()=>docs.compile(config,draft),/重复/);
+  b.codeDesign=design;
+  const [first,second]=draft.cases;
+  second.steps=first.steps;
+  second.precondition=first.precondition;
+  assert.throws(()=>docs.compile(config,draft),/自动化步骤重复/);
+});
+
+test('proposal pins reused checks, shows declared gaps and blocks adoption until covered',async t=>{
+  const {call,plan,db,config}=await setup(t);
+  const assets=require('../delivery/verify/assets.cjs');
+  const row=structuredClone(plan.cases[0]);
+  row.steps.push({action:'value',testId:'mode',value:'all'});
+  const save=(revision,value)=>assets.manage(db,config,{action:'save',revision,replace:true,
+    suite:{version:'uiforge/page-cases/v1',cases:[value]}});
+  save(0,row);
+  const item=await call('create_brief',{input:{note:'Keep saved changes on refresh'}});
+  save(1,{...row,expected:'changed elsewhere'});
+  const card=await call('brief_context',key(item));
+  assert.equal(card.projectCases[0].expected,row.expected);
+  assert.ok(!card.projectCases[0].steps);
+  plan.cases[0]={id:row.id,owner:row.owner,projectCaseId:row.id};
+  plan.behaviors[0].risks=['permission'];
+  const proposal=await call('answer_brief',{...key(item),reply:{message:'check me',plan}});
+  const read=await call('get_brief',{briefId:item.briefId});
+  assert.equal(read.plan.cases[0].expected,row.expected);
+  assert.deepEqual(read.plan.cases[0].steps,row.steps);
+  assert.equal(read.testCoverage.groups[0].required.length,1);
+  await assert.rejects(call('adopt_plan',key(proposal)),/已声明的风险/);
+  const updated=await call('answer_brief',{...key(proposal),reply:{message:'permission not in scope',
+    changes:{behaviors:[{...plan.behaviors[0],risks:['persistence']}]}}});
+  assert.ok((await call('adopt_plan',key(updated))).draftId);
+});
+
+test('immutable scoped source hints share Git metadata and never include uncommitted bodies or links',async t=>{
+  const {config:{repo}}=await setup(t);
+  const source=require('../delivery/source-context.cjs');
+  for(const [name,text] of Object.entries({'View.tsx':"import {save} from './store';\nexport function View(){}",
+    'View.test.ts':'test()', 'store.ts':'export const save=1;', 'private-key.ts':'unsafe','extra.ts':'extra'}))
+    fs.writeFileSync(path.join(repo,name),text);
+  fs.symlinkSync('store.ts',path.join(repo,'link.ts'));
+  await git(repo,['add','.']);
+  await git(repo,['commit','-m','sample']);
+  const baseSha=await git(repo,['rev-parse','HEAD']);
+  fs.writeFileSync(path.join(repo,'View.tsx'),'const dirtyText = 42');
+  const [a,b]=await Promise.all([source.index(repo,baseSha),source.index(repo,baseSha)]);
+  assert.equal(a,b);
+  const task={id:'view',paths:['View.tsx'],readPaths:['extra.ts'],dependsOn:['other']};
+  const draft={baseSha,tasks:[{id:'other',paths:['next.ts']},task]};
+  const cards=await source.prepare(repo,draft);
+  assert.deepEqual(cards.view.references.map(x=>x.path),['extra.ts','View.test.ts','store.ts']);
+  assert.deepEqual(cards.view.entries[0].symbols,['View:2']);
+  assert.deepEqual(cards.view.dependencies,[{id:'other',paths:['next.ts']}]);
+  assert.deepEqual(cards.other.missing,['next.ts']);
+  assert.doesNotMatch(JSON.stringify(cards),/dirtyText|export function/);
+  for(const file of ['private-key.ts','link.ts','../extra.ts']){
+    task.readPaths=[file];
+    await assert.rejects(source.prepare(repo,draft),/只读引用/);
+  }
+});
+
+test('risk checks normalize aliases, report duplicates and require same-client recovery evidence',()=>{
+  const {coverage,enforce}=require('../delivery/verify/coverage.cjs');
+  const click={action:'click',testId:'submit'};
+  const state=value=>({action:'text',testId:'state',value});
+  const steps=[click,state('offline'),{action:'reload'},state('offline')];
+  const check=steps=>coverage([{id:'x',type:'异常',steps}],[{id:'s',risks:['recovery'],cases:['x']}]);
+  assert.throws(()=>enforce(check(steps)),/失败恢复/);
+  assert.throws(()=>enforce(check([...steps,click,state('offline')])),/失败恢复/);
+  assert.throws(()=>enforce(check([...steps,...[click,state('ok')].map(s=>({...s,client:'secondary'}))])),/失败恢复/);
+  enforce(check([...steps,click,state('ok')]));
+  const report=coverage([{id:'a',steps:[state('ok')]},{id:'b',steps:[{action:'assertText',target:'state',expected:'ok',client:'main'}]}]);
+  assert.equal(report.unique,1);
+  assert.deepEqual(report.duplicates,[{id:'b',original:'a'}]);
+  const implicit=coverage([],[{id:'x',requirement:'保存后重进'}]);
+  assert.ok(implicit.groups[0].gaps.length);
+  enforce(implicit);
+});
+
+test('reference-only revision preserves the approved steps and cannot present empty changes as a proposal',async t=>{
+  const {call,plan,db,config}=await setup(t);
+  const row={...structuredClone(plan.cases[0]),id:'retry'};
+  row.steps.push({action:'value',testId:'mode',value:'all'});
+  require('../delivery/verify/assets.cjs').manage(db,config,{action:'save',revision:0,
+    suite:{version:'uiforge/page-cases/v1',cases:[row]}});
+  const item=await call('create_brief',{input:{note:'Test reentry'}});
+  const proposal=await call('answer_brief',{...key(item),reply:{message:'first',plan}});
+  const pending=await call('answer_brief',{...key(proposal),reply:{message:'checking',changes:{}}});
+  assert.equal(pending.proposed,false);
+  await assert.rejects(call('adopt_plan',key(pending)),/完整方案/);
+  const link={behavior:plan.behaviors[0].id,owner:row.owner,projectCaseId:row.id,risks:['persistence']};
+  const attach=value=>call('answer_brief',{...key(pending),reply:{message:'added',changes:{attachCases:[value]}}});
+  await assert.rejects(attach({...link,owner:'unknown'}),/不匹配/);
+  await assert.rejects(attach({...link,projectCaseId:plan.cases[0].id}),/已存在/);
+  const updated=await attach(link);
+  assert.ok(updated.proposed);
+  assert.deepEqual(updated.plan.cases.slice(0,-1),plan.cases);
+  assert.deepEqual(updated.plan.cases.at(-1).steps,row.steps);
+  assert.equal(updated.plan.behaviors[0].cases.at(-1),'retry');
+});
+
+test('DSH planner receives full small text attachments, never a path or silently truncated evidence',async t=>{
+  const {call,config}=await setup(t);
+  config.agents.design={role:'planner',provider:'dsh',readOnly:true};
+  const sent=[];
+  t.mock.method(require('../delivery/dsh-packet.cjs'),'packet',async text=>{
+    sent.push(JSON.parse(text.split('\n').at(-1)));
+    return {answer:JSON.stringify({message:'请确认范围'}),model:'deepseek-flash',tokens:{input:123,output:20}};
+  });
+  async function turn(input){
+    const item=await call('create_brief',{input});
+    let current=await call('brief_turn',{...key(item),agent:'design'});
+    for(let i=0;i<150&&current.busy;i++){
+      await new Promise(resolve=>setTimeout(resolve,50));
+      current=await call('get_brief',{briefId:item.briefId});
+    }
+    assert.ok(!current.busy);
+    return current;
+  }
+  const text='a'.repeat(8100)+'END';
+  const result=await turn({files:[{name:'brief.txt',text}]});
+  assert.ok(!result.error,result.error);
+  assert.equal(sent[0].sources[0].preview,text);
+  assert.doesNotMatch(JSON.stringify(sent[0]),/"more":/);
+  assert.match((await turn({files:[{name:'large.txt',text:'x'.repeat(25000)}]})).error,/小型文本/);
+  assert.match((await turn({designs:[{itemId:'card',use:'component'}]})).error,/设计稿/);
+  assert.equal(sent.length,1);
+});
+
+test('desktop proposal usage is saved exactly once with a versioned reply',async t=>{
+  const {call,db,config}=await setup(t);
+  const item=await call('create_brief',{input:{note:'验收保存状态'}});
+  const args={...key(item),reply:{message:'核对保存后的页面'},usage:{input:1000,output:250,cacheRead:800,model:'desktop-a'}};
+  const answer=await call('answer_brief',args);
+  assert.equal(answer.messages.at(-1).usage.model,'desktop-a');
+  await assert.rejects(call('answer_brief',args));
+  db.exec('CREATE TABLE IF NOT EXISTS runs(data TEXT); CREATE TABLE IF NOT EXISTS events(kind TEXT,at TEXT,data TEXT)');
+  const report=require('../delivery/project-usage.cjs').projectUsage(db,config);
+  assert.equal(report.stages.planner.models['desktop · desktop-a'].total,1250);
+  assert.equal(report.total.attempts,1);
 });

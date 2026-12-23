@@ -130,8 +130,85 @@ test('full workspace can recycle a running project, without stopping its process
   assert.deepEqual(await (await change('restore')).json(),{ok:true});
   assert.equal(fresh.bindings.automatic()[0].projectId,'pilot');
   assert.equal(fresh.bindings.list()[0].projectId,'pilot');
-  await assert.rejects(focus.open_workspace.call({directory}),/绑定已变化/);
+  await assert.rejects(focus.design_catalog.call({projectId:'pilot'}),/绑定已变化/);
+  assert.equal((await focus.open_workspace.call({directory})).projectId,'pilot');
   const reopened=await fresh.resolve('pilot');
   assert.equal(fresh.tasks.call(reopened,{action:'list'}).items[0].taskId,task.taskId);
   assert.equal(fs.readFileSync(fileName,'utf8'),raw);
+});
+
+test('purge checks the exact trash generation and erases only the selected standalone assets',async t=>{
+  const {registry,directory}=fixture(t);
+  const make=async()=>registry.resolve(registry.manage({action:'create',label:'Order'}).project.id);
+  const a=await make(),b=await make();
+  registry.bindings.set({directory,projectId:a.id});
+  for(const p of [a,b]){
+    const ticket=registry.tasks.call(p,{action:'create',note:'saved'});
+    if(p===a)registry.tasks.call(p,{action:'update',taskId:ticket.taskId,version:1,status:'done',message:'verified'});
+    await p.call('create_brief',{input:{note:'saved',files:[{name:'body.md',text:'keep'}]}});
+  }
+  const remove={action:'remove',projectId:a.id,confirm:'Order'};
+  registry.recycle(remove);
+  const request=()=>({...remove,action:'purge',registered:false,generation:registry.recycle({action:'list'}).projects[0].generation});
+  const stale=request();
+  registry.recycle({...remove,action:'restore'});registry.recycle(remove);
+  assert.throws(()=>registry.recycle(stale),/批次/);
+  assert.throws(()=>registry.recycle({...request(),confirm:'wrong'}),/批次/);
+  assert.equal(registry.recycle(request()).remaining,0);
+  assert.equal(fs.existsSync(path.join(registry.root,a.id,'artifacts')),false);
+  assert.equal(fs.existsSync(directory),true);
+  assert.equal(registry.tasks.call(b,{action:'list'}).items.length,1);
+  assert.equal((await b.call('list_briefs')).briefs.length,1);
+  assert.equal(registry.recycle({action:'list'}).projects.length,0);
+  await assert.rejects(registry.resolve(a.id));
+  assert.throws(()=>registry.recycle({...remove,action:'restore'}));
+});
+
+test('purging a registered project detaches it locally without modifying the manifest or checkout',async t=>{
+  const {registry,file,directory}=fixture(t,[{id:'cold',config:'missing.json',label:'Offline'}]);
+  const before=fs.readFileSync(file);
+  const args={projectId:'cold',confirm:'Offline'};
+  registry.recycle({...args,action:'remove'});
+  const {generation}=registry.recycle({action:'list'}).projects[0];
+  assert.ok(registry.recycle({...args,generation,registered:true,action:'purge'}).detached);
+  assert.deepEqual(projects(file).recycle({action:'list'}).projects,[]);
+  assert.deepEqual(await projects(file).list(),[]);
+  assert.deepEqual(fs.readFileSync(file),before);
+  assert.ok(fs.existsSync(directory));
+  assert.throws(()=>registry.recycle({...args,action:'restore'}));
+});
+
+test('archive removal is scoped to one project and reversible without deleting receipts',async t=>{
+  const {root}=fixture(t);
+  const {archive}=require('../delivery/desktop/cleanup.cjs');
+  const registry={root,resolve:async projectId=>({info:{workspaceKey:projectId},call:async(_,args)=>({id:args.runId,phase:args.runId==='done'?'complete':'test'})})};
+  const call=(projectId,action='list',key='done',owner)=>archive(registry,{projectId,action,key,owner,type:'run'});
+  const {owner}=await call('p');
+  await assert.rejects(call('p','hide','active',owner),/已结束/);
+  await assert.rejects(call('q','hide','done',owner),/绑定/);
+  assert.deepEqual((await call('p','hide','done',owner)).hidden,['run:done']);
+  assert.deepEqual((await call('q')).hidden,[]);
+  assert.deepEqual((await call('p','restore','done',owner)).hidden,[]);
+});
+
+test('purge rejects unfinished work including dependencies, rolling back bindings and retaining both histories',async t=>{
+  const {registry,directory}=fixture(t);
+  let project=await registry.resolve(registry.manage({action:'create',label:'Demo'}).project.id);
+  registry.bindings.set({directory,projectId:project.id});
+  const task=args=>registry.tasks.call(project,args);
+  const parent=task({action:'create',note:'parent'});
+  const child=task({action:'create',note:'dependent',dependsOn:[parent.taskId]});
+  const base={projectId:project.id,confirm:'Demo'};
+  for(const [index,status] of ['open','doing','verify'].entries()){
+    if(index)task({action:'update',taskId:child.taskId,version:index,status,message:'test'});
+    registry.recycle({...base,action:'remove'});
+    const {generation}=registry.recycle({action:'list'}).projects[0];
+    assert.throws(()=>registry.recycle({...base,action:'purge',generation,registered:false}),/未完成/);
+    registry.recycle({...base,action:'restore'});
+    project=await registry.resolve(project.id);
+    assert.equal(registry.bindings.match(directory).projectId,project.id);
+    assert.deepEqual(task({action:'get',taskId:child.taskId}).dependsOn,[parent.taskId]);
+    assert.equal(task({action:'get',taskId:child.taskId}).version,index+1);
+    if(!index)task({action:'update',taskId:parent.taskId,version:1,status:'done',message:'verified'});
+  }
 });

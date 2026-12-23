@@ -23,7 +23,10 @@ const dict = {
     'lang.en': 'English',
     'project.switch': '切换或管理项目',
     'project.pickTitle': '选择工作项目',
-    'project.pickHint': '下次打开时自动回到这个项目。',
+    'project.start': '创建第一个项目',
+    'project.startHint': '将需求、设计稿和验收记录保存在一个项目里。',
+    'dlg.projectExample': '例如，设备监控台',
+    'project.pickHint': '项目选择仅在当前页面生效，可随时切换。',
     'project.search': '搜索项目',
     'project.emptySearch': '没有匹配的项目',
     'project.new': '＋ 新建项目',
@@ -98,7 +101,7 @@ const dict = {
     'dlg.moveTrash': '移入回收站',
     'dlg.trash': '回收站',
     'dlg.newProject': '新建项目',
-    'dlg.newProjectDesc': '可以直接跟踪任务、收集设计稿和记录验收，无需配置代码仓库。',
+    'dlg.newProjectDesc': '先在本地整理需求和设计稿，稍后可接入代码仓库。',
     'dlg.newProjectName': '项目名称',
     'dlg.createProject': '创建项目',
     'dlg.importSvg': '导入 SVG',
@@ -112,7 +115,7 @@ const dict = {
     'dlg.commandSearchPh': '搜索名称或用途 / Search commands',
     'dlg.commandTip': '点击复制到当前会话 / Click to copy for your agent',
     'dlg.bindings': '目录绑定',
-    'dlg.bindingsDesc': '在这个目录中打开对话时，工作台会自动定位到绑定的项目。',
+    'dlg.bindingsDesc': '从已关联的目录打开对话即可进入项目，无需重复配置。',
     'dlg.dirLabel': '本机目录',
     'dlg.dirPh': '输入本机绝对路径',
     'dlg.bindProject': '绑定项目',
@@ -130,8 +133,8 @@ const dict = {
     'dlg.saveProgress': '保存进度',
     'dlg.historyTitle': '变更记录',
     'dlg.uiKit': '导出 UI 测试',
-    'dlg.uiKitDesc': '输入控件 ID 和断言。同一组步骤可以生成多种格式。导出不会执行测试。',
-    'dlg.caseJson': '用例 JSON',
+    'dlg.uiKitDesc': '选择输出平台，核对带入的用例或打开文件。生成代码不会运行测试。',
+    'dlg.caseJson': '高级 · 编辑用例 JSON',
     'dlg.loadTemplate': '载入格式模板',
     'dlg.openFile': '打开文件',
     'dlg.copyTests': '复制内容',
@@ -139,8 +142,9 @@ const dict = {
     'dlg.generatePreview': '生成预览',
     'dlg.models': 'Agent 与模型',
     'dlg.modelsReload': '重新读取项目配置',
-    'dlg.modelsDiscover': '一键获取模型',
-    'dlg.modelsCatalogHint': '点击「一键获取模型」读取当前环境可用模型',
+    'dlg.loginHelp': '登录与第三方接口',
+    'dlg.loginDetail': '在终端完成授权。Codex 和 Claude 可读取各自 CLI 的 API 配置，AGY 只使用官方客户端。模型目录仅用于选择，实际调用请查看任务记录。',
+    'dlg.modelsCatalogHint': '在对应执行器旁选择「获取模型」',
     'dlg.modelsCallLabel': '模型调用',
     'dlg.modelsUnverified': '未验证',
     'dlg.modelsScope': '仅影响新 CLI 任务。未设备用或全部不可用时等待接管。',
@@ -148,7 +152,7 @@ const dict = {
     'dlg.modelsAgent': '执行器',
     'dlg.modelsModel': '模型',
     'dlg.modelsEffort': '推理强度',
-    'dlg.modelsPlanner': '需求规划',
+    'dlg.modelsPlanner': '主 Agent · 规划',
     'dlg.modelsDev': '开发',
     'dlg.modelsQa': '测试',
     'dlg.modelsReview': '评审',
@@ -205,7 +209,10 @@ const dict = {
     'lang.en': 'English',
     'project.switch': 'Switch or manage project',
     'project.pickTitle': 'Choose Project',
-    'project.pickHint': 'Automatically returns to this project next time.',
+    'project.start': 'Create your first project',
+    'project.startHint': 'Keep briefs, designs and acceptance records in one project.',
+    'dlg.projectExample': 'e.g. Device dashboard',
+    'project.pickHint': 'Your selection applies to this page. Switch at any time.',
     'project.search': 'Search projects',
     'project.emptySearch': 'No matching projects',
     'project.new': '+ New Project',
@@ -294,7 +301,7 @@ const dict = {
     'dlg.commandSearchPh': 'Search commands or descriptions',
     'dlg.commandTip': 'Click to copy for your agent',
     'dlg.bindings': 'Folder Bindings',
-    'dlg.bindingsDesc': 'Opening an agent chat inside a bound folder automatically focuses that project.',
+    'dlg.bindingsDesc': 'Open a chat in a linked folder to use its project. No further setup is needed.',
     'dlg.dirLabel': 'Local directory',
     'dlg.dirPh': 'Enter an absolute local path',
     'dlg.bindProject': 'Bind project',
@@ -321,8 +328,9 @@ const dict = {
     'dlg.generatePreview': 'Generate Preview',
     'dlg.models': 'Agents & Models',
     'dlg.modelsReload': 'Reload project config',
-    'dlg.modelsDiscover': 'Discover Models',
-    'dlg.modelsCatalogHint': 'Click "Discover Models" to inspect locally available CLI models',
+    'dlg.loginHelp': 'Sign-in and custom endpoints',
+    'dlg.loginDetail': 'Sign in from a terminal. Codex and Claude use their own CLI API settings. AGY uses the official CLI only. Check task history for actual execution results.',
+    'dlg.modelsCatalogHint': 'Choose Discover for each CLI',
     'dlg.modelsCallLabel': 'Model check',
     'dlg.modelsUnverified': 'Unverified',
     'dlg.modelsScope': 'Applies to future CLI runs only. Waits for takeover if no fallback is available.',
@@ -330,7 +338,7 @@ const dict = {
     'dlg.modelsAgent': 'Provider',
     'dlg.modelsModel': 'Model',
     'dlg.modelsEffort': 'Effort',
-    'dlg.modelsPlanner': 'Planner',
+    'dlg.modelsPlanner': 'Lead · Planner',
     'dlg.modelsDev': 'Developer',
     'dlg.modelsQa': 'QA',
     'dlg.modelsReview': 'Review',
@@ -380,6 +388,7 @@ export function setLang(lang) {
   const next = lang === 'en' ? 'en' : 'zh-CN';
   document.documentElement.lang = next;
   try { localStorage.setItem(LANG_KEY, next); } catch {}
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('devbaton:langchange'));
   return next;
 }
 
@@ -442,9 +451,11 @@ export function labelPhase(phase) {
 
 export function labelDeliveryStatus(status) {
   const map = {
+    SIMULATION: ['演练快照', 'Simulation'],
     DRAFTING: ['规划中', 'Drafting'],
     PENDING: ['待排期', 'Pending'],
     SCHEDULED: ['已预约', 'Scheduled'],
+    WAITING_CANDIDATE: ['待提交候选', 'Awaiting candidate'],
     IN_PROGRESS: ['执行中', 'Running'],
     PAUSED: ['已暂停', 'Paused'],
     AWAITING_ACCEPTANCE: ['待验收', 'Awaiting Acceptance'],
@@ -499,7 +510,9 @@ export function labelCheck(name, projectInfo) {
 }
 
 export function runDisplayStatus(run) {
+  if (run?.simulation) return labelDeliveryStatus('SIMULATION');
   if (!run) return '';
+  if (run.phase === 'manual' && run.deliveryStatus==='PAUSED') return bi('待检查','Checks required');
   if (run.phase === 'manual') return bi('人工验收中', 'Manual Acceptance');
   if (run.decision?.action === 'closed' || run.closed) return bi('已终止归档', 'Closed');
   if (run.decision?.manual || run.manualAccepted) return bi('已人工归档', 'Manually Accepted');
@@ -509,13 +522,19 @@ export function runDisplayStatus(run) {
     if (run.testOnly && run.canRetest) return bi('检查未通过', 'Checks Failed');
     return bi('已暂停 · ', 'Paused · ') + labelPhase(run.phase);
   }
+  if (run.phase === 'complete' && (run.testOnly || run.profile === 'candidate')) {
+    return bi('检查已完成', 'Checks completed');
+  }
   if (run.waiting?.manual?.length) return bi('等待放行', 'Waiting Release');
   if (run.waiting?.scheduled?.length) return bi('等待预约时间', 'Scheduled');
+  if(classifyDeliveryStatus(null,run)==='WAITING_CANDIDATE')return labelDeliveryStatus('WAITING_CANDIDATE');
   return labelPhase(run.phase) || bi('运行中', 'Running');
 }
 
 export function classifyDeliveryStatus(draft, run) {
+  if (run?.simulation || draft?.simulation) return 'SIMULATION';
   if (run && (run.phase !== 'complete' || !draft || run.draftVersion === draft.version)) {
+    if (run.waitingForCandidate) return 'WAITING_CANDIDATE';
     if (run.deliveryStatus) return run.deliveryStatus;
     if (run.phase === 'complete') return (run.closed || run.manualAccepted) ? 'ARCHIVED' : 'DONE';
     if (run.phase === 'awaiting_acceptance' || run.phase === 'manual') return 'AWAITING_ACCEPTANCE';

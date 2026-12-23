@@ -61,7 +61,8 @@ async function setup(t) {
       if (!Object.hasOwn(rows,id)) throw Error('unregistered');
       return rows[id];
     },
-    list: () => Object.keys(rows).map(id => ({id,online:true}))
+    tasks:{call:()=>({items:[],total:0})},
+    list: () => Object.keys(rows).map(id => ({id,label:id,online:true,profile:'local',platform:'web'}))
   };
   const origin = await temporary(t,bridge(registry,0));
   return { origin, rows, calls, disconnected, first:origin+'/workflows/alpha/', second:origin+'/workflows/beta/' };
@@ -73,13 +74,13 @@ test('registered panels use only the selected MCP and archive, without forwardin
   const {first,second,origin,rows,calls} = await setup(t);
   for (const route of [first,first+'studio/']) {
     const response = await fetch(route.slice(0,-1)+'?view=home',{redirect:'manual'});
-    assert.equal(response.status,308);
-    assert.equal(new URL(response.headers.get('location'),origin).href,route+'?view=home');
+    assert.equal(response.status,route===first?307:308);
+    assert.equal(new URL(response.headers.get('location'),origin).href,route===first?origin+'/?view=home&projectId=alpha':route+'?view=home');
   }
   assert.equal(calls.length,0);
   const data = await (await fetch(first+'project')).json();
   assert.equal(data.binding,rows.alpha.info.workspaceKey);
-  assert.equal(data.linkedPilot,second);
+  assert.equal(data.linkedPilot,origin+'/?view=home&projectId=beta');
   assert.equal((await (await fetch(second+'project')).json()).linkedPilot,undefined);
   const results = await Promise.all([first,second].map(async url => {
     const req = json({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'project_info'}});
@@ -144,51 +145,28 @@ test('brief events arrive before completion and closing a tab releases the upstr
   await disconnected;
 });
 
-test('browser opens the complete project panel and embedded studio on one origin', {timeout:45000}, async t => {
-  const {first,calls,origin} = await setup(t);
-  const browser = await launchBrowser(chromium);
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  page.setDefaultTimeout(8000);
-  const errors = [], requests = [];
-  page.on('pageerror',e => errors.push(e.message));
-  page.on('request',req => requests.push(req.url()));
-  await page.goto(first+'?view=workbench');
-  const frame = page.frameLocator('#studio');
-  await frame.locator('#svgInput').fill('<svg/>');
-  assert.equal(await page.locator('#endpoint').textContent(),origin+'/mcp');
-  assert.equal(await page.locator('.brand').getAttribute('href'),'/?view=home&projectId=alpha');
-  assert.match(await page.locator('.brand').textContent(),/DevBaton\s*交付工作台/);
-  assert.equal(await page.locator('#peer a,#ohos-entry').count(),0);
-  assert.equal(await page.locator('#quick-task').getAttribute('href'),'/?projectId=alpha&mode=task');
-  assert.equal(await page.locator('#test-center').getAttribute('href'),'/?view=tests&projectId=alpha');
-  assert.equal(await page.locator('#project-tickets').getAttribute('href'),'/?projectId=alpha&view=tasks');
-  assert.equal(await frame.locator('#openDelivery').getAttribute('href'),first);
-  assert.equal(await frame.locator('#mcpEndpointBadge code').textContent(),origin+'/mcp');
-  await page.locator('#tabs [data-view="requirements"]').click();
-  await frame.locator('#pageRequirements').waitFor();
-  await page.locator('#tabs [data-view="workbench"]').click();
-  assert.equal(await frame.locator('#svgInput').inputValue(),'<svg/>');
-  assert.ok(calls.some(c => c.url === '/studio/api/mcp/bundles' && c.id === 'alpha'));
-  assert.ok(calls.some(c => c.url === '/mcp' && c.id === 'alpha'));
-  await page.setViewportSize({width:360,height:800});
-  await page.locator('.setup-link').click();
-  await page.locator('#copy-endpoint').waitFor();
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
-  for (const [route, target] of [
-    ['status','#show-history[aria-pressed=true]'], ['tasks','#show-tasks[aria-pressed=true]'],
-    ['test','#test-source'], ['pr','#entry-hint'], ['review','#entry-hint']
-  ]) {
-    await page.goto(first+'#'+route);
-    await page.locator(target).waitFor();
-    if (route === 'pr' || route === 'review') {
-      assert.match(await page.locator(target).innerText(),route === 'pr' ? /PR/ : /评审/);
-    }
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
+test('legacy pages redirect to the unified workbench with pinned project, selected run and no panel scripts',async t=>{
+  const {first,origin,calls}=await setup(t);
+  for(const [query,target] of [['','home&projectId=alpha'],['?projectId=beta&run=R-1','plan&projectId=alpha&run=R-1'],['?draft=d','plan&projectId=alpha&draft=d'],['?view=test','tests&projectId=alpha']]){
+    const result=await fetch(first+query,{redirect:'manual'});
+    assert.equal(result.status,307);
+    assert.equal(result.headers.get('location'),'/?view='+target);
   }
-  const methods = calls.filter(c => c.url === '/mcp').map(c => JSON.parse(c.body).params.name);
-  assert.ok(methods.every(name => ['project_info','list_runs','list_drafts','list_components'].includes(name)), methods.join(', '));
-  assert.deepEqual(requests.filter(url => !url.startsWith(first)),[]);
+  assert.equal((await fetch(first+'panel.js')).status,404);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:360,height:800}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(first+'?view=workbench');
+  await page.waitForURL(origin+'/?view=assets&projectId=alpha');
+  await page.reload();
+  await page.getByTestId('workspace.more').waitFor();
+  assert.equal(await page.locator('#studio,#tabs').count(),0);
+  await page.goto(first+'studio/');
+  await page.locator('#svgInput').fill('<svg/>');
+  assert.equal(await page.locator('#mcpEndpointBadge code').textContent(),origin+'/mcp');
+  assert.ok(calls.some(c=>c.url==='/studio/api/mcp/bundles'&&c.id==='alpha'));
   assert.deepEqual(errors,[]);
 });
 
@@ -204,14 +182,16 @@ test('UI export transfers only selected saved page cases, without losing edits o
   draft.cases.push({id:'machine',check:'quality',expected:'Pass',owner:'settings'});
   const baseSha = 'a'.repeat(40);
   const run = {id:'r1',draftId:'sample',draftVersion:1,candidateSha:baseSha,
-    phase:'test',testOnly:true,paused:true,canRetest:true};
+    phase:'test',testOnly:true,paused:true,canRetest:true,updatedAt:'2026-01-01'};
   const methods = [];
+  const requestedRuns = [];
   await page.route(first+'mcp', async route => {
     const {id,params:{name}} = route.request().postDataJSON();
+    if(name==='run_status') requestedRuns.push(route.request().postDataJSON().params.arguments.runId);
     methods.push(name);
     const result = { project_info:{project:'alpha',baseSha,checkModes:{functional:'web'},
         testChecks:['functional'],caseChecks:['functional']},
-      list_runs:{runs:[run]},
+      list_runs:{runs:[{...run,id:'archived',phase:'complete',closed:true,updatedAt:'2026-01-02'},run]},
       run_status:{...run,evidence:[{check:'functional',status:'FAIL',cases:[
         {id:draft.cases[0].id,status:'FAIL',step:2,action:'select',testId:'mode',observed:'off'}
       ]}]},
@@ -220,35 +200,68 @@ test('UI export transfers only selected saved page cases, without losing edits o
     if (!result) return route.continue();
     await route.fulfill({json:{jsonrpc:'2.0',id,result:{structuredContent:result}}});
   });
-  const target = origin+'/?view=testui&projectId=alpha';
-  await page.goto(first+'#test');
-  const launch = page.locator('#export-ui:enabled');
-  await launch.waitFor();
-  assert.match(await page.locator('#test-runtime').innerText(), /Playwright.*1 条页面用例/);
-  await page.locator('#test-brief .badge.FAIL').waitFor();
-  assert.match(await page.locator('#test-brief').innerText(), /第 2 步.*mode.*off/);
-  assert.equal(await page.locator('#test-brief details[open] .test-steps li').count(),draft.cases[0].steps.length);
-  assert.match(await page.locator('#last-test').innerText(), /查看证据与复测/);
-  await page.locator('#test-brief details[open] button').click();
-  await page.locator('#fields[open]').waitFor();
-  run.candidateSha = 'b'.repeat(40);
-  await page.locator('#tabs [data-view=tests]').click();
-  await page.locator('#last-test').filter({hasText:'其他提交'}).waitFor();
-  assert.equal(await page.locator('#test-brief .badge.FAIL:visible').count(),0);
-  assert.match(await launch.innerText(), /· 1$/);
-  const textarea = page.locator('#draft-json');
-  const saved = await textarea.inputValue();
-  await textarea.evaluate(el => { el.value += ' '; });
-  await launch.click();
-  await page.locator('#entry-hint').filter({hasText:'请先保存'}).waitFor();
-  assert.equal(await textarea.inputValue(),saved+' ');
-  await textarea.evaluate((el,value) => { el.value=value; },saved);
-  await launch.click();
-  await page.waitForURL(target);
+  await page.goto(first+'?view=test');
+  await page.waitForURL(origin+'/?view=tests&projectId=alpha');
+  await page.getByTestId('cases.export-ui').click();
+  assert.ok(requestedRuns.includes(run.id) && !requestedRuns.includes('archived'));
   const {id,expected,steps} = draft.cases[0];
   await page.locator('#uiKit[open]').waitFor();
   const received = JSON.parse(await page.locator('#caseInput').inputValue());
   assert.equal(await page.evaluate(() => sessionStorage.getItem('devbaton.ui.export')),null);
   assert.deepEqual(received,{cases:[{id,expected,steps}]});
-  assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','get_draft','list_components'].includes(name)),methods.join(', '));
+  assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','get_draft','list_components','list_briefs','get_page_cases'].includes(name)),methods.join(', '));
+  methods.length=0;
+  await page.goto(origin+'/?view=plan&projectId=alpha&run=r1');
+  await page.getByText('仅自动检查',{exact:true}).waitFor();
+  assert.equal(await page.getByText('CLI 运行',{exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:'Agent 会话'}).count(),0);
+  await page.getByRole('button',{name:'补测当前提交'}).click();
+  await page.getByTestId('run.confirm').getByText(/不会派发 AI/).waitFor();
+  await page.keyboard.press('Escape');
+  assert.ok(methods.every(name => ['project_info','list_runs','run_status','list_drafts','list_briefs','run_delta'].includes(name)),methods.join(', '));
+});
+
+test('workbench permits decoding locally assembled evidence images under its real CSP',async t=>{
+  const {origin}=await setup(t);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.goto(origin+'/?view=plan&projectId=alpha');
+  const width=await page.evaluate(async()=>{
+    const canvas=document.createElement('canvas');
+    canvas.width=8;
+    const url=URL.createObjectURL(await new Promise(resolve=>canvas.toBlob(resolve,'image/png')));
+    const img=new Image();
+    try { img.src=url; await img.decode(); return img.naturalWidth; }
+    finally { URL.revokeObjectURL(url); }
+  });
+  assert.equal(width,8);
+});
+
+test('manual verification does not mark missing review or tests as passed',async t=>{
+  const {first}=await setup(t);
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const run={id:'r1',title:'本地核验',draftId:'d1',draftVersion:1,phase:'manual',sessionMode:true,
+    paused:true,requiredChecks:['review','functional'],tasks:[],evidence:[],candidateSha:'a'.repeat(40),
+    manual:{key:'v1',note:'',steps:[],checked:[]}};
+  await page.route(first+'mcp',async route=>{
+    const {id,params:{name}}=route.request().postDataJSON();
+    const data={list_runs:{runs:[run]},list_drafts:{drafts:[{id:'d1',title:run.title,version:1}]},
+      list_briefs:{briefs:[]},run_delta:{run,seq:1},run_status:run}[name];
+    if(!data)return route.continue();
+    await route.fulfill({json:{jsonrpc:'2.0',id,result:{structuredContent:data}}});
+  });
+  await page.goto(first+'?view=plan');
+  const entry=page.locator('[data-run-id="r1"]');
+  await entry.getByText('去验收 →',{exact:true}).waitFor();
+  await entry.click();
+  await page.getByTestId('local.verification').waitFor();
+  for(const label of ['独立评审','功能测试'])await page.getByTitle(label+' · 未执行',{exact:true}).waitFor();
+  await page.getByTitle('独立评审 · 未执行').click();
+  assert.equal(await page.getByTestId('local.verification').count(),0);
+  await page.getByText('本地人工核验',{exact:true}).click();
+  await page.getByTestId('local.verification').waitFor();
 });

@@ -59,7 +59,14 @@ function previews(config) {
           if (response) {
             await response.body?.cancel();
             requireThat(!failure && response.status < 400, failure || 'Preview HTTP ' + response.status);
-            resolve({ url, candidateSha: run.candidateSha });
+            const demo = response.headers.get('x-devbaton-preview-project');
+            const simulation = !!demo && /^[a-zA-Z0-9_-]+$/.test(demo);
+            const entry = simulation ? url + '?view=home&projectId=' + encodeURIComponent(demo) : url;
+            const csp = response.headers.get('content-security-policy') || '';
+            requireThat(!/frame-ancestors\s+'(?:self|none)'\s*(;|$)/i.test(csp) &&
+              !/^(deny|sameorigin)$/i.test(response.headers.get('x-frame-options') || ''),
+              '此候选版本禁止嵌入预览，请在当前验收页查看测试证据。');
+            resolve({ url:entry, candidateSha:run.candidateSha, ...(simulation && {simulation:true}) });
             return await processDone;
           }
           await delay(100, undefined, { signal });

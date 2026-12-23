@@ -28,25 +28,38 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     : path.join(path.dirname(filename),'.uiforge-inbox',path.basename(filename));
   const managedFile=path.join(root,'managed-projects.json');
   const managedDir=path.join(root,'workflows');
-  if(fs.existsSync(managedFile)){
-    try{
-      const saved=JSON.parse(fs.readFileSync(managedFile,'utf8'));
-      for(const row of saved.projects||[]){
-        if(!row||all.has(row.id))continue;
-        const file=path.resolve(root,row.config);
-        if(configured.has(file)||!fs.existsSync(file))continue;
-        requireThat(typeof row.id==='string'&&/^[a-zA-Z][\w-]{0,31}$/.test(row.id),'项目代号无效');
-        requireThat(typeof row.label==='string'&&row.label.trim()&&row.label.length<=80,'项目名称无效');
-        configured.add(file);
-        all.set(row.id,{id:row.id,label:row.label,file,example:false,managed:true});
-      }
-    }catch{}
+  // Another desktop/CLI process can register a workflow while this one is running.
+  let managedStamp;
+  function refreshManaged(){
+    const stat=fs.statSync(managedFile,{throwIfNoEntry:false,bigint:true});
+    const stamp=stat&&[stat.ino,stat.mtimeNs,stat.size].join('/');
+    if(stamp===managedStamp)return;
+    const saved=stat?JSON.parse(fs.readFileSync(managedFile,'utf8')):{projects:[]};
+    requireThat(Array.isArray(saved.projects),'托管项目清单无效，请检查配置');
+    const next=new Map();
+    const files=new Set();
+    for(const row of saved.projects){
+      if(!row||all.has(row.id)&&!all.get(row.id).managed)continue;
+      const file=path.resolve(root,row.config);
+      if(configured.has(file)||files.has(file)||!fs.existsSync(file))continue;
+      requireThat(typeof row.id==='string'&&/^[a-zA-Z][\w-]{0,31}$/.test(row.id),'项目代号无效');
+      requireThat(typeof row.label==='string'&&row.label.trim()&&row.label.length<=80,'项目名称无效');
+      files.add(file);
+      const prev=all.get(row.id);
+      next.set(row.id,prev?.file===file&&prev.label===row.label?prev:
+        {id:row.id,label:row.label,file,example:false,managed:true});
+    }
+    for(const [id,row] of all)if(row.managed&&!next.has(id))all.delete(id);
+    for(const [id,row] of next)all.set(id,row);
+    managedStamp=stamp;
   }
+  refreshManaged();
   const designs=require('./collections.cjs').collections(root,all);
   // A closed-and-restored project reuses its data but invalidates old handles.
   // Re-check after asynchronous discovery and before subsequent tool calls.
   const handles=new WeakMap();
   function active(id){
+    refreshManaged();
     requireThat(typeof id==='string','请明确指定已注册的 projectId');
     const state=designs.lifecycle(id).get(id);
     requireThat(!state?.removed,'项目已移除，请在回收站恢复后重新打开');
@@ -56,14 +69,14 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     const check=()=>requireThat(active(project.id)===generation,'项目状态已改变，请重新打开');
     check();
     handles.set(project,check);
-    for(const key of ['call','schema'])if(project[key]){
+    for(const key of ['call','schema','setupGithub','setupGithubPush'])if(project[key]){
       const invoke=project[key];
       project[key]=async(...args)=>{ check(); return invoke(...args); };
     }
     return project;
   }
   // No active-project variable. A stale port or changed repository must never receive another project's data.
-  async function resolve(id){
+  async function resolve(id,{identityOnly=false}={}){
     const generation=active(id);
     const row=all.get(id);
     if(!row)return pin(designs.resolve(id),generation);
@@ -76,7 +89,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     client.workspaceKey=workspaceKey(config);
     requireThat(!row.key || row.key===client.workspaceKey,'项目绑定已改变，请重新连接桌面服务');
     let info;
-    try { info=await client.call('project_info'); }
+    try { info=identityOnly?await client.call('project_info',{identityOnly:true}).catch(()=>client.call('project_info')):await client.call('project_info'); }
     catch {throw new Error(id+' 未启动或项目绑定已变化，请检查工作流和端口');}
     requireThat(info.workspaceKey===client.workspaceKey && info.project===config.project && info.platform===config.platform,'工作流与注册项目不匹配，请更新并重启对应项目');
     // Use paths from our trusted local manifest only, never an MCP response.
@@ -89,6 +102,8 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     }
     row.key=client.workspaceKey;
     return pin({id,label:row.label,info,base,call:client.call.bind(client),
+      setupGithub:clientId=>require('../github-auth.cjs').configureClient(config,clientId),
+      setupGithubPush:input=>require('../github-auth.cjs').configurePush(config,input),
       async schema(action){
         const entry=(await client.request('tools/list',{})).tools.find(t=>t.name===action);
         requireThat(entry,'当前项目未提供此操作');
@@ -96,10 +111,11 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
       }},generation);
   }
   async function list(only){
+    refreshManaged();
     const workflows=await Promise.all([...all.values()].filter(row=>!only||row.id===only).map(async({id,label,example})=>{
       const meta=example?{id,label,example:true}:{id,label};
       try {
-        const {info}=await resolve(id);
+        const {info}=await resolve(id,{identityOnly:true});
         return {...meta,platform:info.platform,binding:info.workspaceKey,online:true,profile:info.profile};
       }catch {return {...meta,online:false};}
     }));
@@ -108,7 +124,7 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
     if(only&&all.has(only))return visible;
     return [...visible,...designs.list().filter(row=>!only||row.id===only)];
   }
-  const bindings=require('./bindings.cjs').bindings({root,all,designs});
+  const bindings=require('./bindings.cjs').bindings({root,all,designs,refreshManaged});
   const storage=require('./tasks.cjs').tasks(root);
   const tasks={
     call(project,args){
@@ -129,25 +145,33 @@ function projects(filename=process.env.UIFORGE_PROJECTS || defaultFile){
   };
   const isInbox=id=>!all.has(id)&&designs.list().some(item=>item.id===id);
   const aliasFor=file=>{
+    refreshManaged();
     const id=[...all.values()].find(row=>row.file===path.resolve(file))?.id;
     return id&&!designs.lifecycle(id).get(id)?.removed?id:undefined;
   };
   function registerManaged({id,label,file}){
+    refreshManaged();
     requireThat(typeof id==='string'&&/^[a-zA-Z][\w-]{0,31}$/.test(id),'项目代号必须唯一，使用英文开头，最长 32 位');
     requireThat(typeof label==='string'&&label.trim()&&label.length<=80,'请指定项目名称');
     const resolved=path.resolve(file);
     requireThat(fs.existsSync(resolved),'托管项目配置文件不存在');
-    requireThat(!all.has(id)&&!configured.has(resolved),'项目代号或配置文件已存在');
+    requireThat(!all.has(id)&&![...all.values()].some(row=>row.file===resolved),'项目代号或配置文件已存在');
     const current=fs.existsSync(managedFile)?JSON.parse(fs.readFileSync(managedFile,'utf8')):{projects:[]};
     const next={projects:[...(current.projects||[]).filter(p=>p.id!==id),{id,label:label.trim(),config:path.relative(root,resolved)||resolved}]};
-    writeAtomic(managedFile,JSON.stringify(next,null,2)+'\n');
-    configured.add(resolved);
-    all.set(id,{id,label:label.trim(),file:resolved,example:false,managed:true});
     const cfg=parseConfig(resolved);
-    if(cfg.repo)bindings.set({directory:cfg.repo,projectId:id});
+    writeAtomic(managedFile,JSON.stringify(next,null,2)+'\n');
+    try {
+      refreshManaged();
+      if(cfg.repo)bindings.set({directory:cfg.repo,projectId:id});
+    } catch(error) {
+      writeAtomic(managedFile,JSON.stringify(current,null,2)+'\n');
+      refreshManaged();
+      throw error;
+    }
     return {id,label:label.trim(),file:resolved,repo:cfg.repo};
   }
   function registeredConfigs(){
+    refreshManaged();
     const list=[];
     for(const row of all.values()){
       try{list.push({id:row.id,...parseConfig(row.file)});}catch{}

@@ -1,19 +1,20 @@
 'use strict';
 
 const { execFileSync } = require('node:child_process');
-const SUPPORTED_FORGES = ['github', 'gitlab', 'gitea', 'gerrit'];
+const SUPPORTED_FORGES = ['github', 'gitlab', 'gitea', 'gerrit', 'gitee'];
 
 function resolveForgeToken(provider, tokenEnv) {
   const key = tokenEnv || {
     github: 'DELIVERY_GITHUB_TOKEN',
     gitlab: 'DELIVERY_GITLAB_TOKEN',
     gitea: 'DELIVERY_GITEA_TOKEN',
-    gerrit: 'DELIVERY_GERRIT_TOKEN'
+    gerrit: 'DELIVERY_GERRIT_TOKEN',
+    gitee: 'DELIVERY_GITEE_TOKEN'
   }[provider];
   if (process.env[key]) return process.env[key];
   if (provider === 'github' && !tokenEnv) {
     try {
-      const out = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const out = execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', windowsHide:true, timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
       if (out) return out;
     } catch {}
   }
@@ -29,6 +30,7 @@ function detectProvider(hostOrUrl = '') {
   if (!s) return 'github';
   if (s.includes('gitlab')) return 'gitlab';
   if (s.includes('gitea') || s.includes('forgejo')) return 'gitea';
+  if (s.includes('gitee')) return 'gitee';
   if (s.includes('gerrit')) return 'gerrit';
   return 'github';
 }
@@ -46,7 +48,8 @@ function createForgeClient(provider, settings, branch, request, signal) {
     github: 'DELIVERY_GITHUB_TOKEN',
     gitlab: 'DELIVERY_GITLAB_TOKEN',
     gitea: 'DELIVERY_GITEA_TOKEN',
-    gerrit: 'DELIVERY_GERRIT_TOKEN'
+    gerrit: 'DELIVERY_GERRIT_TOKEN',
+    gitee: 'DELIVERY_GITEE_TOKEN'
   }[provider];
   const token = resolveForgeToken(provider, settings.tokenEnv);
   check(token, provider.toUpperCase() + '_TOKEN_MISSING', '缺少 ' + provider + ' 发布凭据（' + tokenEnv + '）');
@@ -55,12 +58,14 @@ function createForgeClient(provider, settings, branch, request, signal) {
     github: 'https://api.github.com',
     gitlab: 'https://gitlab.com',
     gitea: 'https://gitea.com',
-    gerrit: ''
+    gerrit: '',
+    gitee: 'https://gitee.com'
   }[provider]).replace(/\/+$/, '');
   check(baseApi, provider.toUpperCase() + '_API_MISSING', '请配置 ' + provider + ' 接口地址 api');
 
   const authHeader = provider === 'gitlab' ? { 'PRIVATE-TOKEN': token }
     : provider === 'gitea' ? { Authorization: 'token ' + token }
+    : provider === 'gitee' ? { Authorization: 'Bearer ' + token }
     : provider === 'gerrit' ? { Authorization: /^(?:Basic|Bearer) /.test(token) ? token : 'Bearer ' + token }
     : { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json' };
 
@@ -81,6 +86,8 @@ function createForgeClient(provider, settings, branch, request, signal) {
   if (provider === 'github') {
     const owner = repository.split('/')[0];
     const query = new URLSearchParams({ state: 'all', head: owner + ':' + branch, base: target });
+    const prMode = settings.prMode || 'draft_pr';
+    const mergeMethod = ['merge', 'squash', 'rebase'].includes(settings.mergeMethod) ? settings.mergeMethod : 'merge';
     return {
       provider,
       call,
@@ -92,7 +99,7 @@ function createForgeClient(provider, settings, branch, request, signal) {
       async create(body) {
         return call('/repos/' + repository + '/pulls', {
           method: 'POST',
-          body: JSON.stringify({ title: request.title || 'Delivery ' + request.runId, head: branch, base: target, body, draft: true })
+          body: JSON.stringify({ title: request.title || 'Delivery ' + request.runId, head: branch, base: target, body, draft: prMode !== 'ready_pr' })
         });
       },
       async getState(number) {
@@ -114,7 +121,7 @@ function createForgeClient(provider, settings, branch, request, signal) {
       async merge(number, sha) {
         const result = await call('/repos/' + repository + '/pulls/' + number + '/merge', {
           method: 'PUT',
-          body: JSON.stringify({ sha, merge_method: 'merge' })
+          body: JSON.stringify({ sha, merge_method: mergeMethod })
         });
         return { merged: result.merged === true, sha: result.sha };
       }
@@ -124,6 +131,8 @@ function createForgeClient(provider, settings, branch, request, signal) {
   if (provider === 'gitlab') {
     const project = encodeURIComponent(repository);
     const base = '/api/v4/projects/' + project + '/merge_requests';
+    const prMode = settings.prMode || 'draft_pr';
+    const mergeMethod = settings.mergeMethod || 'merge';
     const normalize = mr => mr && {
       ...mr,
       number: mr.iid,
@@ -143,9 +152,10 @@ function createForgeClient(provider, settings, branch, request, signal) {
       },
       async create(body) {
         const title = request.title || 'Delivery ' + request.runId;
+        const mrTitle = prMode === 'ready_pr' ? title : 'Draft: ' + title;
         const mr = await call(base, {
           method: 'POST',
-          body: JSON.stringify({ source_branch: branch, target_branch: target, title: 'Draft: ' + title, description: body })
+          body: JSON.stringify({ source_branch: branch, target_branch: target, title: mrTitle, description: body })
         });
         return normalize(mr);
       },
@@ -170,7 +180,7 @@ function createForgeClient(provider, settings, branch, request, signal) {
       async merge(number, sha) {
         const result = await call(base + '/' + number + '/merge', {
           method: 'PUT',
-          body: JSON.stringify({ sha })
+          body: JSON.stringify({ sha, ...(mergeMethod === 'squash' ? { squash: true } : {}) })
         });
         return { merged: result.state === 'merged' || result.merged === true, sha: result.merge_commit_sha || sha };
       }
@@ -179,6 +189,8 @@ function createForgeClient(provider, settings, branch, request, signal) {
 
   if (provider === 'gitea') {
     const base = '/api/v1/repos/' + repository + '/pulls';
+    const prMode = settings.prMode || 'draft_pr';
+    const mergeMethod = settings.mergeMethod || 'merge';
     return {
       provider,
       call,
@@ -190,9 +202,10 @@ function createForgeClient(provider, settings, branch, request, signal) {
       },
       async create(body) {
         const title = request.title || 'Delivery ' + request.runId;
+        const prTitle = prMode === 'ready_pr' ? title : 'WIP: ' + title;
         return call(base, {
           method: 'POST',
-          body: JSON.stringify({ head: branch, base: target, title: 'WIP: ' + title, body })
+          body: JSON.stringify({ head: branch, base: target, title: prTitle, body })
         });
       },
       async getState(number) {
@@ -212,11 +225,67 @@ function createForgeClient(provider, settings, branch, request, signal) {
         };
       },
       async merge(number, sha) {
+        const doMethod = mergeMethod === 'squash' ? 'squash' : mergeMethod === 'rebase' ? 'rebase' : 'merge';
         const result = await call(base + '/' + number + '/merge', {
           method: 'POST',
-          body: JSON.stringify({ Do: 'merge', head_commit_id: sha })
+          body: JSON.stringify({ Do: doMethod, head_commit_id: sha })
         });
         return { merged: result?.merged !== false, sha: result?.sha || sha };
+      }
+    };
+  }
+
+  if (provider === 'gitee') {
+    const base = '/api/v5/repos/' + repository + '/pulls';
+    const prMode = settings.prMode || 'draft_pr';
+    const mergeMethod = settings.mergeMethod || 'merge';
+    return {
+      provider,
+      call,
+      async lookup() {
+        const query = new URLSearchParams({ state: 'all', head: branch, base: target });
+        const list = await call(base + '?' + query);
+        const matches = Array.isArray(list) ? list : [];
+        check(matches.length <= 1, 'PR_AMBIGUOUS', '请核对与此分支关联的 Gitee PR', 'REVIEW');
+        return matches[0];
+      },
+      async create(body) {
+        const title = request.title || 'Delivery ' + request.runId;
+        const prTitle = prMode === 'ready_pr' ? title : '[WIP] ' + title;
+        return call(base, {
+          method: 'POST',
+          body: JSON.stringify({
+            head: branch,
+            base: target,
+            title: prTitle,
+            body,
+            draft: prMode !== 'ready_pr'
+          })
+        });
+      },
+      async getState(number) {
+        const pr = await call(base + '/' + number);
+        return {
+          number: pr.number,
+          merged: pr.state === 'merged' || pr.merged === true,
+          open: pr.state === 'open',
+          draft: pr.draft === true || /^\[?WIP\]?:/i.test(pr.title || ''),
+          conflict: pr.mergeable === false,
+          mergeable: pr.mergeable === true,
+          headSha: pr.head?.sha,
+          headRef: pr.head?.ref,
+          baseRef: pr.base?.ref,
+          baseSha: pr.base?.sha,
+          raw: pr
+        };
+      },
+      async merge(number, sha) {
+        const method = mergeMethod === 'squash' ? 'squash' : mergeMethod === 'rebase' ? 'rebase' : 'merge';
+        const result = await call(base + '/' + number + '/merge', {
+          method: 'PUT',
+          body: JSON.stringify({ merge_method: method, sha })
+        });
+        return { merged: result?.merged !== false && result?.state !== 'open', sha: result?.sha || sha };
       }
     };
   }

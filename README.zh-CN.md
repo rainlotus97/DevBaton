@@ -4,7 +4,7 @@
 
 DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、一项技术改动或一份需求文档开始，在当前 Agent 对话里确定范围、任务和验收标准。工作流负责执行与检查，最后由你查看证据、体验候选版本、决定是否交付。
 
-[快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
+[DSH 插件、离线验证与项目助手](docs/unified-runtime.zh-CN.md) · [3.0 工作流与验证](docs/devbaton-v3.zh-CN.md) · [快速开始](#快速开始) · [选择工作方式](#选择工作方式) · [接入业务仓库](docs/guide.zh-CN.md#接入业务仓库) · [测试与验收](docs/guide.zh-CN.md#测试与验收) · [常见问题](docs/guide.zh-CN.md#常见问题)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/devbaton-dark.png">
@@ -18,10 +18,10 @@ DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、�
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git
 cd DevBaton
-npm ci
-npm run desktop
-npm run open -- -full
+npm run setup
 ```
+
+Windows 双击 `DevBaton.vbs`，macOS 双击 `DevBaton.command`，也可使用上面的命令。安装器准备依赖、启动工作台，并尝试注册 Codex MCP 与安装随附技能。保留客户端配置请用 `npm run setup -- --no-codex`。在 **更多 → 安装与接入** 完成目录绑定和可选的 GitHub 授权。详见[首次安装与 SVG 规则](docs/first-run.zh-CN.md)。
 
 日常使用可运行 `npm run open -- -full` 打开[完整工作台](http://127.0.0.1:47653/)。
 
@@ -69,6 +69,12 @@ npm run mcp:doctor
 
 [浏览器扩展](extensions/svg-inbox)收集 SVG，[完整工作台](http://127.0.0.1:47653/)管理设计与项目，MCP 供 Agent 调用。三者共用本机 **47653** 服务。各后台的作用见[入口说明](docs/guide.zh-CN.md#入口说明)。
 
+## 控制模型消耗
+
+工作台的项目助手会先显示本地参考。只有主动发送给主 Agent 才会发起问答。任务编排中点开开发、测试或评审节点，展开“查看每次调用”，可以核对输入、缓存读取和输出。缓存读取已计入输入。工作台提示词以字节计量，CLI 自带上下文和工具往返还会产生额外用量。
+
+在“项目设置”中可开启“Codex 单文件精简开发”，对应项目配置 `usage.compactEdits: true`。默认关闭。开启后，符合条件的首次开发会把获批的单个源码文件（最多 12 KiB）交给模型一次生成修改。请先确认代码可以发送给所选模型。找不到唯一原文、改动重叠或文件发生变化时暂停核对。多文件、组件、返修和需要额外材料的任务走常规开发会话。检查、独立评审和人工验收仍按项目配置执行。
+
 ## 开发与验证
 
 ```sh
@@ -77,9 +83,50 @@ npm run verify:desktop
 npm run verify:workspace
 ```
 
+如需验证真实 CLI，可在已登录 Codex 的环境运行 `node delivery/examples/verify-live-board.cjs --codex`。该命令会产生模型用量，在临时 Git 仓库中校验需求草案、从看板启动开发、执行双客户端测试及独立 QA 和评审。结果停在人工验收。控制台打印临时目录，包含截图和运行记录，不会推送远端。
+
 - [完整使用指南](docs/guide.zh-CN.md)覆盖安装、单任务、需求规划、分工、测试、接管和草稿 PR。
 - [Web 配置](delivery/examples/web.local.yaml)和 [OpenHarmony 配置](delivery/examples/project.example.yaml)需要替换为业务仓库的路径和命令。
 - [工程参考](delivery/README.md)包含工作流实现、配置限制及进阶命令。
 - [CI 工作流](.github/workflows/acceptance.yml)在隔离环境中运行验收检查。
 
 用 `npm stop` 停止 Web 演练，用 `npm run desktop:stop` 停止桌面服务。项目资料保留。只接入可信的本机仓库和命令。
+
+### 选择协作方式
+
+- **只用开发规则**。将 [devbaton-rules](skills/devbaton-rules/SKILL.md) 所在目录连同 scripts 和 references 安装到客户端技能目录。可离线准备任务说明，不需要启动服务。它不会代替工作台执行权限检查或出具验收记录。
+- **工作台主导**。在项目设置的「Agent 与模型」选择主 Agent。项目助手的常见指引在本地完成，只有明确发送问题才使用模型。进入「任务编排 → 新需求讨论」，保存资料后可交给桌面端，也可直接选择「保存并请主 Agent 规划」。规划可用内置 Pi 或已配置的 CLI，按提供方实际返回显示文本和工具状态，部分执行器只返回最终答复。刷新可重连讨论，停止只作用于对应轮次。核对提案、采纳、校验并批准，在任务看板点击已就绪的手动任务。固定脚本复跑不需要调用模型。
+- **桌面协同**。仍可复制讨论指令，让桌面会话补充决策。模型、草案版本、任务和源码按项目区分。已开始的运行沿用批准时的设置。
+
+#### 在工作台使用内置 Pi
+
+运行 `npm run setup -- --no-codex` 安装含 Pi Agent Core 的工作台，可跳过 Codex 接入。给工作台和执行服务所在进程配置所选服务的环境变量，DeepSeek 用 `DEEPSEEK_API_KEY`，OpenAI 用 `OPENAI_API_KEY`，Anthropic 用 `ANTHROPIC_API_KEY`。已有服务需重启才能读取新变量。密钥不要写入项目文件。打开「Agent 与模型」，勾选「改用内置 Pi 作为主 Agent」，选服务和模型后保存。检测只检查变量是否存在，首次发送才验证授权和额度。
+
+Pi 在服务内运行，没有终端或任意文件访问权。提问和相关项目摘要会发给所选模型服务，规划还会发送需求、资料预览和按需读取的选定片段。只在允许发送这些内容的项目启用。需要澄清时点「只澄清需求」，它不会生成任务。Pi 出错时不会自动切回 CLI。默认由各角色现有执行器继续开发、独立 QA 和评审。
+
+- 已安装 CLI 的用户可直接选择主 Agent。需要统一分工时，点击「开发、测试和评审沿用此 CLI 与模型」，检查预览后保存。保留独立角色和会话，既有运行的配置保持冻结。Pi 不读取 CLI 的私有登录信息。DSH 用户可复用已导出给工作台服务的 DeepSeek API Key。
+- 「项目助手 → 项目记忆与派发权限」仅在 Pi 下显示。保存的文字可按需发给模型，清空后保存即可移除。派发建议默认关闭。打开后，可要求助手查询看板并建议启动任务。核对项目、执行角色和整组任务后点击确认。权限、模型或排期变化时重新询问。
+- 「同一连接承担独立单文件开发」让 Pi 在新会话内仅提出补丁。工作台校验并写入。仅限已批准、独立、无其他引用的已跟踪源码文件，不超过 12 KiB。跨文件任务或返修请改派常规开发执行器。取消勾选可恢复原有开发设置。
+- 「更多 → 项目用量」按本地服务日期、环节和模型汇总已上报 Token。用方向键或鼠标查看每日明细。无法恢复日期的旧记录只计入累计。助手和规划保留用量计数，不在计量表保存问答。任务统计来自现存运行记录，清除运行也会移除对应统计。模型未报告时显示缺报。
+- 隔离验证可运行 `node delivery/examples/verify-live-board.cjs --codex --pi --confirm`。追加 `--pi-dev` 可改用 Pi 实现单文件任务。仅使用合成项目和临时仓库，会消耗 DeepSeek 和 Codex 用量，停在人工验收。
+
+真实隔离验证可运行 `node delivery/examples/verify-live-board.cjs --codex --pi`，会用 DeepSeek 规划示例需求并调用 Codex 开发、QA 和评审，产生费用，停在人工终验。
+
+纯终端流程使用同一服务与审批。以下命令中的大写标识须替换为上一步的实际值。discuss 会调用规划模型，未指定 --agent 时使用项目首选项。
+
+```sh
+node delivery/cli.cjs up -c project.yaml
+node delivery/cli.cjs discuss brief.md -c project.yaml
+node delivery/cli.cjs discuss reply.md --brief BRIEF_ID -c project.yaml
+node delivery/cli.cjs adopt BRIEF_ID VERSION -c project.yaml
+node delivery/cli.cjs plan DRAFT_ID -c project.yaml
+node delivery/cli.cjs start DRAFT_ID -c project.yaml
+node delivery/cli.cjs board -c project.yaml
+node delivery/cli.cjs board RUN_ID TASK_ID -c project.yaml
+node delivery/cli.cjs board RUN_ID TASK_ID --revision REVISION -c project.yaml
+node delivery/cli.cjs watch RUN_ID -c project.yaml
+```
+
+仅手动任务需要 board 放行。第一次指定任务时返回待确认的版本，核对联动任务组后再带版本启动。计划中的 paths 表示写入范围，readPaths 最多指定 16 个已提交的只读源码文件。源码索引只提供定位线索，包含部分语言符号、同名测试及直接相对导入。目录、大文件和动态依赖需要在实际工作区补查。不要把密钥放进需求、项目用例或仓库。
+
+项目用例在创建讨论时固定。主 Agent 可用 projectCaseId 复用步骤与预期，之后修改用例库不会悄悄改动原方案。按业务行为列出 risks，可选 persistence、conflict、permission、boundary、recovery。声明的风险缺少验证时先补全再采纳，文字推测的风险只提示。覆盖检查按脚本结构发现缺口，不证明功能通过。功能执行、独立 QA 和评审的结论以对应提交的证据为准。

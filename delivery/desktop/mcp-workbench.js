@@ -23,7 +23,7 @@ function phaseLabel(run){
   return runDisplayStatus(run);
 }
 
-export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
+export function createMcpWorkbench({$,element,call,sendMessage,openTasks,refresh}){
   const root=$('mcpWorkbench');
   let projectId='',info=null,drafts=[],runs=[],tickets={items:[],total:0},selected=null,seq=0,loading=false;
 
@@ -138,7 +138,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
         const execBtn=element('button','发送到对话执行','primary');
         execBtn.dataset.testid='mcp.execute';
         execBtn.onclick=async()=>{
-          const cmd='请在当前会话按 DevBaton 流程校验并执行草案 '+result.draftId+'（第 '+result.draftVersion+' 版，项目 '+(info?.project||projectId)+'），不要新建需求，完成测试与独立评审后等我验收。';
+          const cmd='请在当前会话按 DevBaton 流程校验并执行草案 '+result.draftId+'（第 '+result.draftVersion+' 版，projectId='+projectId+'），不要新建需求，完成测试与独立评审后等我验收。';
           await sendMessage(cmd,statusLine);
         };
         actions.append(execBtn);
@@ -184,7 +184,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
         btn.dataset.testid='mcp.continueRun';
         btn.onclick=async()=>{
           const cmd=run.phase==='awaiting_acceptance'?'请验收运行 '+run.id+'，先展示测试证据与改动范围，待我确认。':run.phase==='manual'?'继续人工验收 '+run.id+'，先核对本地预览与检查项。':'检查运行 '+run.id+' 的当前阻塞原因并继续处理。';
-          await sendMessage(cmd,statusLine);
+          await sendMessage('DevBaton projectId='+projectId+' · '+cmd,statusLine);
         };
         actions.append(btn);
       }
@@ -226,7 +226,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
     const reloadBtn=element('button',loading?'读取中…':'刷新','subtle');
     reloadBtn.dataset.testid='mcp.refresh';
     reloadBtn.disabled=loading;
-    reloadBtn.onclick=()=>load({id:projectId},true);
+    reloadBtn.onclick=refresh||(()=>load({id:projectId},true));
     tools.append(ticketBtn,reloadBtn);
     head.append(summary,tools);
 
@@ -275,6 +275,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
     if(!id)return;
     const same=id===projectId;
     if(!same){
+      clear();
       projectId=id;
       selected=null;
     }
@@ -316,6 +317,7 @@ export function createMcpWorkbench({$,element,call,sendMessage,openTasks}){
 
   function clear(){
     ++seq;
+    loading=false;
     projectId='';
     info=null;
     drafts=[];

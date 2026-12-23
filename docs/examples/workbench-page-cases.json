@@ -1,0 +1,64 @@
+{
+  "version": "uiforge/page-cases/v1",
+  "cases": [
+    {
+      "id": "open-guide",
+      "expected": "打开接入指南且标题为安装与接入",
+      "steps": [
+        {
+          "action": "click",
+          "target": "workspace.more"
+        },
+        {
+          "action": "click",
+          "target": "setup.open"
+        },
+        {
+          "action": "assertVisible",
+          "target": "setup.panel"
+        },
+        {
+          "action": "assertText",
+          "target": "setup.heading",
+          "expected": "安装与接入"
+        }
+      ]
+    },
+    {
+      "id": "open-rules",
+      "expected": "核对 Story、黑盒用例默认关闭，并打开 SVG 规则编辑区",
+      "steps": [
+        {
+          "action": "click",
+          "target": "workspace.more"
+        },
+        {
+          "action": "click",
+          "target": "standards.open"
+        },
+        {
+          "action": "assertVisible",
+          "target": "standards.panel"
+        },
+        {
+          "action": "assertText",
+          "target": "standards.story.trigger",
+          "expected": "关闭"
+        },
+        {
+          "action": "assertText",
+          "target": "standards.cases.trigger",
+          "expected": "关闭"
+        },
+        {
+          "action": "click",
+          "target": "standards.svg"
+        },
+        {
+          "action": "visible",
+          "target": "standards.adapters"
+        }
+      ]
+    }
+  ]
+}

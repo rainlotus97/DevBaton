@@ -1,0 +1,62 @@
+/* Semantic chromatic tokens layered on top of the monochrome structural shell (light/dark compatible). */
+:root {
+  --db-space-1: 4px;
+  --db-space-2: 8px;
+  --db-space-3: 12px;
+  --db-space-4: 16px;
+  --db-space-5: 20px;
+  --db-space-6: 24px;
+  --db-card-pad: 20px 22px;
+  --db-card-radius: 14px;
+  --db-surface-subtle: light-dark(#f8f9fb, #262930);
+
+  --db-canvas-bg: light-dark(#f9fbff, #191d26);
+  --db-canvas-dot: light-dark(#d7e0f0, #2c3548);
+  --db-card-elev: light-dark(0 1px 3px rgba(24, 33, 58, 0.04), 0 2px 8px rgba(0, 0, 0, 0.25));
+  --db-station-shadow: light-dark(0 3px 8px rgba(35, 59, 108, 0.08), 0 3px 10px rgba(0, 0, 0, 0.35));
+
+  /* Wire colors */
+  --db-wire: light-dark(#98aacb, #4c5a75);
+  --db-wire-ready: light-dark(#5e83ee, #6c90f7);
+  --db-wire-active: light-dark(#315bed, #7ea2ff);
+
+  /* Blue: Plan / Brief */
+  --db-blue-bg: light-dark(#eaf1ff, #1d2c4a);
+  --db-blue-fg: light-dark(#3367ed, #7ea6ff);
+  --db-blue-border: light-dark(#c7d8ff, #2f4678);
+
+  /* Purple: Develop / Code */
+  --db-purple-bg: light-dark(#f1eaff, #2b2144);
+  --db-purple-fg: light-dark(#8452da, #b895ff);
+  --db-purple-border: light-dark(#d8c7ff, #4a357a);
+
+  /* Amber: Quality / Warning */
+  --db-amber-bg: light-dark(#fff4dc, #3a2d18);
+  --db-amber-fg: light-dark(#c17815, #f5ba5c);
+  --db-amber-border: light-dark(#f6d99a, #634920);
+
+  /* Teal: Test / UI */
+  --db-teal-bg: light-dark(#dff7f1, #153530);
+  --db-teal-fg: light-dark(#068b73, #4fd1b5);
+  --db-teal-border: light-dark(#b2ebd9, #225c51);
+
+  /* Sky: Review */
+  --db-sky-bg: light-dark(#e4f2ff, #192f45);
+  --db-sky-fg: light-dark(#1683d8, #63b3ed);
+  --db-sky-border: light-dark(#bce0ff, #284e73);
+
+  /* Pink: Draft PR / Release */
+  --db-pink-bg: light-dark(#fceaf2, #3d1e2d);
+  --db-pink-fg: light-dark(#d54980, #f687b3);
+  --db-pink-border: light-dark(#f6c8dc, #6b304b);
+
+  /* Green: Passed / Delivered */
+  --db-green-bg: light-dark(#e6f6ed, #163325);
+  --db-green-fg: light-dark(#0b8761, #5ad6a0);
+  --db-green-border: light-dark(#b5e6cc, #24573d);
+
+  /* Red: Blocked / Failed */
+  --db-red-bg: light-dark(#fdeceb, #3d1d1c);
+  --db-red-fg: light-dark(#c83a31, #ff8f85);
+  --db-red-border: light-dark(#f6c3bf, #6b2d2a);
+}

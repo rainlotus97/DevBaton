@@ -123,7 +123,11 @@ async function verify() {
     assert.equal(failed.paused, true);
     const brief = await client.call('run_brief', { runId: failed.id });
     assert.equal(brief.prompts.count, 0);
-    assert.equal(brief.checks.find(item => item.check === 'functional').failure.testId, 'state');
+    const conflict = brief.checks.find(item => item.check === 'functional').failure;
+    assert.equal(conflict.id,'stale-save-protected');
+    assert.equal(conflict.action,'response');
+    assert.match(conflict.expected,/HTTP 409/);
+    assert.equal(conflict.observed,'HTTP 200');
     const explanation = await page.locator('.run-controls .notice').innerText();
     assert.ok(explanation.includes('过期') || explanation.includes('冲突提示'));
     assert.ok(explanation.includes('实际看到'));

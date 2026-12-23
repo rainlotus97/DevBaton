@@ -160,7 +160,11 @@ test('QA and review receive compact observations and metrics without unneeded tr
     ] }], baselineEvidence: [{ check: 'perf', metrics: { peakRssMiB: 24 }, limits: { maxRssMiB: 30 } }]
   };
   const qa = qaPrompt(request, request.evidence);
+  request.evidence.push({ check: 'qa', cases: [], assessments: [
+    { id: 'case', status: 'PASS', lastControl: 'result', trace: 'unneeded-trace' }
+  ] });
   const review = reviewInput(request, 'diff', []);
+  assert.deepEqual(JSON.parse(review).evidence.at(-1).assessments, [{ id: 'case', status: 'PASS', lastControl: 'result' }]);
   for (const text of [qa, review]) {
     assert.doesNotMatch(text, /unneeded/);
     assert.match(text, /lastAssertion/);
@@ -196,4 +200,38 @@ test('a dropped progress socket is retried once without replaying write operatio
   await assert.rejects(client.call('accept_candidate'), /connection dropped/);
   await assert.rejects(client.call('run_status'), /connection dropped/);
   assert.deepEqual(calls, ['run_brief','run_brief','accept_candidate','run_status','run_status']);
+});
+
+test('handoff, QA and review preserve preconditions and the final assertion beyond step 30', () => {
+  const contract={id:'long',owner:'card',check:'functional',precondition:'已从第二客户端登录',sr:'P-1.1',
+    expected:'持久化生效',steps:[...Array.from({length:30},()=>({action:'click',testId:'next'})),
+      {action:'fill',testId:'input',value:'unneeded-input'},
+      {client:'secondary',action:'assertText',target:'result',expected:'x'.repeat(175)+'最终业务值'}]};
+  const req={cases:[contract],task:{id:'card',title:'持久化',behaviors:[],paths:['app.js']}};
+  const handoff=require('../delivery/context.cjs').taskCard(req,'a'.repeat(40),{},'initial');
+  for(const text of [handoff,qaPrompt(req,[]),reviewInput(req,'',[])]) {
+    assert.match(text,/已从第二客户端登录/);
+    assert.match(text,/最终业务值/);
+    assert.match(text,/secondary/);
+    assert.match(text,/P-1\.1/);
+    if(text!==handoff) assert.doesNotMatch(text,/unneeded-input/);
+  }
+});
+
+test('QA attributes reloads to the right browser and distinguishes verified long values from previews',()=>{
+  let trace;
+  const storage={put(type,rows){trace=rows;return {version:'delivery/v1',type,sha256:'1'.repeat(64)}},get(){return JSON.stringify(trace)}};
+  const value='x'.repeat(190)+'尾部值';
+  const spec={id:'two',check:'functional',steps:[
+    {action:'reload'},{action:'text',testId:'result',value},
+    {action:'text',client:'secondary',testId:'result',value:'unchanged'}]};
+  const recorder=require('../delivery/blackbox.cjs').caseRecord(spec,'web/steps',storage);
+  for(const observed of ['页面刷新',value,'unchanged']) recorder.record({observed});
+  const checks=[{check:'functional',cases:[recorder.pass()]}];
+  const prompt=()=>qaPrompt({platform:'web',cases:[spec]},checks,storage);
+  const observations=JSON.parse(prompt().split('\n').at(-1)).checks[0].cases[0].observations;
+  assert.equal(observations[0].fullValueHashMatched,true);
+  assert.deepEqual(observations.map(s=>s.afterReload),[true,false]);
+  trace[1].valueHash='0'.repeat(64);
+  assert.throws(prompt,/步骤断言不一致/);
 });

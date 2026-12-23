@@ -272,7 +272,36 @@ function tasks(root) {
       throw err;
     } finally { db.close(); }
   }
-  return {call, exportSnapshot, importSnapshot};
+  // Unlike cross-device import this is a new owner in the same registry.
+  // Keep the original revisions, event ordering and request deduplication keys.
+  function copyToNewProject(source, target, expected, publish) {
+    if (!fs.existsSync(filename)) {
+      requireThat(!expected.length, '任务库已变化，请重新预览');
+      return publish();
+    }
+    const from = ownerFor(source), to = ownerFor(target);
+    const db = new DatabaseSync(filename);
+    try {
+      db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+      const snapshot = key => db.prepare('SELECT taskId FROM tasks WHERE owner=? ORDER BY lastEvent DESC')
+        .all(key).map(row => read(db,key,row.taskId));
+      requireThat(revisionFor(snapshot(from)) === revisionFor(expected), '临时任务已变化，请重新预览');
+      const existing = snapshot(to);
+      if (!existing.length) {
+        db.prepare(`INSERT INTO task_history(owner,taskId,version,event,requestId,digest)
+          SELECT ?,taskId,version,event,requestId,digest FROM task_history WHERE owner=? ORDER BY rowid`).run(to,from);
+        db.prepare(`INSERT INTO tasks(owner,taskId,kind,title,note,designs,createdAt,version,status,expected,updatedAt,lastEvent,draftId)
+          SELECT ?,taskId,kind,title,note,designs,createdAt,version,status,expected,updatedAt,
+            (SELECT max(h.rowid) FROM task_history h WHERE h.owner=? AND h.taskId=t.taskId),draftId
+          FROM tasks t WHERE owner=?`).run(to,to,from);
+      }
+      requireThat(revisionFor(snapshot(to)) === revisionFor(expected), '目标任务冲突或历史校验失败，未覆盖已有任务');
+      const result=publish();
+      db.exec('COMMIT');
+      return result;
+    } finally { db.close(); }
+  }
+  return {call, exportSnapshot, importSnapshot, copyToNewProject};
 }
 
 module.exports = {tasks};

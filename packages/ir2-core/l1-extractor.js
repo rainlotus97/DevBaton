@@ -601,23 +601,17 @@
         if (x || y) trParts.push(`translate(${x}, ${y})`);
 
         if (target.tagName && target.tagName.toLowerCase() === 'symbol') {
-          const vbRaw = target.getAttribute('viewBox');
-          const useW = parseFloat(useEl.getAttribute('width') || '0');
-          const useH = parseFloat(useEl.getAttribute('height') || '0');
-          if (vbRaw && useW > 0 && useH > 0) {
-            const vb = vbRaw.trim().split(/[\s,]+/).map(Number);
-            if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-              const sx = useW / vb[2];
-              const sy = useH / vb[3];
-              trParts.push(`scale(${sx}, ${sy})`);
-              if (vb[0] || vb[1]) trParts.push(`translate(${-vb[0]}, ${-vb[1]})`);
-            }
+          // Let the browser resolve viewBox, preserveAspectRatio, percentages
+          // and inherited paint. Stretching both axes distorts symbol instances.
+          const viewport = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          for (const attr of [...copyAttrs, 'viewBox', 'preserveAspectRatio', 'overflow']) {
+            if (attr !== 'id' && target.hasAttribute(attr)) viewport.setAttribute(attr, target.getAttribute(attr));
           }
-          for (const symChild of Array.from(target.children || [])) {
-            const c = symChild.cloneNode(true);
-            if (c.removeAttribute) c.removeAttribute('id');
-            g.appendChild(c);
+          for (const axis of ['width', 'height']) {
+            viewport.setAttribute(axis, useEl.getAttribute(axis) || target.getAttribute(axis) || '100%');
           }
+          for (const child of target.children) viewport.appendChild(child.cloneNode(true));
+          g.appendChild(viewport);
         } else {
           const clone = target.cloneNode(true);
           if (clone.removeAttribute) clone.removeAttribute('id');
@@ -767,23 +761,22 @@
     return 1;
   }
 
+  // Mixed content such as <text>电压<tspan>220</tspan>V</text>
+  // must retain the direct text runs as well as the styled leaves.
   function collectLeafTextSpans(node) {
-    const out = [];
-    for (const ch of Array.from(node.children || [])) {
-      const t = ch.tagName ? ch.tagName.toLowerCase() : '';
-      if (t === 'tspan' || t === 'textpath' || t === 'a') {
-        const innerSpans = Array.from(ch.children || []).filter(c => {
-          const ct = c.tagName ? c.tagName.toLowerCase() : '';
-          return ct === 'tspan' || ct === 'textpath' || ct === 'a';
-        });
-        if (innerSpans.length > 0) {
-          out.push(...collectLeafTextSpans(ch));
-        } else {
-          out.push(ch);
-        }
+    if (!node.children?.length) return [];
+    const runs = [];
+    function walk(parent) {
+      for (const child of Array.from(parent.childNodes || [])) {
+        if (child.nodeType === 3 || child.nodeType === 4) {
+          if (child.textContent.trim() || /^ +$/.test(child.textContent)) {
+            runs.push({ element: parent, content: child.textContent });
+          }
+        } else if (/^(tspan|textpath|a)$/i.test(child.localName)) walk(child);
       }
     }
-    return out;
+    walk(node);
+    return runs;
   }
 
   function parseSvgOffsetPx(raw, fontSize = 14) {
@@ -886,9 +879,9 @@
     const lineSteps = [];
 
     for (let idx = 0; idx < tspans.length; idx++) {
-      const ts = tspans[idx];
+      const { element: ts, content } = tspans[idx];
       const tsCs = getComputedStyleSafe(ts, rootSvg);
-      let partText = ts.textContent || '';
+      let partText = content;
       if (!partText) continue;
 
       const tsY = ts.getAttribute('y') !== null ? parseFloat(ts.getAttribute('y')) : null;
@@ -1120,6 +1113,15 @@
         continue;
       }
 
+      // A compound grid path spans the entire chart but each subpath
+      // only draws a single horizontal/vertical rule; it is not a data curve.
+      if (dt === 'path') {
+        const parts = (d.getAttribute('d') || '').split(/[mM]/).filter(s => s.trim());
+        if (parts.length > 1 && parts.every(s => /^[\d\s.,+eE-]+[hHvV][\d\s.,+eE-]+$/.test(s))) {
+          gridLines += parts.length;
+          continue;
+        }
+      }
       if (dt === 'rect' || (dt === 'path' && isRectLikePath(d.getAttribute('d') || '', pb))) {
         const isDataBar = pb.width >= 4 && pb.height >= 4 && (pb.height <= 28 || pb.width <= 28) && pb.width < box.width * 0.85 && pb.height < box.height * 0.85;
         if (isDataBar) {
@@ -1185,6 +1187,7 @@
     const backdropEffects = [];
     const clipHints = [];
     const rawRegistry = {};
+    const sourceElements = new Map();
 
     let textIdx = 1, iconIdx = 1, imgIdx = 1, boxIdx = 1, divIdx = 1, paintOrder = 1;
 
@@ -1261,6 +1264,7 @@
     }
 
     function recordRaw(id, el, box, extra) {
+      sourceElements.set(id, el);
       rawRegistry[id] = {
         id,
         tag: el.tagName.toLowerCase(),
@@ -1505,7 +1509,7 @@
               axisLabels: chartInfo.axisLabels,
               seriesColors: chartInfo.seriesColors
             },
-            canvasHint: `数据图表区域（${chartInfo.chartKind}），预览保留原始 SVG 绘制层序；AI 实现时请使用原生 Canvas / ECharts / 图表组件按 chartMeta 还原动态图表，禁止逐路径硬编码。`,
+            canvasHint: `推测为 ${chartInfo.chartKind}，需核对原稿、数据契约和交互要求。动态数据需使用多组输入验证。`,
             ...(inheritedCtx.clipBox ? { _clipBox: inheritedCtx.clipBox } : {}),
             _paintOrder: paintOrder++,
             _rawBox: rawBox,
@@ -1919,6 +1923,57 @@
     const initialCtx = { opacity: 1, mixBlendMode: 'normal', shadows: null, filters: null, groupId: undefined, groupName: undefined };
     Array.from(rootSvg.children).forEach(child => walk(child, initialCtx));
 
+    // Only infer occlusion from a later solid convex surface. Keep source
+    // facts for inspection. Unknown paints, masks and non-shared clips abstain.
+    const occluded = [];
+    const opaqueColor = value => /^rgb\(/.test(value);
+    function opaqueSurface(item) {
+      const el = sourceElements.get(item.id);
+      if (!el || !['rect', 'path'].includes(el.localName) || !el.isPointInFill) return null;
+      const style = getComputedStyle(el);
+      if (+style.fillOpacity !== 1) return null;
+      if (!opaqueColor(style.fill)) {
+        const ref = style.fill.match(/^url\(["']?#([^"')]+)["']?\)$/);
+        const gradient = ref && rootSvg.ownerDocument.getElementById(ref[1]);
+        if (!gradient || !['linearGradient','radialGradient'].includes(gradient.localName)) return null;
+        const stops = Array.from(gradient.querySelectorAll('stop'));
+        if (!stops.length || stops.some(stop => {
+          const s = getComputedStyle(stop);
+          return +s.stopOpacity !== 1 || !opaqueColor(s.stopColor);
+        })) return null;
+      }
+      const clips = [];
+      for (let parent = el; parent && parent !== rootSvg; parent = parent.parentElement) {
+        const s = getComputedStyle(parent);
+        if (+s.opacity !== 1 || s.filter !== 'none' || s.maskImage !== 'none' || s.mixBlendMode !== 'normal') return null;
+        if (s.clipPath !== 'none' || parent.localName === 'svg') clips.push(parent);
+      }
+      const inverse = el.getScreenCTM()?.inverse();
+      if (!inverse || !Number.isFinite(inverse.a)) return null;
+      return (node, b) => {
+        if (clips.some(p => !p.contains(node))) return false;
+        for (const x of [b.left - 1, b.right + 1]) for (const y of [b.top - 1, b.bottom + 1]) {
+          if (!el.isPointInFill(new DOMPoint(x, y).matrixTransform(inverse))) return false;
+        }
+        return true;
+      };
+    }
+    const covers = [];
+    for (let i = flatItems.length - 1; i >= 0; i--) {
+      const item = flatItems[i], el = sourceElements.get(item.id);
+      if (!el) continue;
+      const b = el.getBoundingClientRect();
+      const cover = covers.find(c => c.b.left < b.left && c.b.right > b.right &&
+        c.b.top < b.top && c.b.bottom > b.bottom && c.contains(el, b));
+      if (cover && !hasSvgFilterInChain(el) && !item.style?.border && !item.style?.shadows?.length) {
+        occluded.push({ ...rawRegistry[item.id], coveredBy: cover.id });
+        flatItems.splice(i, 1);
+      } else if (item.type === 'Box' && b.width >= 16 && b.height >= 16) {
+        const contains = opaqueSurface(item);
+        if (contains) covers.push({ id:item.id, b, contains });
+      }
+    }
+
     // Coalesce identical-bounds stacked <rect> fills (e.g. hero_banner + hero_glow) into multi-layer fills
     const dedupedItems = [];
     for (const item of flatItems) {
@@ -2066,7 +2121,7 @@
     const rootBgColor = normalizeColor(rootBgRaw);
     const rootBackground = rootBgColor ? [{ type: 'solid', color: { value: rootBgColor } }] : undefined;
 
-    return { viewport, assets, flatNodes: mergedNodes, rawRegistry, ...(rootBackground ? { rootBackground } : {}) };
+    return { viewport, assets, flatNodes: mergedNodes, rawRegistry, occluded, ...(rootBackground ? { rootBackground } : {}) };
   }
 
   return {

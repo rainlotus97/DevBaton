@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "devbaton_panel": { "url": "http://127.0.0.1:47653/codex/mcp" }
+  }
+}

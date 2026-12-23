@@ -20,14 +20,14 @@ function reported(spec, content) {
     "require('node:fs').writeFileSync(process.argv[1], process.argv[2])", '{output}/metrics.json', content] };
 }
 
-async function project(t, checks) {
+async function project(t, checks, initial = "console.log('base');\n") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-quality-'));
   t.after(() => fs.rmSync(root, { force: true, recursive: true }));
   const repo = path.join(root, 'repo');
   fs.mkdirSync(repo);
   await git(repo, ['init', '-b', 'main']);
   const source = path.join(repo, 'source.cjs');
-  fs.writeFileSync(source, "console.log('base');\n");
+  fs.writeFileSync(source, initial);
   await git(repo, ['add', 'source.cjs']);
   await git(repo, ['commit', '-m', 'Base']);
   const baseSha = await git(repo, ['rev-parse', 'HEAD']);
@@ -49,7 +49,7 @@ async function project(t, checks) {
 test('quality configuration requires explicit measurements and valid budgets', () => {
   for (const spec of [standards, timing, memory, reported(timing, '{}')]) validateQuality(spec, 'check');
   for (const spec of [
-    null, { ...standards, kind: 'unknown' }, { ...standards, command: 'lint' }, { ...standards, command: [''] },
+    null, { ...standards, baselineCommand: [] }, { ...standards, kind: 'unknown' }, { ...standards, command: 'lint' }, { ...standards, command: [''] },
     { ...standards, maxDurationMs: 100 }, { ...timing, maxDurationMs: 0 }, { ...timing, maxDurationMs: NaN },
     { ...timing, maxDurationMs: '50' }, { ...timing, timeoutMs: 0 }, { ...memory, maxRssMiB: Infinity },
     { ...memory, command: ['node', 'other.cjs'] }, { ...memory, report: undefined },
@@ -104,7 +104,7 @@ test('independent quality gates all run on failure, preserve logs and reject ove
   const { store, start } = await project(t, checks);
   const result = await start('over');
   assert.equal(result.status, 'FAIL');
-  assert.deepEqual(result.checks.map(row => row.status), ['FAIL', 'NOT_RUN', 'FAIL', 'FAIL', 'FAIL', 'FAIL']);
+  assert.deepEqual(result.checks.map(row => row.status), ['FAIL', 'PASS', 'FAIL', 'FAIL', 'FAIL', 'FAIL']);
   const [lint, , slow, huge] = result.checks;
   assert.equal(lint.metrics.exitCode, 2);
   assert.match(store.get(lint.log).toString(), /bad line 2/);
@@ -156,7 +156,7 @@ test('read-only QA and review propagate quota exhaustion and accept a configured
       if (!['[standards]', '[memory]', '[performance]', 'peak RSS'].every(tag => text.includes(tag)) ||
         !data.evidence[0].metrics.peakRssMiB || !data.evidence[0].limits.maxRssMiB ||
         data.baselineEvidence[0].candidateSha !== data.base) process.exitCode=1;
-      console.log(JSON.stringify({status:'PASS',findings:[]}));
+      console.log(JSON.stringify(require(${JSON.stringify(require.resolve("../delivery/examples/demo/review-fixture.cjs"))}).demoReview(text)));
     })`)
   };
   config.reviewNeeds = [];
@@ -191,4 +191,87 @@ test('read-only QA and review propagate quota exhaustion and accept a configured
     findings:[{severity:'blocking',path:'code.js',summary:'Observation missing'}]}))`);
   const uncertain = await audit('review-dispute', {...reviewData,agent:'uncertain'});
   assert.equal(uncertain.status,'REVIEW');
+});
+
+test('two concurrent model snapshots share the service resource queue', {timeout:20000}, async t=>{
+  const {DatabaseSync}=require('node:sqlite');
+  const {stageTools}=require('../delivery/server.cjs');
+  const {defaultRoles}=require('../delivery/model-policy.cjs');
+  const {config,state,store,request}=await project(t,{standards:{...standards,command:['node','-e',`
+    const fs=require('node:fs'),path=require('node:path');
+    const lock=path.join(process.cwd(),'..','exclusive');
+    fs.mkdirSync(lock);
+    setTimeout(()=>fs.rmdirSync(lock),400);
+  `]}});
+  const db=new DatabaseSync(':memory:'), cleanup=[];
+  const tools=stageTools('test',{...config,modelCenter:true},db,store,state,cleanup);
+  try{
+    const jobs=['first','second'].map(jobKey=>{
+      const modelRoles=defaultRoles();
+      modelRoles.qa.model=jobKey;
+      return tools.start.call({request:{...request,jobKey,modelRoles}});
+    });
+    for(const {jobId} of jobs){
+      let row;
+      do {
+        await new Promise(resolve=>setTimeout(resolve,25));
+        row=tools.status.call({jobId});
+      } while(row.state!=='FINISHED');
+      assert.equal(row.result.status,'PASS',JSON.stringify(row.result));
+    }
+  }finally{
+    await Promise.all(cleanup.map(stop=>stop()));
+    db.close();
+  }
+});
+
+test('fallback checks the entire frozen range even when HEAD alone is clean', async t => {
+  const { config, start, store } = await project(t, { standards });
+  const { repo } = config;
+  config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(repo)).config.checks.standards;
+  const change = async (file, content) => {
+    fs.writeFileSync(path.join(repo, file), content);
+    await git(repo, ['add', file]);
+    await git(repo, ['commit', '-m', file]);
+    return git(repo, ['rev-parse', 'HEAD']);
+  };
+  const badBase = await change('first.txt', 'error  \n');
+  const preflight = await start('preflight', { baseSha: badBase, candidateSha: badBase });
+  assert.equal(preflight.checks[0].status, 'FAIL');
+  assert.match(store.get(preflight.checks[0].log).toString(), /first\.txt/);
+  const candidateSha = await change('last.txt', 'clean\n');
+  await git(repo, ['show', '--check', '--format=short', 'HEAD']);
+  const result = await start('missed', { candidateSha });
+  assert.equal(result.checks[0].status, 'FAIL');
+  assert.match(store.get(result.checks[0].log).toString(), /first\.txt/);
+  const clean = await change('first.txt', 'fixed\n');
+  assert.equal((await start('fixed', { candidateSha: clean })).status, 'PASS');
+  assert.notEqual((await start('missing', { candidateSha: clean, baseSha: undefined })).status, 'PASS');
+  assert.notEqual((await start('reversed', { candidateSha, baseSha: clean })).status, 'PASS');
+});
+
+test('fallback preflight inspects a root commit against the empty tree', async t => {
+  for (const invalid of [true, false]) {
+    const { config, start, store, request } = await project(t, { standards }, invalid ? 'bad  \n' : 'clean\n');
+    config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(config.repo)).config.checks.standards;
+    const result = await start('root', { candidateSha: request.baseSha });
+    assert.equal(result.checks[0].status, invalid ? 'FAIL' : 'PASS');
+    if (invalid) assert.match(store.get(result.checks[0].log).toString(), /source\.cjs/);
+  }
+});
+
+test('fallback preflight checks changes brought in by a merge', async t => {
+  const { config, start, store } = await project(t, { standards });
+  const { repo } = config;
+  config.checks.standards = (await require('../delivery/project-auto.cjs').detectProject(repo)).config.checks.standards;
+  await git(repo, ['checkout', '-b', 'side']);
+  fs.writeFileSync(path.join(repo, 'side.txt'), 'bad  \n');
+  await git(repo, ['add', 'side.txt']);
+  await git(repo, ['commit', '-m', 'Side']);
+  await git(repo, ['checkout', 'main']);
+  await git(repo, ['merge', '--no-ff', '-m', 'Merge', 'side']);
+  const sha = await git(repo, ['rev-parse', 'HEAD']);
+  const result = await start('merge', { baseSha: sha, candidateSha: sha });
+  assert.equal(result.checks[0].status, 'FAIL');
+  assert.match(store.get(result.checks[0].log).toString(), /side\.txt/);
 });

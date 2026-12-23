@@ -200,8 +200,41 @@ async function getPaddleOcr() {
       defaultModels
     });
 
-    const ocr = await Ocr.create();
-    return { ocr, PureImageRaw };
+    // The extractor already isolated a single line. Avoid running the page
+    // detector once per glyph strip. Use the bundled Paddle recognizer (CTC).
+    let lineModel, detector;
+    async function recognizeLine(image) {
+      const ink = findInkBounds(image);
+      if (!ink) return {texts:[]};
+      const x = Math.max(0, ink.minX - 10), y = Math.max(0, ink.minY - 6);
+      const w = Math.min(image.width, ink.maxX + 11) - x;
+      const h = Math.min(image.height, ink.maxY + 7) - y;
+      if (w / h > 40) return {texts:[]};
+      const line = await cropImageRaw(image, x, y, w, h).resize({height:48});
+      lineModel ??= ort.InferenceSession.create(defaultModels.recognitionPath).then(session => ({
+        session, alphabet: [...fs.readFileSync(defaultModels.dictionaryPath, 'utf8').split('\n'), ' ']
+      }));
+      const { session, alphabet } = await lineModel;
+      const area = line.width * line.height, data = new Float32Array(3 * area);
+      for (let i=0; i<area; i++) for (let c=0; c<3; c++) data[area*c+i] = line.data[4*i+2-c]/255;
+      const outputs = await session.run({[session.inputNames[0]]:new ort.Tensor('float32',data,[1,3,48,line.width])});
+      const scores = outputs[session.outputNames[0]], stride = scores.dims[2];
+      if (scores.dims.length !== 3 || scores.dims[0] !== 1 || stride !== alphabet.length + 1)
+        throw new Error('Unsupported OCR dictionary or tensor shape');
+      let prev=0, text='', total=0, count=0;
+      for (let offset=0; offset<scores.data.length; offset+=stride) {
+        let k=0;
+        for (let i=1; i<stride; i++) if (scores.data[offset+i] > scores.data[offset+k]) k=i;
+        if (k && k !== prev) { text+=alphabet[k-1]; total+=scores.data[offset+k]; count++; }
+        prev=k;
+      }
+      return {texts: count ? [{text, mean:total/count, box:[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]}] : []};
+    }
+    async function detect(image) {
+      detector ??= Ocr.create();
+      return (await detector).detect(image);
+    }
+    return { detect, recognizeLine, PureImageRaw };
   })().catch((err) => {
     cachedPaddleOcrPromise = null;
     throw err;
@@ -374,7 +407,7 @@ async function recognizeGlyphCrops(items, options = {}) {
   }
 
   try {
-    const { ocr, PureImageRaw } = await getPaddleOcr();
+    const { detect, recognizeLine, PureImageRaw } = await getPaddleOcr();
     const texts = {};
     for (const item of items) {
       if (!item || !item.id || (!item.pngBase64 && !item.rgbaBase64)) continue;
@@ -387,7 +420,7 @@ async function recognizeGlyphCrops(items, options = {}) {
         const decoded = decodePngRgba(Buffer.from(b64, 'base64'));
         imgRaw = new PureImageRaw(decoded);
       }
-      const res = await ocr.detect(imgRaw);
+      const res = options.singleLine ? await recognizeLine(imgRaw) : await detect(imgRaw);
       const rawLines = (res?.texts || [])
         .filter(t => t && t.text && (t.mean ?? 1) >= 0.45)
         .map(t => ({ text: String(t.text), box: t.box }));

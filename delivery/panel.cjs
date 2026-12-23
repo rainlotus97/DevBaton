@@ -44,7 +44,7 @@ function linkedPilot(config) {
   } catch { return; }
 }
 
-function panel(config, listenBrief) {
+function panel(config, listenBrief, filename) {
   return async (req, res, url) => {
     if (url.pathname === '/studio' || url.pathname.startsWith('/studio/')) {
       if (await require('./studio.cjs').studio(req, res, url)) return true;
@@ -62,6 +62,15 @@ function panel(config, listenBrief) {
         agents: Object.keys(config.agents || {}), target: config.target, checks: config.requiredChecks || [] });
       return true;
     }
+    if(filename && Object.hasOwn(assets,url.pathname)){
+      const entry=require('./desktop/endpoint.cjs');
+      const target=new URL(entry.dashboard(filename,url));
+      if(target.origin===entry.origin && target.searchParams.has('projectId')){
+        if(url.pathname!=='/'){send(res,404,{error:'请使用统一工作台'});return true;}
+        res.writeHead(307,{Location:entry.origin+entry.workspacePath(target.searchParams.get('projectId'),url.searchParams),'Cache-Control':'no-store'});
+        res.end();return true;
+      }
+    }
     return panelAsset(res, url.pathname);
   };
 }
@@ -72,10 +81,10 @@ function panelAsset(res, pathname) {
   const content = fs.readFileSync(path.join(__dirname, 'panel', file));
   res.writeHead(200, {
     'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'self'"
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'self'; frame-src 'self' http://127.0.0.1:*"
   });
   res.end(content);
   return true;
 }
 
-module.exports = { panel, panelAsset };
+module.exports = { panel };

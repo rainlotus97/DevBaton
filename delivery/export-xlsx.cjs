@@ -43,12 +43,26 @@ function escXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+function requestFields(value){
+  if(value===null||typeof value!=='object')return JSON.stringify(value);
+  if(Array.isArray(value))return '['+value.map(requestFields).join('，')+']';
+  const fields=Object.entries(value).map(([key,v])=>JSON.stringify(key)+' = '+requestFields(v));
+  return fields.length?'（'+fields.join('，')+'）':'空对象';
+}
+
 function formatStep(step, index) {
   if (typeof step === 'string') return step;
   if (!isRecord(step)) return String(step ?? '');
-  const prefix = `${index + 1}. `;
+  step=require('./blackbox.cjs').normalized({steps:[step]}).steps[0];
+  const prefix = `${index + 1}. ` + (step.client?'['+step.client+'] ':'');
   switch (step.action) {
     case 'go': return `${prefix}打开页面：${step.path}`;
+    case 'back': return prefix+'返回上一页';
+    case 'scroll': return prefix+'滚动控件 ['+step.testId+'] '+step.direction;
+    case 'checked': case 'enabled': case 'selected': {
+      const label={checked:'勾选',enabled:'启用',selected:'选中'}[step.action];
+      return prefix+'检查控件 ['+step.testId+'] '+label+'状态为 '+step.value;
+    }
     case 'reload': return `${prefix}刷新当前页面`;
     case 'relaunch': return `${prefix}重启应用`;
     case 'click': return `${prefix}点击控件 [${step.testId}]`;
@@ -59,8 +73,9 @@ function formatStep(step, index) {
     case 'value': return `${prefix}检查控件 [${step.testId}] 值为「${step.value ?? ''}」`;
     case 'response': {
       const m = step.method || 'GET';
-      const field = step.field ? `，且字段 ${step.field}=${step.value}` : '';
-      return `${prefix}调用接口 ${m} ${step.path}，验证返回 HTTP ${step.status}${field}`;
+      const body=Object.hasOwn(step,'body')?'，请求体 '+requestFields(step.body):'';
+      const field = step.field ? `，且字段 ${step.field}=${requestFields(step.value)}` : '';
+      return `${prefix}调用接口 ${m} ${step.path}${body}，验证返回 HTTP ${step.status}${field}`;
     }
     default: return `${prefix}${JSON.stringify(step)}`;
   }
@@ -88,7 +103,7 @@ function normalizeRows(input = {}) {
 
   // Case 1: DevBaton unified draft ({ behaviors, cases }) or { cases, behaviors }
   const draft = isRecord(input.draft) ? input.draft : null;
-  const rawCases = draft?.cases || input.cases;
+  const rawCases = draft?.documents?.cases?.generate ? draft.cases.filter(c=>c.check==='functional') : draft?.cases || input.cases;
   requireThat(Array.isArray(rawCases) && rawCases.length > 0, '需要至少一条测试用例');
 
   const behaviors = draft?.behaviors || input.behaviors || [];
@@ -140,13 +155,14 @@ function normalizeRows(input = {}) {
     const mappedStatus = RESULT_MAP[rawStatus] || '';
     const remark = mode === 'with_results' ? String(rec?.summary || rec?.reason || rec?.remark || raw.remark || '') : '';
 
+    const categoryLabels = { functional: '功能', ui_visual: 'UI视觉', boundary_error: '边界异常' };
     return {
       cid: String(cid),
       ir,
       irName,
       sr,
       srDesc,
-      type: String(raw.caseType || raw.type || '功能'),
+      type: String(raw.caseType || raw.type || categoryLabels[raw.category] || '功能'),
       title: String(raw.title || raw.expected || cid),
       pre: String(raw.precondition || raw.pre || ''),
       steps: normalizeSteps(raw),
@@ -328,4 +344,4 @@ function exportXlsx(input = {}) {
   };
 }
 
-module.exports = { exportXlsx, normalizeRows };
+module.exports = { exportXlsx, normalizeRows, formatStep };

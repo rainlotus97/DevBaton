@@ -50,13 +50,13 @@ async function workspace(t,profile='local'){
 
 test('DevBaton unbound commands accept bare and dashed variants without creating a project',async t=>{
   const {open,base,calls}=await workspace(t,'unbound');
-  for(const [command,suffix] of Object.entries({full:'/',plan:'/?view=plan',assets:'/?view=assets',help:'/?view=help',test:'/?view=tests',testui:'/?view=testui',demo:'/demo/'})){
+  for(const [command,suffix] of Object.entries({full:'/?view=home',plan:'/?view=plan',assets:'/?view=assets',help:'/?view=help',test:'/?view=tests',testui:'/?view=testui',demo:'/demo/'})){
     for(const prefix of ['', '-', '--']){
       if(command==='help'&&prefix==='--')continue;
       assert.deepEqual(await open(prefix+command),{url:base+suffix,print:true});
     }
   }
-  assert.equal((await open('--print','-full')).url,base+'/');
+  assert.equal((await open('--print','-full')).url,base+'/?view=home');
   for(const option of ['--help','-h']){
     const {help}=await destination([option],'invalid');
     assert.match(help,/Delivery workspace/);
@@ -102,9 +102,9 @@ test('focused commands preserve the private handoff and filter values independen
   assert.equal(calls.length,before);
   for(const command of ['review','pr','status']){
     const result=await open('--'+command);
-    assert.equal(result.url,base+'/#'+command);
+    assert.equal(result.url,base+'/?view=home&projectId=notes#'+command);
   }
-  assert.equal((await open('-workflow','other')).url,base+'/workflows/other/');
+  assert.equal((await open('-workflow','other')).url,base+'/?view=home&projectId=other');
   assert.ok(calls.every(c=>c==='list_runs'));
 });
 

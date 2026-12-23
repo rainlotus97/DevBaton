@@ -154,7 +154,7 @@ test('qa-report and schema allow PASS + BLOCK combination and reject FAIL', () =
   assert.match(summary(withFail), /Wrong label/);
 });
 
-test('case-results enforces BLOCK/FAIL reason and summarizes PASS + BLOCK as PASS', () => {
+test('case-results enforces BLOCK/FAIL reason and keeps BLOCK visible alongside PASS', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-case-results-'));
   try {
     assert.throws(
@@ -164,7 +164,7 @@ test('case-results enforces BLOCK/FAIL reason and summarizes PASS + BLOCK as PAS
     handleCaseResults({ projectId: 'demo', draftId: 'd1', action: 'set', caseId: 'c1', status: 'PASS', remark: 'OK' }, root);
     const saved = handleCaseResults({ projectId: 'demo', draftId: 'd1', action: 'set', caseId: 'c2', status: 'BLOCK', remark: '环境无法触发异常' }, root);
     const agg = summarize([{ id: 'c1' }, { id: 'c2' }], saved.results);
-    assert.equal(agg.overall, 'PASS');
+    assert.equal(agg.overall, 'BLOCK');
     assert.equal(agg.pass, 1);
     assert.equal(agg.block, 1);
     assert.equal(agg.fail, 0);
@@ -174,4 +174,38 @@ test('case-results enforces BLOCK/FAIL reason and summarizes PASS + BLOCK as PAS
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('manual marks are versioned and cannot rewrite a failed automated case in exports',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'baton-export-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const {resolveDraftExportData}=require('../delivery/desktop/case-results.cjs');
+  const args={projectId:'test',draftId:'draft',mode:'with_results'};
+  const save={...args,action:'set',caseId:'c1',status:'PASS'};
+  handleCaseResults(save,root);
+  assert.deepEqual(handleCaseResults({...args,draftVersion:2},root).results,{});
+  handleCaseResults({...save,draftVersion:2},root);
+  const registry={resolve:async()=>({id:'test',call:async key=>({
+    get_draft:{draft:{},draftVersion:2},
+    list_runs:{runs:[{id:'r1',draftId:'draft',draftVersion:1},{id:'r2',draftId:'draft',draftVersion:2}]},
+    run_status:{evidence:[{cases:[{id:'c1',status:'FAIL',summary:'Mismatch'}]}]}
+  })[key]})};
+  await assert.rejects(resolveDraftExportData(registry,{...args,runId:'r1'},root),/版本/);
+  const manual=await resolveDraftExportData(registry,{...args,runId:null,draftVersion:2},root);
+  assert.equal(manual.results.c1.status,'PASS');
+  assert.doesNotMatch(manual.results.c1.summary,/Mismatch/);
+  await assert.rejects(resolveDraftExportData(registry,{...args,draftVersion:1},root),/草案已更新/);
+  const {results}=await resolveDraftExportData(registry,args,root);
+  assert.equal(results.c1.status,'FAIL');
+  assert.match(results.c1.summary,/Mismatch.*手工 PASS/s);
+});
+
+test('confirmation includes inputs, client, normalized assertions and exact request values',()=>{
+  const text=[
+    {action:'fill',client:'second',target:'name',value:'A B'},
+    {action:'assertChecked',target:'enabled',expected:false},
+    {action:'response',method:'PATCH',path:'/api',body:{items:[false,'false',null]},status:200,field:'ok',value:'false'}
+  ].map(require('../delivery/export-xlsx.cjs').formatStep).join('\n');
+  for(const part of ['[second]','[name]','A B','[enabled]','状态为 false','PATCH /api','"items" = [false，"false"，null]','HTTP 200','ok="false"'])
+    assert.ok(text.includes(part),part);
 });

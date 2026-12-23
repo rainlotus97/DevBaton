@@ -1,0 +1,204 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { ArtifactRef, VisualDiffPayload } from '../types';
+import { bi } from '../lib/i18n';
+import { DetailModal } from './DetailModal';
+
+type ImageName = 'actual' | 'truth' | 'aligned' | 'diff' | 'original';
+type ReadArtifact = (ref: ArtifactRef, offset: number) => Promise<{
+  base64: string; nextOffset: number | null; offset?: number; size?: number;
+}>;
+interface Comparison extends VisualDiffPayload {
+  images?: Partial<Record<ImageName, ArtifactRef>>;
+  algorithm?: string;
+  status?: string;
+  summary?: string;
+  state?: string;
+  maxDiffPercent?: number;
+  geometryScore?: number;
+  regions?: { id: string; passed: boolean; diffPercent: number; maxDiffPercent: number; edgeCheck?: { residualPercent: number; edges: number } }[];
+  issues?: string[];
+  transform?: { mode: string; scale: number; dpr: number; designSize: number[]; actual: number[]; target: number[] };
+  structure?: ArtifactRef;
+  snapshot?: ArtifactRef;
+}
+
+export interface VisualDiffCardProps {
+  visualDiff: Comparison;
+  history?: Comparison[];
+  title?: string;
+  readArtifact?: ReadArtifact;
+  onOpenArtifact?: (ref: ArtifactRef, label: string) => void;
+}
+
+// Fetch only the images currently being inspected. Never put long data URLs
+// into run JSON or hold on to decoded images when closing the evidence panel.
+function useAsset(ref: ArtifactRef | undefined, read?: ReadArtifact, json = false) {
+  const reader = useRef(read);
+  reader.current = read;
+  const [result, setResult] = useState<{ key: string; src?: string; text?: string; error?: boolean }>();
+  const key = read && ref?.sha256;
+  useEffect(() => {
+    const get = reader.current;
+    if (!get || !ref || !key) return;
+    let disposed = false;
+    let url: string | undefined;
+    async function load(id: string, image: ArtifactRef, readChunk: ReadArtifact) {
+      const chunks: BlobPart[] = [];
+      let offset = 0;
+      for (;;) {
+        const { base64, nextOffset, offset: start, size } = await readChunk(image, offset);
+        if (disposed) return;
+        if (start != null && start !== offset) throw new Error('Invalid chunk offset');
+        const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+        offset += bytes.byteLength;
+        if (!bytes.length || offset > (json ? 8 : 80) * 1024 * 1024) throw new Error('Invalid artifact size');
+        if (nextOffset === null && size != null && offset !== size) throw new Error('Truncated artifact');
+        chunks.push(bytes);
+        if (nextOffset === null) break;
+        if (nextOffset !== offset) throw new Error('Incomplete artifact');
+      }
+      if (json) {
+        const data = JSON.parse(await new Blob(chunks).text());
+        if (!disposed) setResult({ key: id, text: JSON.stringify(data, null, 2) });
+        return;
+      }
+      url = URL.createObjectURL(new Blob(chunks, { type: 'image/png' }));
+      setResult({ key: id, src: url });
+    }
+    void load(key, ref, get).catch(() => { if (!disposed) setResult({ key, error: true }); });
+    return () => { disposed = true; if (url) URL.revokeObjectURL(url); };
+  }, [key, json]);
+  return result?.key === key ? result : undefined;
+}
+
+function StructureRecord({ record, read, label }: { record: ArtifactRef; read: ReadArtifact; label: string }) {
+  const [open, setOpen] = useState(false);
+  const data = useAsset(open ? record : undefined, read, true);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{label}</summary>
+    {open && <pre style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {data?.text || (data?.error ? bi('结构工件读取失败', 'Artifact unavailable') : bi('加载中…', 'Loading…'))}
+    </pre>}
+  </details>;
+}
+
+function Slider({ left, right }: { left: string; right: string }) {
+  const [split, setSplit] = useState(50);
+  const move = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setSplit(Math.min(100, Math.max(0, Math.round(100 * (e.clientX - rect.x) / rect.width))));
+  };
+  return <div>
+    <div className="wb-sub" style={{ display: 'flex', justifyContent: 'space-between' }}>
+      <span>{bi('设计基准', 'Reference')}</span><span>{bi('实际组件', 'Actual')}</span>
+    </div>
+    <div data-testid="visual.mask" style={{ position: 'relative', touchAction: 'pan-y', cursor: 'ew-resize', userSelect: 'none' }}
+      onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
+      onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e); }}>
+      <img alt={bi('实际组件', 'Actual')} src={right} draggable={false} style={{ width: '100%', display: 'block' }} />
+      <img alt={bi('设计基准', 'Reference')} src={left} draggable={false}
+        style={{ position: 'absolute', inset: 0, width: '100%', clipPath: 'inset(0 ' + (100 - split) + '% 0 0)' }} />
+      <span style={{ position: 'absolute', top: 0, left: split + '%', bottom: 0, borderLeft: '2px solid white',
+        boxShadow: '0 0 3px #0c223b' }} />
+    </div>
+    <input aria-label={bi('拖动对比设计与实际', 'Compare reference and actual')} style={{ width: '100%', margin: '6px 0' }}
+      type="range" min="0" max="100" value={split} onChange={e => setSplit(Number(e.currentTarget.value))} />
+  </div>;
+}
+
+const views = () => ({
+  slider: bi('拖动对比', 'Slider'), pair: bi('并排', 'Side by side'), heat: bi('热力图', 'Heatmap'),
+  structure: bi('结构', 'Structure'), source: bi('原始图像', 'Originals')
+});
+
+function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDiffCardProps) {
+  const [mode, setMode] = useState<keyof ReturnType<typeof views>>(v.status === 'REVIEW' ? 'pair' : 'slider');
+  const [zoom, setZoom] = useState<{ src: string; label: string }>();
+  const images = v.images || {};
+  const pair = mode === 'pair' || mode === 'slider' || mode === 'source';
+  const first = mode === 'source' ? images.truth : (images.aligned || images.truth);
+  const second = mode === 'source' ? (images.original || images.actual) : images.actual;
+  const left = useAsset(pair ? first : undefined, read);
+  const right = useAsset(pair ? second : undefined, read);
+  const diff = useAsset(mode === 'heat' ? images.diff : undefined, read);
+  const refSrc = left?.src || v.truthDataUrl, actualSrc = right?.src || v.actualDataUrl;
+  const t = v.transform;
+  function pane(label: string, src?: string, ref?: ArtifactRef, sha?: string, error?: boolean) {
+    const image = ref || (sha ? { sha256: sha, type: 'image/png' } : undefined);
+    return <div style={{ minWidth: 0, display: 'grid', gap: 6, alignContent: 'start' }}>
+      <small className="wb-sub">{label}</small>
+      {src ? <button type="button" style={{ background: 'transparent', padding: 0, cursor: 'zoom-in' }}
+        onClick={() => setZoom({ src, label })}><img src={src} alt={label} style={{ maxWidth: '100%', maxHeight: 480 }} /></button>
+      : ref && read && !error ? <small>{bi('读取图像中…', 'Loading…')}</small>
+      : image && onOpenArtifact ? <button type="button" className="subtle" onClick={() => onOpenArtifact(image, label)}>
+        {bi('查看 PNG', 'Open PNG')}</button>
+      : <small>{bi('图像不可用', 'Image unavailable')}</small>}
+    </div>;
+  }
+  return <>
+    <div className="db-gate-pills" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
+      {Object.entries(views()).map(([key, label]) =>
+        <button type="button" key={key} aria-pressed={mode === key} className={mode === key ? 'db-badge blue' : 'subtle'}
+          disabled={key === 'slider' && !!t && t.target.join() !== t.actual.join()}
+          onClick={() => setMode(key as typeof mode)}>{label}</button>)}
+    </div>
+    {pair && (mode === 'slider' && refSrc && actualSrc
+      ? <Slider left={refSrc} right={actualSrc} />
+      : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+        {pane(bi('设计基准', 'Reference'), refSrc, first, v.truthSha, left?.error)}
+        {pane(mode === 'source' ? bi('原始截图', 'Full capture') : bi('实际组件', 'Actual'), actualSrc, second, v.actualSha, right?.error)}
+      </div>)}
+    {mode === 'heat' && pane(bi('像素差异', 'Pixel differences'), diff?.src || v.diffDataUrl, images.diff, v.diffSha, diff?.error)}
+    {mode === 'structure' && <div style={{ display: 'grid', gap: 6 }}>
+      {t && <div>{t.mode} · {t.designSize.join('×')} × {Number(t.scale.toFixed(4))} · DPR {t.dpr} ·
+        {' '}{bi('预期', 'Expected')} {t.target.join('×')} · {bi('实际', 'Actual')} {t.actual.join('×')}</div>}
+      {v.geometryScore != null && <div>{bi('几何匹配度', 'Geometry score')} {v.geometryScore}%</div>}
+      {!v.issues?.length && <span className="wb-sub">{v.summary || bi('未记录结构详情', 'No structural details')}</span>}
+      {v.issues?.map((issue, index) => <div key={index}>{issue}</div>)}
+      {read && v.snapshot && <StructureRecord record={v.snapshot} read={read} label={bi('控件快照', 'Snapshot')} />}
+      {read && v.structure && <StructureRecord record={v.structure} read={read} label={bi('结构报告', 'Structure report')} />}
+      {!read && onOpenArtifact && v.snapshot && <button className="subtle" type="button"
+        onClick={() => onOpenArtifact(v.snapshot!, bi('结构快照', 'Snapshot'))}>{bi('查看控件快照', 'View snapshot')}</button>}
+      {!read && onOpenArtifact && v.structure && <button className="subtle" type="button"
+        onClick={() => onOpenArtifact(v.structure!, bi('结构报告', 'Report'))}>{bi('查看结构报告', 'View structure report')}</button>}
+    </div>}
+    <DetailModal open={!!zoom} title={zoom?.label || ''} onClose={() => setZoom(undefined)}>
+      {zoom && <img src={zoom.src} alt={zoom.label} style={{ maxWidth: '100%', maxHeight: '75vh' }} />}
+    </DetailModal>
+  </>;
+}
+
+export function VisualDiffCard(props: VisualDiffCardProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [index, setIndex] = useState(0);
+  const { visualDiff, history = [], title } = props;
+  const attempts = [visualDiff, ...history];
+  const v = attempts[index] || visualDiff;
+  const decision = v.status === 'PASS' ? 'green' : v.status === 'FAIL' ? 'red' : 'amber';
+  return <div className="wb-details" style={{ display: 'grid', gap: 10, marginTop: 8 }} data-testid="visual.diffCard">
+    <div className="wb-card-head">
+      <strong>{title || bi('视觉对比', 'Visual comparison')}{v.state && ' · ' + v.state}</strong>
+      <div className="db-gate-pills">
+        {v.status && <span className={'db-badge ' + decision}>{v.status}</span>}
+        {v.diffPercent != null && <span className="db-badge neutral">{bi('全局差异 ', 'Diff ')}{v.diffPercent}%
+          {v.maxDiffPercent != null && ' / ' + v.maxDiffPercent + '%'}</span>}
+        <button type="button" className="subtle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? bi('收起', 'Hide') : bi('查看证据', 'Inspect')}</button>
+      </div>
+    </div>
+    {v.summary && <div style={{ overflowWrap: 'anywhere' }}>{v.summary}</div>}
+    {expanded && <>
+      <div className="wb-card-head">
+        <span className="wb-sub">{v.algorithm}</span>
+        {!!history.length && <select aria-label={bi('历史版本', 'History')} value={index} onChange={e => setIndex(Number(e.target.value))}>
+          {attempts.map((a, i) => <option key={i} value={i}>
+            {i ? bi('历史版本 ', 'Previous ') + i : bi('当前版本', 'Current')} · {a.status} · {a.algorithm}
+          </option>)}
+        </select>}
+      </div>
+      {v.regions?.map(r => <div key={r.id} className="wb-card-head"><span>{r.id}</span>
+        <span className={'db-badge ' + (r.passed ? 'green' : 'red')}>{r.passed ? 'PASS' : 'FAIL'} · {r.edgeCheck && <>{bi('原始 ', 'Raw ')}{r.diffPercent}% · {bi('已核验文字边缘 ', 'Verified text edges ')}{r.edgeCheck.edges}px · {bi('剩余 ', 'Residual ')}</>}{r.edgeCheck?.residualPercent ?? r.diffPercent}% / {r.maxDiffPercent}%</span></div>)}
+      <Images {...props} key={index + ':' + v.actualSha} visualDiff={v} />
+    </>}
+  </div>;
+}

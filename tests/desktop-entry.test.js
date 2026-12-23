@@ -40,8 +40,8 @@ test('the launcher uses one origin, preserves filters, and rejects unknown pages
   const {open,base}=await fixture(t);
   assert.equal(await open('full'),base+'/?view=home&projectId=shop');
   assert.equal(await open('demo'),base+'/demo/');
-  assert.equal(await open('workflow'),base+'/');
-  assert.equal(await open('workflow','web'),base+'/workflows/web/');
+  assert.equal(await open('workflow'),base+'/?view=home&projectId=shop');
+  assert.equal(await open('workflow','web'),base+'/?view=home&projectId=web');
   const settings=new URL(await open('settings','--directory',process.cwd()));
   assert.equal(settings.searchParams.get('directory'),process.cwd());
   assert.equal(settings.searchParams.get('settings'),'bindings');

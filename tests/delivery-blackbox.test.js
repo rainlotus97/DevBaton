@@ -130,3 +130,30 @@ test('real browser rejects invisible and ambiguous matches and returns compact a
   assert.ok(!JSON.stringify(password).includes('example-sensitive'));
   assert.ok(!blobs.get(password.trace).toString().includes('example-sensitive'));
 });
+
+test('screen health confirms persistent obstruction without retrying inputs or flagging dark themes and transitions', {timeout:90000},async t=>{
+  const {root,blobs}=fixture(t);
+  const socket=net.createServer().listen(0,'127.0.0.1');
+  await once(socket,'listening');
+  const port=socket.address().port;
+  await new Promise(resolve=>socket.close(resolve));
+  fs.writeFileSync(path.join(root,'host.cjs'),`
+    require('node:http').createServer((req,res)=>{
+      const color=req.url==='/white'?'white':'black';
+      res.setHeader('Content-Type','text/html');
+      res.end('<body style="background:black;color:white"><p data-testid="status">Saved</p>'+
+        (req.url==='/dark'?'':'<aside style="position:fixed;inset:0;background:'+color+'"></aside>')+
+        (req.url==='/transition'?'<script>setTimeout(()=>document.querySelector("aside").remove(),220)</script>':''));
+    }).listen(+process.argv[2],'127.0.0.1');
+  `);
+  const cases=['black','white','dark','transition'].map(id=>({id,expected:'Saved',steps:[{action:'go',path:'/'+id},text]}));
+  const result=await webCases({origin:'http://127.0.0.1:'+port,start:['node','host.cjs','{port}']},cases,
+    {cwd:root,signal:AbortSignal.timeout(80000),evidence:{}},blobs);
+  assert.deepEqual(result.cases.map(row=>row.status),['FAIL','FAIL','PASS','PASS']);
+  for(const row of result.cases.slice(0,2)) {
+    assert.equal(row.category,'HEALTH_SCREEN');
+    assert.match(blobs.get(row.log).toString(),/3\/3 status/);
+    assert.equal(JSON.parse(blobs.get(row.trace)).at(-1).status,'FAIL');
+    assert.ok(blobs.get(row.frames[row.frame]).length);
+  }
+});

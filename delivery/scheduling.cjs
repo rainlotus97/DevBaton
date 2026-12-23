@@ -89,6 +89,7 @@ function rescheduleGroup(run, unitId, execution) {
   });
   for (const { unit, pending } of changed) {
     unit.execution = execution;
+    unit.scheduleVersion = (unit.scheduleVersion || 0) + 1;
     if (pending) {
       delete run.jobs[pending[0]];
       unit.state = 'READY';

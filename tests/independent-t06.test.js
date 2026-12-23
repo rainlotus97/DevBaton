@@ -162,9 +162,10 @@ console.log(JSON.stringify({session_id:'dev-settings',result:'changed'}));`);
       evidence(request,'functional','PASS',{cases:request.cases.map(row=>passingCase(row,store,'/'))}),
       evidence(request,'qa','PASS',receipt('qa','qa'))]}};
     const failed = ++reviews===1;
-    const findings = failed ? [{severity:'blocking',path:'delivery-options.json',summary:'Repair the candidate'}] : [];
+    const checkReceipt = receipt('reviewer','review');
+    const findings = failed ? [{severity:'blocking',path:'delivery-options.json',summary:'Repair the candidate'}] : checkReceipt.findings;
     return {state:'FINISHED',result:{status:failed?'FAIL':'PASS',findings,
-      check:evidence(request,'review',failed?'FAIL':'PASS',{...receipt('reviewer','review'),findings})}};
+      check:evidence(request,'review',failed?'FAIL':'PASS',{...checkReceipt,findings})}};
   }});
   const runner = createRunner(db,config,store,clients);
   t.after(()=>runner.close());

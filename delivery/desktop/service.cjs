@@ -91,7 +91,7 @@ function createService({ dir, legacyDir, entry, port, origin, endpoint, stopTime
     let child;
     try {
       child = fork(entry, ['serve', '--registry', registry], {
-        detached: true, stdio: ['ignore', log, log, 'ipc'], execArgv: []
+        windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', log, log, 'ipc'], execArgv: []
       });
     } finally { fs.closeSync(log); }
     await new Promise((resolve, reject) => {
@@ -157,10 +157,24 @@ function createService({ dir, legacyDir, entry, port, origin, endpoint, stopTime
     const id = randomUUID();
     writeAtomic(marker(dir), JSON.stringify({ app: 'uiforge-desktop', id, pid: process.pid,
       registry: path.resolve(file), port, entry }));
+    // Browser preconnects and perpetual event streams can otherwise hold
+    // server.close() open forever. Drain ordinary requests, including writes.
+    const sockets=new Set(),subscriptions=new Set();
+    server.on('connection',socket=>{
+      sockets.add(socket);
+      socket.once('close',()=>sockets.delete(socket));
+    });
+    server.on('request',(req,res)=>{
+      if(req.method!=='GET'||!/^\/workflows\/[^/]+\/brief-events(?:\?|$)/.test(req.url))return;
+      subscriptions.add(res);
+      res.once('close',()=>subscriptions.delete(res));
+    });
     const timer = setInterval(() => {
       if (!fs.existsSync(stopFile(dir, id))) return;
       clearInterval(timer);
       server.close();
+      for(const res of subscriptions)res.end();
+      for(const socket of sockets)if(!socket.bytesRead)socket.destroy();
       server.closeIdleConnections?.();
     }, 150);
     server.once('close', () => {
@@ -175,6 +189,12 @@ function createService({ dir, legacyDir, entry, port, origin, endpoint, stopTime
 
 const home = path.join(os.homedir(), '.uiforge', 'desktop');
 module.exports = {
+  available,
+  startRunnerExclusive(run) {
+    const dir = path.join(home, 'runner-start');
+    fs.mkdirSync(dir, {recursive:true,mode:0o700});
+    return serial(dir,run);
+  },
   activeRegistry: () => read(home)?.registry,
   ...createService({ ...fixed, dir: home,
     legacyDir: path.resolve(__dirname, '../../.delivery-state/desktop'), entry: require.resolve('../desktop.cjs') }),
