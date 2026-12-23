@@ -7,6 +7,13 @@
     "devbaton": "delivery/desktop/open.cjs"
   },
   "scripts": {
+    "local": "node scripts/local.cjs",
+    "update:apply": "node scripts/update.cjs apply",
+    "update:rollback": "node scripts/update.cjs rollback",
+    "update:check": "node scripts/check-update.cjs",
+    "dsh:web": "node scripts/dsh-web.cjs",
+    "verify:dsh": "node scripts/verify-dsh.cjs",
+    "codex:install": "node scripts/codex-plugin.cjs",
     "design:inspect": "node scripts/design-inspect.cjs",
     "setup": "node scripts/install.cjs",
     "build:brand": "node scripts/brand.cjs",

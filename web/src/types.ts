@@ -54,7 +54,7 @@ export interface ProjectPolicy {
 }
 
 export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
-  provider:string; model:string; effort:string; binding?:'cli';
+  provider:string; model:string; effort:string; binding?:'cli'; multiFile?:boolean;
 }>>;
 export interface ProjectInfo {
   piLeadModel?:string;
@@ -349,6 +349,7 @@ export interface RunDigest {
 export interface RunSummary {
   canSupplement?: boolean;
   localCheckStatus?: string;
+  modelModes?: Record<string,string>;
   modelRoles?: RoleModels;
   simulation?: boolean;
   tokens?: {input:number;output:number;cacheRead:number;total:number};
@@ -405,7 +406,7 @@ export interface RunDetail extends RunSummary {
   }>;
   events?: Array<{ at: string; kind: string; data?: { unit?: string; status?: string; summary?: string } }>;
   promptHistory?: Array<{
-    role?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;
+    role?:string;modelSource?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;packetBytes?:number;inputBytes?:number;indexedRows?:number;proofCount?:number;
     stage?: string;
     unit?: string;
     agent?: string;

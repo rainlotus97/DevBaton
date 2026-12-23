@@ -31,6 +31,22 @@ function requirePassingTest(output,name){
     '未得到唯一有效通过结果');
 }
 
+// Keep assertion arguments (including the part list of a for-of) and
+// observations intact. A cropped PASS can cause a second, unnecessary run.
+function proofDetails(block,output){
+  const source=block.split('\n');
+  const assertions=[];
+  for(let i=0;i<source.length;i++){
+    if(!source[i].includes('assert.'))continue;
+    const start=i&&/^\s*for\s*\(.*\)\s*$/.test(source[i-1])?i-1:i;
+    while(i+1<source.length && /[(,[]\s*$/.test(source[i]))i++;
+    assertions.push(source.slice(start,i+1).map(s=>s.trim()).join(' '));
+  }
+  const observations=output.split(/\r?\n/).filter(s=>s.startsWith('# observation ')).map(s=>s.slice(14));
+  requireThat(assertions.length,'未找到明确断言');
+  return {assertions,observations};
+}
+
 function collect(config,runId,caseId,sha,files) {
   requireThat(SHA.test(sha) && files.length && files.length<=8,'请指定完整提交和测试文件及用例名');
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'devbaton-proof-'));
@@ -58,16 +74,15 @@ function collect(config,runId,caseId,sha,files) {
       const content=fs.readFileSync(path.join(root,file),'utf8');
       const block=content.split(/^test\(/m).slice(1).find(s=>s.startsWith("'"+name+"'") || s.startsWith('"'+name+'"'));
       requireThat(block,'未找到指定测试 '+name);
-      const assertions=block.split('\n').filter(s=>s.includes('assert.')).slice(0,32).map(s=>s.trim().slice(0,200));
-      requireThat(assertions.length,'未找到明确断言');
+
       const pattern='^'+name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'$';
       const output=execFileSync(process.execPath,['--test','--test-reporter=tap','--test-name-pattern='+pattern,file],
-        {cwd:root,timeout:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
+        {cwd:root,timeout:file==='tests/proof-dsh.test.js'?480000:120000,encoding:'utf8',env:{...process.env,PROOF_PORT:config.port,PROOF_RUN:runId,PROOF_SHA:sha,NODE_PATH:path.resolve(__dirname,'../node_modules')}});
       requirePassingTest(output,name);
-      const observations=output.split('\n').filter(s=>s.startsWith('# observation ')).map(s=>s.slice(14,514)).slice(0,10);
-      return {file,external,observations,id:name,status:'PASS',assertions,report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};
+      return {file,external,...proofDetails(block,output),id:name,status:'PASS',report:hash(Buffer.from(output)),source:hash(Buffer.from(content))};
     });
     const bytes=Buffer.from(json({project:config.project,platform:config.platform,runId,caseId,sha,rows}));
+    requireThat(bytes.length<=65536,'核证超过 64 KiB，请按用例分组保存。未截断断言或观测。');
     const folder=path.join(config.state,'review-receipts');
     fs.mkdirSync(folder,{recursive:true,mode:0o700});
     const key='local-'+hash(bytes);
@@ -79,4 +94,4 @@ if(require.main===module){
   const [file,runId,caseId,sha,...files]=process.argv.slice(2);
   console.log(collect(JSON.parse(fs.readFileSync(file,'utf8')),runId,caseId,sha,files));
 }
-module.exports={readProof,requirePassingTest};
+module.exports={proofDetails,readProof,requirePassingTest};

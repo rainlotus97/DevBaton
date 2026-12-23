@@ -420,3 +420,66 @@ test('risk checks normalize aliases, report duplicates and require same-client r
   assert.ok(implicit.groups[0].gaps.length);
   enforce(implicit);
 });
+
+test('reference-only revision preserves the approved steps and cannot present empty changes as a proposal',async t=>{
+  const {call,plan,db,config}=await setup(t);
+  const row={...structuredClone(plan.cases[0]),id:'retry'};
+  row.steps.push({action:'value',testId:'mode',value:'all'});
+  require('../delivery/verify/assets.cjs').manage(db,config,{action:'save',revision:0,
+    suite:{version:'uiforge/page-cases/v1',cases:[row]}});
+  const item=await call('create_brief',{input:{note:'Test reentry'}});
+  const proposal=await call('answer_brief',{...key(item),reply:{message:'first',plan}});
+  const pending=await call('answer_brief',{...key(proposal),reply:{message:'checking',changes:{}}});
+  assert.equal(pending.proposed,false);
+  await assert.rejects(call('adopt_plan',key(pending)),/完整方案/);
+  const link={behavior:plan.behaviors[0].id,owner:row.owner,projectCaseId:row.id,risks:['persistence']};
+  const attach=value=>call('answer_brief',{...key(pending),reply:{message:'added',changes:{attachCases:[value]}}});
+  await assert.rejects(attach({...link,owner:'unknown'}),/不匹配/);
+  await assert.rejects(attach({...link,projectCaseId:plan.cases[0].id}),/已存在/);
+  const updated=await attach(link);
+  assert.ok(updated.proposed);
+  assert.deepEqual(updated.plan.cases.slice(0,-1),plan.cases);
+  assert.deepEqual(updated.plan.cases.at(-1).steps,row.steps);
+  assert.equal(updated.plan.behaviors[0].cases.at(-1),'retry');
+});
+
+test('DSH planner receives full small text attachments, never a path or silently truncated evidence',async t=>{
+  const {call,config}=await setup(t);
+  config.agents.design={role:'planner',provider:'dsh',readOnly:true};
+  const sent=[];
+  t.mock.method(require('../delivery/dsh-packet.cjs'),'packet',async text=>{
+    sent.push(JSON.parse(text.split('\n').at(-1)));
+    return {answer:JSON.stringify({message:'请确认范围'}),model:'deepseek-flash',tokens:{input:123,output:20}};
+  });
+  async function turn(input){
+    const item=await call('create_brief',{input});
+    let current=await call('brief_turn',{...key(item),agent:'design'});
+    for(let i=0;i<150&&current.busy;i++){
+      await new Promise(resolve=>setTimeout(resolve,50));
+      current=await call('get_brief',{briefId:item.briefId});
+    }
+    assert.ok(!current.busy);
+    return current;
+  }
+  const text='a'.repeat(8100)+'END';
+  const result=await turn({files:[{name:'brief.txt',text}]});
+  assert.ok(!result.error,result.error);
+  assert.equal(sent[0].sources[0].preview,text);
+  assert.doesNotMatch(JSON.stringify(sent[0]),/"more":/);
+  assert.match((await turn({files:[{name:'large.txt',text:'x'.repeat(25000)}]})).error,/小型文本/);
+  assert.match((await turn({designs:[{itemId:'card',use:'component'}]})).error,/设计稿/);
+  assert.equal(sent.length,1);
+});
+
+test('desktop proposal usage is saved exactly once with a versioned reply',async t=>{
+  const {call,db,config}=await setup(t);
+  const item=await call('create_brief',{input:{note:'验收保存状态'}});
+  const args={...key(item),reply:{message:'核对保存后的页面'},usage:{input:1000,output:250,cacheRead:800,model:'desktop-a'}};
+  const answer=await call('answer_brief',args);
+  assert.equal(answer.messages.at(-1).usage.model,'desktop-a');
+  await assert.rejects(call('answer_brief',args));
+  db.exec('CREATE TABLE IF NOT EXISTS runs(data TEXT); CREATE TABLE IF NOT EXISTS events(kind TEXT,at TEXT,data TEXT)');
+  const report=require('../delivery/project-usage.cjs').projectUsage(db,config);
+  assert.equal(report.stages.planner.models['desktop · desktop-a'].total,1250);
+  assert.equal(report.total.attempts,1);
+});

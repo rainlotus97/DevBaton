@@ -95,7 +95,20 @@ function workspaceTools(registry){
         return {...summary(item,target.id),sources:item.original.sources.map(({id,name,type})=>({id,name,type}))};
       }),
     design_context:scoped('Read the latest planning inputs, confirmed decisions, open questions, reference index, rules and plan. Pass version to reject stale reads.',
-      {briefId:string,version:integer},['briefId'],async(p,args)=>{
+      {briefId:string,version:integer,overview:{type:'boolean'}},['briefId'],async(p,{overview,...args})=>{
+        if(overview){
+          const [item,{planners}]=await Promise.all([p.call('get_brief',{briefId:args.briefId,summaryOnly:true}),p.call('list_briefs')]);
+          requireThat(args.version===undefined||args.version===item.version,'讨论内容已变化');
+          const plan=item.plan;
+          return {...summary(item,p.id),busy:!!item.busy,planners,error:item.error,adopted:item.adoptedVersion===item.version,
+            draftVersion:item.draftVersion,note:item.original.note,reply:item.messages.at(-1)?.text,
+            sources:item.original.sources.map(({name,type})=>({name,type})),
+            plan:plan&&{title:plan.title,baseSha:plan.baseSha,behaviors:plan.behaviors,
+              tasks:plan.tasks.map(({id,title,paths,dependsOn,execution,agent})=>({id,title,paths,dependsOn,execution,agent})),
+              cases:plan.cases.map(({id,expected,owner,steps,precondition,title,projectCaseSource})=>({
+                id,title,precondition,expected,owner,reused:!!projectCaseSource,steps:steps?.map(require('../export-xlsx.cjs').formatStep)
+              }))}};
+        }
         const version=args.version??(await p.call('get_brief',{briefId:args.briefId})).version;
         const context=await p.call('brief_context',{...args,version});
         for(const source of context.sources)if(source.more)source.more='read_reference';
@@ -116,7 +129,7 @@ function workspaceTools(registry){
       {briefId:string,version:integer,sourceId:string,name:string,rowId:string,offset:integer,detail:string,node:string,compareSourceId:string},['briefId','version'],
       (p,{sourceId,briefId,version,offset,...args})=>sourceId?p.call('read_brief_source',{briefId,version,sourceId,offset,...args}):p.call('read_brief_section',{briefId,version,offset,...args})),
     design_turn:scoped('Append a user turn. Pass answered with exact resolved questions from this version to remove only those. Pass decisions only to replace the complete confirmed list after explicit user confirmation. Use references, files, or workspace filePaths to supplement.',
-      {...scope,message:string,answered:array(string),decisions:array(string),references:array(record),files:array(record),filePaths:array(string)},['briefId','version','message'],
+      {...scope,message:string,agent:string,answered:array(string),decisions:array(string),references:array(record),files:array(record),filePaths:array(string)},['briefId','version','message'],
       async(p,args)=>{
         guardRefs(args.references||[]);
         const mounted=resolveWorkspaceFiles(p.info?.repo||p.info?.root,args.filePaths);
@@ -124,15 +137,15 @@ function workspaceTools(registry){
         delete nextArgs.filePaths;
         return summary(await p.call('brief_turn',nextArgs),p.id);
       }),
-    propose_plan:scoped('Return {message,openQuestions?,plan?} or {message,openQuestions?,changes?} per design_context. Never auto-adopt.',
-      {...scope,reply:record},['briefId','version','reply'],(p,args)=>p.call('answer_brief',{...args,compact:true})),
+    propose_plan:scoped('Return {message,openQuestions?,plan?} or {message,openQuestions?,changes?} per design_context. Never auto-adopt. Optional usage only for this reply, never estimate or send session totals.',
+      {...scope,reply:record,usage:require('../usage.cjs').desktopSchema},['briefId','version','reply'],(p,args)=>p.call('answer_brief',{...args,compact:true})),
     adopt_plan:scoped('Only after explicit human adoption. Saves editable draft. Does not start or publish.',
       scope,['briefId','version'],async(p,args)=>{
         const result=await p.call('adopt_plan',args);
-        return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,title:result.draft.title,
+        return {projectId:p.id,draftId:result.draftId,version:result.draftVersion,briefVersion:result.briefVersion,title:result.draft.title,
           ...(result.createdAt&&{createdAt:result.createdAt}),...(result.updatedAt&&{updatedAt:result.updatedAt})};
       }),
-    workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema).',
+    workflow:scoped('执行当前项目的工作流操作（CLI 轨 approve_and_start 或当前会话轨 start_session_run / record_session_task / submit_session_candidate 等） / Run workflow actions in the same project (CLI track approve_and_start or session track start_session_run / record_session_task / submit_session_candidate; set describe=true for schema). On task completion supply usage only when known for this task, never chat totals.',
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
@@ -140,10 +153,11 @@ function workspaceTools(registry){
       }),
     setup_project:tool('预览本地 Git 接入。如返回 migration，用户确认后带 migrationDigest 和 apply:true 复制资产并保留原件 / Auto-detect a local Git repository and onboard into DevBaton without YAML.',
       object({
-        directory:string,id:string,label:string,migrationDigest:string,prUrl:string,repository:string,target:string,
+        directory:string,id:string,label:string,initializedInbox:{type:'boolean'},migrationDigest:string,prUrl:string,repository:string,target:string,
         profile:{type:'string',enum:['local','delivery']},apply:{type:'boolean'},start:{type:'boolean'}
       },['directory']),
-      args=>require('../project-auto.cjs').onboardProject(registry,args)),
+      args=>require('../project-auto.cjs').onboardProject(registry,args.initializedInbox?
+        {...args,sourceProjectId:registry.bindings.initializedInbox(args.directory)}:args)),
     handoff:scoped('跨设备任务与代码交接（文件导出导入 / 局域网点对点接力 / 回滚） / Cross-device task and code handoff (file export/import, LAN P2P transfer, rollback).',
       {
         action:{type:'string',enum:['inspect','export_file','import_file','share_lan','pull_lan','rollback','list']},
@@ -210,7 +224,7 @@ function workspaceTools(registry){
   };
   return tools;
 }
-const actions=['task_board','assistant_query','review_evidence','test_assets','run_digest','run_delta','workflow_settings','pending_work','close_run','configure_git_pr','merge_pr','github_merge','verify_local_repair','observe_run','repair_review','release_preview','project_info','get_page_cases','get_test_ids','extend_budget','read_run_artifact','retest_candidate','list_drafts','get_draft','validate_draft','test_draft','approve_and_start','start_session_run','record_session_task','stage_session_local','check_session_local','submit_session_candidate','run_brief','run_status','list_runs','pause_run','resume_run','schedule_task','reassign','stop_attempt','acceptance_packet','request_changes','start_preview','stop_preview','accept_candidate'];
+const {actions}=require('../core/contract.cjs');
 function guardRefs(refs) {
   for(const ref of refs) if(['design','ir'].includes(ref.kind) || ref.bundleId!=null) {
     requireThat(ref.sourceId || ref.bundleId===INBOX,'只能引用所选项目的设计');

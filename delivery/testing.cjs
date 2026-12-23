@@ -178,6 +178,15 @@ async function webCases(spec, cases, context, artifacts) {
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
   requireThat(cases.length, 'No approved Web cases');
+  if(origin.port==='0'){
+    requireThat(spec.start?.some(arg=>arg.includes('{port}')),'动态端口需要 {port} 占位符');
+    const socket=require('node:net').createServer();
+    const ready=require('node:events').once(socket,'listening');
+    socket.listen(0,origin.hostname);
+    await ready;
+    origin.port=String(socket.address().port);
+    await new Promise(resolve=>socket.close(resolve));
+  }
   cases.forEach(validateWeb);
   context.signal.throwIfAborted();
   const reachable = () => fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(750) })
@@ -188,7 +197,7 @@ async function webCases(spec, cases, context, artifacts) {
   context.signal.addEventListener('abort', cancel, { once: true });
   let stopped;
   const probe = require('./pilot-evidence.cjs').probe(spec,context);
-  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: 600000 }, { port: origin.port })
+  const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: context.endurance?86400000:600000 }, { port: origin.port })
     .then(value => { stopped = brief(value.stderr || 'Web process exited', 400); }).catch(error => { stopped = error.message; });
   let browser;
   function url(relative) {
@@ -212,7 +221,11 @@ async function webCases(spec, cases, context, artifacts) {
     if (!browser) throw failure;
     const reports = [];
     let screenshotAttempts = 0;
-    for (const test of cases.map(normalized)) {
+    const normalizedCases=cases.map(normalized);
+    for(let iteration=1;iteration<=(context.endurance?.rounds??1);iteration++){
+    reports.length=0;
+    for (const test of normalizedCases) {
+      const started=Date.now();
       const timeout = spec.stepTimeoutMs ?? 5000;
       const record = caseRecord(test, 'web/steps', artifacts);
       const clients = new Map(), network = [];
@@ -317,6 +330,10 @@ async function webCases(spec, cases, context, artifacts) {
           } catch {report.observer={failed:true};}
           finally {await observer.close();}
         }
+        if(context.endurance){
+          report.durationMs=Date.now()-started;
+          report.heap=await page.evaluate(()=>performance.memory?.usedJSHeapSize).catch(()=>undefined);
+        }
         reports.push(report);
       } catch (error) {
         if (stopped || !current || !browser.isConnected() || page.isClosed() || context.signal.aborted ||
@@ -330,6 +347,11 @@ async function webCases(spec, cases, context, artifacts) {
         if (screenshotAttempts++ < 2 && row.frame != null) row.screenshot = row.frames[row.frame];
         reports.push(row);
       } finally { await Promise.all([...clients.values()].map(client => client.close())); }
+    }
+    if(context.endurance){
+      await context.endurance.onRound(iteration,reports.slice());
+      if(reports.some(r=>r.status!=='PASS'))break;
+    }
     }
     requireThat(!stopped, stopped);
     const status = ['FAIL','NOT_RUN'].find(status => reports.some(row => row.status === status)) || 'PASS';
@@ -612,12 +634,13 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       if (includeQA && qaAgent && !verifyGate(request, checks, requested).length) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
         const functional=checks.find(c=>c.check==='functional')?.cases||[];
-        const perCase=functional.length>0 && ['codex','agy-cli'].includes(require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider)
+        const qaProvider=require('./agents.cjs').assertAgentRole(config,qaAgent,'qa').provider;
+        const perCase=functional.length>0 && ['codex','agy-cli','pi','dsh'].includes(qaProvider)
           && functional.every(c=>c.status === 'PASS' && c.lastAssertion?.testId);
         const qaRequest = { ...request, cases: cases.map(test => test.steps ? normalized(test) : test) };
         const {images,externalIndex,guidance}=qaScreenshots(functional,artifacts);
         const instructions = [
-          guidance,
+          ['pi','dsh'].includes(qaProvider)?'Only audit functional controls. Screenshots stay local. Reject unsupported visual claims. Return only JSON {"cases":[{"id":"...","lastControl":"...","status":"PASS|FAIL","reason":"..."}],"status":"PASS|FAIL","summary":"...","caseId":null}.':guidance,
           'checked, selected and enabled are read-only control assertions. Verify the result on the same client as the action.',
           ...functional.filter(row => row.capture?.status === 'unavailable' && row.status === 'PASS')
             .map(row => row.id + ' has verified device screenshot restrictions. Audit the fresh control evidence and operations.'),
@@ -649,14 +672,18 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
         const log = artifacts.put('test/qa-log', Buffer.from(qa.log.slice(-65536)));
         if (qa.failure) modelError = { code: qa.limited ? 'QUOTA' : qa.failure.code,
           message: qa.failure.message, failure: qa.failure, agent: qaAgent, log };
+        if(perCase&&!valid&&!modelError&&qa.code===0&&unchanged){
+          const message=require('./qa-report.cjs').invalidReason(report,functional);
+          modelError={code:'QA_RECEIPT',message,failure:{code:'QA_RECEIPT',message,retryable:false},agent:qaAgent,log};
+        }
         const qaCases = valid && perCase
           ? report.cases.filter(c => c.status === 'FAIL' || c.status === 'BLOCK').map(c => ({ id: c.id, status: c.status, summary: brief(c.reason, 350) }))
           : valid && linked ? [{ id: report.caseId, status: 'FAIL' }] : [];
         const verdict=!valid?'UNAVAILABLE':perCase?require('./qa-report.cjs').gateStatus(report,functional):report.status;
         checks.push(evidence(request, 'qa', verdict, {
           agent: qaAgent, log, context: qa.context, ...modelError,
-          ...(valid && perCase && {assessments: report.cases.map(({id,status,lastControl,reason})=>({id,status,lastControl,...((status==='FAIL'||status==='BLOCK') && {reason:brief(reason,350)})}))}),
-          summary: !unchanged ? '只读 QA 修改了工作区' : qa.failure ? qa.failure.message
+          ...(valid && perCase && {assessments:require('./qa-report.cjs').assessments(report,functional)}),
+          summary: !unchanged ? '只读 QA 修改了工作区' : modelError ? modelError.message
             : valid && perCase ? require('./qa-report.cjs').summary(report)
             : valid ? brief(report.summary, 500) : 'QA 未提供有效的独立验收结论，请查看日志',
           cases: qaCases

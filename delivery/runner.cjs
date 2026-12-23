@@ -73,6 +73,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
       ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
+      ...(run.hold?.stage==='review'&&run.hold.result?.status==='REVIEW'&&{
+        evidenceReview:(( {keys,...state} )=>state)(require('./review-evidence.cjs').proofState(run))}),
       ...(run.reviewSupplements?.length && {supplementRevision:require('./protocol.cjs').revisionFor(run.reviewSupplements)}),
       title: baseline.title, tasks: baseline.tasks, promptHistory: history, tokenSummary, costSummary, digest,
       planBehaviors: (baseline.behaviors || []).map(({id,requirement,flow,cases})=>({id,requirement,flow,cases})),
@@ -349,7 +351,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       sourceCards:compiled.sourceCards,testCoverage:compiled.testCoverage,
       ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
       ...(compiled.pool && { pool:compiled.pool }),
-      ...(compiled.modelRoles && { modelRoles:compiled.modelRoles }),
+      ...(compiled.modelRoles && { modelRoles:compiled.modelRoles,modelModes:require('./model-store.cjs').initialRoles(config).modes }),
       planHash, settings, policy, ...(config.v3 && {workflowSnapshot: structuredClone(config.v3)}), coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
       componentChecks, phase: preflight ? 'preflight' : candidateSha ? 'test' : 'develop', paused: false, candidateSha,
       qualityChecks, preflightEvidence: [], excluded: compiled.excluded, autoDraftPR: compiled.autoDraftPR,
@@ -412,7 +414,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.units[key].rebase = true;
       }
     }
-    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+    delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.candidateSha = undefined;
     run.candidateRef = undefined;
     run.evidence = [];
@@ -430,9 +432,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     }
     return gaps;
   }
-  function evidenceGaps(run, checks, componentOnly=false) {
+  function evidenceGaps(run, checks, componentOnly=false, localHistory) {
     const gaps = verifyGate(common(run), run.evidence, checks);
-    for (const role of independentGaps(config, checks, run.evidence, run, run.agentRoles)) {
+    for (const role of independentGaps({...config,modelRoles:run.modelRoles}, checks, run.evidence, run, run.agentRoles, localHistory)) {
       if (!gaps.includes(role)) gaps.push(role);
     }
     if (!componentOnly && run.requiredChecks.includes('review')) gaps.push(...baselineGaps(run));
@@ -515,11 +517,18 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     };
   }
 
-  function verifyDecision(run, args) {
+  function verifyCandidate(run, args) {
     requireThat(run.phase === 'awaiting_acceptance' && !Object.keys(run.jobs).length, 'Candidate is not awaiting acceptance');
     requireThat(run.settings === settingsFor(config), 'Project settings changed, revalidate the plan');
     requireThat(run.candidateSha === args.candidateSha && args.acceptanceKey === acceptanceKey(run), 'Stale candidate or evidence');
-    requireThat(!evidenceGaps(run, run.requiredChecks).length, 'Missing evidence: 请重新执行检查与独立评审');
+  }
+
+  function verifyDecision(run, args, local=false) {
+    verifyCandidate(run, args);
+    const history=local && run.legacyLocalOnly ? {run,artifacts} : undefined;
+    const gaps=evidenceGaps(run, run.requiredChecks, false, history);
+    const names={review:'独立评审',qa:'质量核验',functional:'功能测试',visual:'视觉验证'};
+    requireThat(!gaps.length,'验收证据未通过核对（'+[...new Set(gaps.map(k=>names[k]||k))].join('、')+'），请重新检查当前提交。');
   }
 
   function canRetest(run) {
@@ -536,7 +545,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     const run = load(args.runId);
     requireThat(canRetest(run), 'No idle reviewed or failed candidate to retest');
     requireThat(run.candidateSha === args.candidateSha, 'Stale candidate');
-    if (run.phase === 'awaiting_acceptance') verifyDecision(run, args);
+    // Retesting repairs missing evidence. Still require the exact current
+    // candidate, settings, decision key and an idle run.
+    if (run.phase === 'awaiting_acceptance') verifyCandidate(run, args);
     else requireThat(args.acceptanceKey === undefined, 'Stale acceptance key');
     // Persist the transition before starting any asynchronous work so concurrent
     // clicks cannot issue a second retest or accept the superseded evidence.
@@ -556,7 +567,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       run.autoDraftPR=false;
     }
     run.retesting = true;
-    delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+    delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
     run.phase = 'test';
     run.testInfrastructureRetries = 0;
     run.evidence = [];
@@ -574,7 +585,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     if (!changes && run.decision && run.decision.acceptanceKey === key && run.decision.action === action && run.candidateSha === candidateSha) {
       return display(run);
     }
-    verifyDecision(run, args);
+    verifyDecision(run, args, !changes && action==='local');
     const blocked=gates.blocks(run);
     if(!changes && blocked.length)requireThat(args.waiveBlocks===true,'存在环境阻塞项，须由终验人明确豁免');
     const decision = { at: new Date().toISOString(), planHash: run.planHash, candidateSha, acceptanceKey: key,
@@ -998,7 +1009,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
-          ...require('./review.cjs').previousReview(run,run.reviewAgent || config.reviewAgent),
+          ...require('./review.cjs').reviewHistory(db,run,config,artifacts),
+          verifiedSteps:require('./review-evidence.cjs').verifiedSteps(run,artifacts),
           ...(run.reviewSupplements?.length && {supplements:run.reviewSupplements.filter(r=>r.sha===run.candidateSha),
             previousNotes:run.previousReviewNotes}),
           observations:db.prepare("SELECT seq,at,data FROM events WHERE run=? AND kind='OBSERVED' ORDER BY seq DESC LIMIT 12").all(run.id)
@@ -1161,19 +1173,28 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   }
   function board() {
     const settings=settingsFor(config);
-    const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all();
-    return rows.flatMap(row=>workbench.cards(JSON.parse(row.data),settings));
+    const rows=db.prepare("SELECT data FROM runs WHERE json_extract(data,'$.project')=? AND json_extract(data,'$.phase') IN ('develop','preflight') ORDER BY rowid DESC").all(config.project);
+    return rows.flatMap(row=>workbench.cards(JSON.parse(row.data),settings,config));
   }
   const tools = {
     ...planning.tools, ...local.tools,
+    project_memory: tool('Read or explicitly replace the local project note and suggestion permission.',
+      object({version:string,note:{type:'string'},dispatch:{type:'boolean'}}),
+      args=>require('./project-memory.cjs').memory(db,config,args?.version!==undefined?args:undefined)),
+    desktop_receipt: tool('Record one idempotent desktop usage event, without transcript or tool output.',
+      object({host:string,role:string,receipt:string,usage:require('./usage.cjs').desktopSchema},['host','role','receipt','usage']),
+      args=>require('./project-usage.cjs').desktopReceipt(db,config,args)),
+    project_usage: tool('Project token counters by local day, role and model.',object(),()=>require('./project-usage.cjs').projectUsage(db,config)),
     task_board: tool('List approved tasks or explicitly release one ready manual task group.',
-      object({action:{type:'string',enum:['list','start']},runId:string,unitId:string,revision:string},['action']),
+      require('./core/contract.cjs').boardSchema,
       args=>{
+        require('./core/contract.cjs').boardRequest(args);
         if(args.action==='list')return {cards:board()};
-        requireThat(args.action==='start','未知看板操作');
+        if(args.action==='confirm')require('./project-memory.cjs').verify(db,config,args);
+        else requireThat(args.action==='start','未知看板操作');
         const run=load(args.runId);
-        const units=workbench.release(run,settingsFor(config),args);
-        save(run,'TASK_SCHEDULED',{unitId:args.unitId,units,mode:'auto',source:'board'});
+        const units=workbench.release(run,settingsFor(config),args,config);
+        save(run,'TASK_SCHEDULED',{unitId:args.unitId,units,mode:'auto',source:args.action==='confirm'?'assistant-confirmed':'board'});
         return {queued:true,units};
       }),
     assistant_query: tool('Ask the configured read-only planner once. Requires an explicit user request.',
@@ -1245,7 +1266,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       };
     }),
     test_assets: tool('Inspect or manage project-scoped declarative UI tests. Run selected IDs on pinned HEAD without agents.',
-      object({action:{type:'string',enum:['summary','read','inspect','list','save','remove','run']},offset:integer,
+      object({action:{type:'string',enum:['summary','read','inspect','list','save','undo_import','remove','run']},offset:integer,
         revision:integer,suite:record,ids:{type:'array',items:string},replace:{type:'boolean'},baseSha:string},[]),
       args => require('./verify/assets.cjs').manage(db, config, args, runAssets)),
     test_draft: tool('Test the saved draft against the displayed project HEAD. Machine checks only, no agents or publishing.',
@@ -1285,7 +1306,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     ...require('./session-run.cjs').tools({config,db,load,save,display,service,plan,endpoint,connect,verifyComponents}),
     start_preview: tool('Run the exact reviewed Web candidate locally.', object(decisionProps, decisionFields), async args => {
       const run = load(args.runId);
-      const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args);
+      const verify = run.phase==='manual' ? r=>manual.verify(config,r,args) : r=>verifyDecision(r,args,true);
       verify(run);
       const result = await preview.start(run);
       verify(load(args.runId));
@@ -1319,6 +1340,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const tokenTotal = summarizeTokens(promptHistory(run)).total;
         return { id: run.id, ...(run.manual?.localOnly && {localCheckStatus:run.manual.checkStatus}), sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
+          modelCalls:tokenTotal.attempts,
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,
           ...(require('./review-evidence.cjs').eligible(run) && run.settings===settingsFor(config) && {canSupplement:true}),
@@ -1367,8 +1389,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       save(run,'OBSERVED',point);
       return point;
     }),
-    run_brief: tool('Check progress, next action, first failed case per check and prompt bytes. Up to 20 tasks and 16 checks. No logs.', toolRunId,
-      ({ runId }) => runBrief(load(runId))),
+    run_brief: tool('Check progress, next action, first failed case per check and prompt bytes. Up to 20 tasks and 16 checks. No logs.', object({runId:string,details:{type:'boolean'}},['runId']),
+      ({ runId,details }) => runBrief(load(runId),details)),
     workflow_settings: tool('Inspect, preview or save project workflow configuration and review rules.',
       object({apply:{type:'boolean'}, revision:string, yaml:string, rules:string, patch:record},[]),
       args=>require('./workflow-config.cjs').manage(config,args)),
@@ -1400,10 +1422,12 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       run.paused = true; syncBudget(run); save(run, 'PAUSED'); return display(run);
     }),
     verify_local_repair: tool('Preview a local correction (linear commits allowed for local-only desktop handoffs). Supply the verified plan hash to repeat all gates. On DESKTOP_OFFLINE only, restoreChecks can recover the previous correction’s QA/review roles.',
-      object({runId:string,previous:string,candidate:string,approval:string,restoreChecks:{type:'boolean'}},['runId','previous','candidate']),
-      async ({runId,previous,candidate,approval,restoreChecks=false})=>{
+      object({runId:string,previous:string,candidate:string,approval:string,proofs:{type:'array',maxItems:12,items:object({caseId:string,sourceId:string},['caseId','sourceId'])},restoreChecks:{type:'boolean'}},['runId','previous','candidate']),
+      async ({runId,previous,candidate,approval,proofs=[],restoreChecks=false})=>{
         const run=load(runId);
         const fix=await require('./local-repair.cjs').localRepair(config,run,previous,candidate,restoreChecks);
+        const receipts=require('./review-evidence.cjs').candidateReceipts(config,run,candidate,proofs);
+        if(proofs.length)fix.planHash=require('./protocol.cjs').revisionFor([fix.planHash,proofs]);
         if(!approval)return fix;
         requireThat(approval===fix.planHash,'Correction changed since validation');
         const ref='refs/delivery/'+runId+'/'+candidate;
@@ -1415,7 +1439,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         run.modelRoles=fix.modelRoles;
         run.roleCursors={};
         run.candidateSha=candidate;
-        delete run.reviewSupplements;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+        delete run.reviewSupplements;delete run.reviewedFacts;delete run.previousReviewNotes;delete run.lastSupplementRevision;
+        Object.assign(run,receipts);
         run.candidateRef=ref;
         const needsPreflight = run.qualityChecks.length && baselineGaps(run).length !== 0;
         run.retesting=true;

@@ -10,7 +10,7 @@ const { Client } = require('../mcp.cjs');
 const { drafts } = require('./demo/draft.cjs');
 const { requireThat } = require('../protocol.cjs');
 
-async function pilot({ port = '4180', agent = 'demo', board = false, streamFixture = false, modelCenter=false }) {
+async function pilot({ port = '4180', agent = 'demo', board = false, streamFixture = false, modelCenter=false, multiFile=false }) {
   requireThat(['demo', 'codex'].includes(agent), 'Choose demo or codex');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uiforge-pilot-'));
   const repo = path.join(root, 'project');
@@ -32,6 +32,14 @@ async function pilot({ port = '4180', agent = 'demo', board = false, streamFixtu
       .replace('const options = require(\'./delivery-options.json\');', '')
       .replace('${options.sendRevision ? ", revision: version" : ""}', '')
       .replace(/    if \(options\.checkRevision[^]*?\n    \}\n/, ''));
+    if(multiFile){
+      const host=fs.readFileSync(file,'utf8');
+      const page=host.match(/const page = ([^]*?<\/script>`);/)[1];
+      fs.writeFileSync(path.join(repo,'page.cjs'),'module.exports = '+page+';\n');
+      fs.writeFileSync(file,host.replace(page,"require('./page.cjs')"));
+      evolved.tasks[0].paths.push('page.cjs');
+      evolved.tasks[0].title='page.cjs 保存时携带 revision: version，host.cjs 在校验模式后、写入前拒绝过期版本并返回 409 SETTINGS_CHANGED 和当前 revision，保留初始化接口和选择器';
+    }
     fs.unlinkSync(path.join(repo, 'delivery-options.json'));
     await git(repo, ['add', '-A']);
     await git(repo, ['commit', '-m', 'Remove demo switches before real agent implementation']);
@@ -40,14 +48,14 @@ async function pilot({ port = '4180', agent = 'demo', board = false, streamFixtu
   const script = path.join(__dirname, 'demo/agent.cjs');
   const profile = {
     repo, project: evolved.project, platform: 'web', profile: 'local', port: Number(port),
-    requiredChecks: ['build', 'functional', 'review'], defaultAgent: agent, reviewAgent: 'reviewer', testIds: { files: ['host.cjs'] },
+    requiredChecks: ['build', 'functional', 'review'], defaultAgent: agent, reviewAgent: 'reviewer', testIds: { files: multiFile?['page.cjs','host.cjs']:['host.cjs'] },
     agents: controlled ? {
       demo: { command: process.execPath, args: [script, 'developer'], resumeArgs: ['--resume', '{session}'] },
       reviewer: { command: process.execPath, args: [script, 'review'], readOnly: true }
     } : { [agent]: { provider: agent, role: 'developer' }, reviewer: { provider: agent, role: 'review' } },
     checks: {
-      build: { command: ['node', '--check', 'host.cjs'] },
-      functional: { mode: 'web', origin: 'http://127.0.0.1:' + (Number(port) === 65535 ? 65534 : Number(port) + 1),
+      build: { command: multiFile?['node','-e',"require('./page.cjs');require('node:child_process').execFileSync(process.execPath,['--check','host.cjs'])"]:['node', '--check', 'host.cjs'] },
+      functional: { mode: 'web', origin: board?'http://127.0.0.1:0':'http://127.0.0.1:' + (Number(port) === 65535 ? 65534 : Number(port) + 1),
         start: ['node', 'host.cjs', '{port}'] }
     }
   };

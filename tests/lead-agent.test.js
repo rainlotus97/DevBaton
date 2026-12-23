@@ -100,6 +100,43 @@ test('Browser migration requires explicit selection and supports both Pi and pro
   assert.deepEqual((await call('list_briefs')).planners,['codex']);
 });
 
+test('User can clear saved project memory in the workbench and reload with no note',async t=>{
+  const {page,ui,call}=await migrationPage(t);
+  await ui('models.pi.enable').check();
+  await page.locator('#leadStatus').filter({hasText:'已检测到'}).waitFor();
+  await ui('models.save').click();
+  await ui('models.status').filter({hasText:'已保存'}).waitFor();
+  await ui('models.cancel').click();
+  const open=async()=>{
+    await ui('assistant.open').click();
+    await ui('assistant.access').click();
+    await ui('assistant.note').waitFor();
+  };
+  const save=async()=>{
+    await ui('assistant.remember').click();
+    await page.getByText('已保存，下次提问生效').waitFor();
+  };
+  await open();
+  await ui('assistant.note').fill('reload verification');
+  await save();
+  const original=await call('project_memory');
+  assert.equal(original.note,'reload verification');
+  await page.reload();
+  await open();
+  assert.equal(await ui('assistant.note').inputValue(),original.note);
+  await page.getByRole('button',{name:'清空内容'}).click();
+  assert.equal((await call('project_memory')).note,original.note);
+  await save();
+  const cleared=await call('project_memory');
+  assert.equal(cleared.note,'');
+  assert.notEqual(cleared.version,original.version);
+  await page.reload();
+  await open();
+  assert.equal(await ui('assistant.note').inputValue(),'');
+  assert.equal((await call('project_memory')).note,'');
+  assert.ok(await page.getByRole('button',{name:'清空内容'}).isDisabled());
+});
+
 test('Pi reads board, answers follow-up and clarifies in browser without an agent CLI',
   {timeout:210000,skip:process.env.DEVBATON_TEST_PI!=='1'},async t=>{
   const {page,ui,call,capture,url}=await migrationPage(t,true);
@@ -193,4 +230,31 @@ test('Pi task_board returns exact totals and scoped items to the next provider t
   assert.deepEqual(JSON.parse(received),board);
   assert.equal(result.message,'3 ready');
   assert.deepEqual(events.filter(e=>e.type==='tool').map(e=>e.status),['running','done']);
+});
+
+test('Pi cannot suggest a dispatch before reading the board or invoke lead tools as developer',
+  {skip:!fs.existsSync(path.join(__dirname,'../delivery/pi/node_modules/@earendil-works/pi-agent-core'))},async t=>{
+  const sdk=await import('../delivery/pi/runtime.mjs');
+  const events=[],suggestions=[];
+  const sequence=['propose_dispatch','project_memory','task_board','propose_dispatch'];
+  const options={provider:'deepseek',model:'deepseek-flash',apiKey:'synthetic',signal:AbortSignal.timeout(12000),prompt:'propose'};
+  let turns=0;
+  t.mock.method(globalThis,'fetch',async(input,init)=>{
+    const {tools}=JSON.parse(init?.body||await input.text());
+    if(turns===5)assert.equal(tools?.length||0,0);
+    const name=sequence[turns++];
+    const delta=name?{tool_calls:[{index:0,id:'step-'+turns,type:'function',function:{name,
+      arguments:name==='propose_dispatch'?'{"index":1}':'{}'}}]}:{content:'done'};
+    const body=[{delta,finish_reason:null},{delta:{},finish_reason:name?'tool_calls':'stop'}]
+      .map(row=>'data: '+JSON.stringify({id:'stream',model:options.model,object:'chat.completion.chunk',
+        choices:[{index:0,...row}]})).join('\n\n');
+    return new Response(body+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  });
+  await sdk.run({...options,memory:'remember',board:{total:1,ready:1,items:[{task:'test'}]},
+    propose:index=>{suggestions.push(index);return {pending:true}},onEvent:e=>events.push(e)});
+  assert.deepEqual(suggestions,[1]);
+  assert.deepEqual(events.filter(e=>e.type==='tool'&&e.name==='propose_dispatch').map(e=>e.status),['running','failed','running','done']);
+  const result=await sdk.run({...options,development:true});
+  assert.equal(result.context.role,'developer');
+  assert.equal(turns,6);
 });

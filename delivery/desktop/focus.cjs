@@ -3,7 +3,7 @@ const path=require('node:path');
 const fs=require('node:fs');
 const {createHash}=require('node:crypto');
 const {requireThat}=require('../protocol.cjs');
-const {string}=require('../mcp.cjs');
+const {object,string,tool}=require('../mcp.cjs');
 const {workspaceTools}=require('./tools.cjs');
 
 const mismatch='仅限当前目录绑定的项目，请在完整版设置中调整目录绑定';
@@ -92,9 +92,71 @@ function focusedTools(registry,shared,origin,initial,options={}){
       }
     });
   }
-  const byProject=new Map(),handles=new Map();
+  const byProject=new Map(),handles=new Map(),unboundProbes=new Set();
   let implicit, ambiguous=false;
   const directoryOf=folder=>fs.realpathSync.native(folder);
+  function clearUnboundProbe(canonicalDir){
+    for(const key of unboundProbes)if(key.endsWith(':'+canonicalDir))unboundProbes.delete(key);
+  }
+  function decorateBoundResult(scope,result){
+    const project=result.projects[0];
+    if(project?.online&&project.profile!=='inbox'){
+      result.workflowUrl=new URL('/?view=home&projectId='+encodeURIComponent(scope.projectId),origin).href;
+      result.dispatchPolicy={
+        bound:true,smallChange:'direct_edit_or_task',featureOrRefactor:'devbaton_dispatch_required',
+        tracks:{cli:'approve_and_start',session:['start_session_run','record_session_task','submit_session_candidate']},
+        note:'Small bug/style fixes may be edited directly. New features, capabilities, or multi-file refactors in this bound workflow project must be planned and dispatched via DevBaton (CLI or current-session track).'
+      };
+    }
+    return project;
+  }
+  async function checkWorkspace(args={}){
+    const {directory,projectId}=args;
+    const host=options.sharedHost?.()||ambiguous?undefined:options.hostDirectory?.();
+    const requested=options.requestDirectory?.();
+    const folder=directory??requested??host;
+    if(!folder&&implicit)ambiguous=true;
+    if(host&&folder&&path.resolve(host)!==path.resolve(folder))ambiguous=true;
+    observe(folder);
+    if(requested===null&&!directory)ambiguous=true;
+    requireThat(folder,missing);
+    const match=registry.bindings.match(folder);
+    requireThat(!projectId||match?.projectId===projectId,mismatch);
+    const canonicalDir=directoryOf(folder);
+    const probeKey=(options.requestThreadId?.()||'session')+':'+canonicalDir;
+    if(!match){
+      const sessionCached=unboundProbes.has(probeKey);
+      if(!sessionCached){
+        if(unboundProbes.size>=256)unboundProbes.delete(unboundProbes.keys().next().value);
+        unboundProbes.add(probeKey);
+      }
+      return {
+        bound:false,
+        projectId:null,
+        skipSession:true,
+        ...(sessionCached&&{sessionCached:true}),
+        note:sessionCached
+          ?'Already confirmed unbound in this session. Do not probe this directory again or prompt the user to bind unless explicitly asked.'
+          :'Unbound repository. Skip DevBaton silently for the rest of this conversation (no UI prompt, no re-probe) unless the user explicitly asks for DevBaton or changes directory.'
+      };
+    }
+    clearUnboundProbe(canonicalDir);
+    const scope=Object.freeze({directory:canonicalDir,projectId:match.projectId,identity:match.identity});
+    if(implicit&&implicit.identity!==scope.identity)ambiguous=true;
+    implicit??=scope;
+    check(registry,scope,projectId);
+    const opened=await scopedTools(scope).open_workspace.call({projectId:scope.projectId});
+    const out={bound:true,focused:true,projectId:scope.projectId,projects:opened.projects};
+    const project=decorateBoundResult(scope,out);
+    if(project?.online&&project.profile!=='inbox'){
+      try {out.review=await reviewQueue(registry,scope.projectId);}
+      catch {out.reviewUnavailable=true;}
+    }
+    check(registry,scope);
+    if(byProject.size>=128&&!byProject.has(scope.projectId))byProject.delete(byProject.keys().next().value);
+    byProject.set(scope.projectId,scope);
+    return out;
+  }
   function observe(folder){
     if(!implicit||!folder)return;
     let same=false;
@@ -162,16 +224,11 @@ function focusedTools(registry,shared,origin,initial,options={}){
       implicit??=scope;
     }
     check(registry,scope,input.projectId);
+    clearUnboundProbe(scope.directory);
     const result=await scopedTools(scope).open_workspace.call({...input,projectId:scope.projectId});
     result.focused=true;
-    const project=result.projects[0];
+    const project=decorateBoundResult(scope,result);
     if(project?.online&&project.profile!=='inbox'){
-      result.workflowUrl=new URL('/?view=home&projectId='+encodeURIComponent(scope.projectId),origin).href;
-      result.dispatchPolicy={
-        bound:true,smallChange:'direct_edit_or_task',featureOrRefactor:'devbaton_dispatch_required',
-        tracks:{cli:'approve_and_start',session:['start_session_run','record_session_task','submit_session_candidate']},
-        note:'Small bug/style fixes may be edited directly. New features, capabilities, or multi-file refactors in this bound workflow project must be planned and dispatched via DevBaton (CLI or current-session track).'
-      };
       try {result.review=await reviewQueue(registry,scope.projectId);}
       catch {result.reviewUnavailable=true;}
     }
@@ -204,7 +261,7 @@ function focusedTools(registry,shared,origin,initial,options={}){
       properties.lookupOnly={type:'boolean',description:'Resolve this folder to a projectId or null without creating a project, binding, or handoff.'};
       if(!initial)properties.chooseProject={type:'boolean',description:'MCP App: show bound projects or open a manually selected projectId.'};
       if(shared)properties.panelKey={...string,description:'Optional opaque thread key supplied by the local CLI. Omit for a fresh panel.'};
-      tool.description='Open current workspace. Before starting new features, capabilities, or multi-file refactors, check binding with lookupOnly:true (no side effects on unbound repos). Unbound repos skip DevBaton. Bound workflow projects: small bug/style fixes may edit directly; new features or multi-file refactors must go through DevBaton task dispatch (compose_brief/propose_plan/adopt_plan -> workflow approve_and_start or start_session_run).';
+      tool.description='Open the DevBaton UI panel for the current workspace when explicitly requested by the user (prefer check_workspace for silent once-per-session binding checks without opening a UI panel; lookupOnly:true remains supported for CLI scripts). Unbound repos skip DevBaton silently. Bound workflow projects: small bug/style fixes may edit directly; new features or multi-file refactors must go through DevBaton task dispatch (compose_brief/propose_plan/adopt_plan -> workflow approve_and_start or start_session_run).';
     }
     tool.inputSchema={...inputSchema,properties,required:inputSchema.required.filter(k=>k!=='projectId')};
     if(open){tool.call=launch;continue;}
@@ -230,10 +287,26 @@ function focusedTools(registry,shared,origin,initial,options={}){
         requireThat(owner.identity===scope.identity&&owner.directory===scope.directory,mismatch);
         return shared.read.call(args);
       }
+      // Applying YAML intentionally invalidates the configuration fingerprint.
+      // Keep checking the exact directory, repo, workflow and binding generation.
+      const saving=name==='workflow'&&args.action==='workflow_settings'&&args.input?.apply===true;
+      const binding=()=>registry.bindings.match(scope.directory,{bindingOnly:true})?.identity;
+      const before=saving&&binding();
       const result=await scopedTools(scope)[name].call({...args,projectId:scope.projectId});
-      check(registry,scope);
+      if(saving&&result?.applied)requireThat(before&&binding()===before,changed);
+      else check(registry,scope);
       return result;
     };
+  }
+  if(!initial){
+    tools.check_workspace=tool(
+      'Silently check once per conversation directory whether this folder is bound to a DevBaton project (read-only, opens no UI panel). Call at most once per directory before starting new features or multi-file refactors. If bound:false, skip DevBaton silently for the rest of this conversation without re-probing or prompting to bind. If bound:true, follow dispatchPolicy and pass projectId on subsequent DevBaton calls.',
+      object({
+        directory:{...string,description:'Absolute path of this conversation’s current project folder. Pass it on first check or folder change.'},
+        projectId:string
+      }),
+      checkWorkspace
+    );
   }
   return tools;
 }

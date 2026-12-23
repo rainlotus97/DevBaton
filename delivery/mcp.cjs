@@ -144,11 +144,12 @@ class Client {
   async request(method, params, notification = false) {
     const packet = { jsonrpc: '2.0', method, params };
     if (!notification) packet.id = ++this.seq;
-    const response = await fetch(this.endpoint, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(
+    const timeout=AbortSignal.timeout(
         ['create_brief','brief_turn','assistant_query'].includes(params?.name) ? 300000 :
         ['start_preview','inbox_add','inbox_preview','search_brief_resources','import_component',
-          'validate_draft','approve_and_start'].includes(params?.name) ? 60000 : 10000),
+          'validate_draft','approve_and_start'].includes(params?.name) ? 60000 : 10000);
+    const response = await fetch(this.endpoint, {
+      method: 'POST', redirect:'error', signal:this.signal?AbortSignal.any([this.signal,timeout]):timeout,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
         'MCP-Protocol-Version': this.protocol || '2025-06-18',
         ...(this.workspaceKey ? {'X-UIForge-Project':this.workspaceKey}:{}),
@@ -159,7 +160,17 @@ class Client {
     if (!response.ok) throw new Error(`MCP ${this.endpoint.port}: HTTP ${response.status}`);
     this.session = response.headers.get('mcp-session-id') || this.session;
     if (notification) return null;
-    const message = await response.json();
+    let message;
+    if(this.maxReplyBytes){
+      const chunks=[];
+      let size=0;
+      for await(const chunk of response.body){
+        size+=chunk.length;
+        requireThat(size<=this.maxReplyBytes,'外部 MCP 响应超过限制');
+        chunks.push(chunk);
+      }
+      message=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    }else message=await response.json();
     requireThat(message.id === packet.id, 'MCP reply ID mismatch');
     if (message.error) throw new Error(message.error.message);
     return message.result;

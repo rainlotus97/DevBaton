@@ -527,7 +527,9 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               </div>}
               {brief.messages?.map((m,i)=><article key={i} className={'db-turn '+m.role}>
                 <small>{m.role==='user'?'你':m.role==='system'?'系统':m.agent==='devbaton-pi'?'主 Agent · 内置 Pi':m.agent||'主 Agent'}
-                  {m.usage?.tokens&&' · '+(m.usage.tokens.input+m.usage.tokens.output).toLocaleString()+' Token'}</small>
+                  {m.usage?.model&&' · '+m.usage.model}
+                  {m.usage?.tokens?' · '+(m.usage.tokens.input+m.usage.tokens.output).toLocaleString()+' Token':
+                    m.role==='agent'&&m.agent==='desktop'?' · 桌面会话未提供本次用量':''}</small>
                 <Activity tools={m.tools}/><div>{m.text}</div>
               </article>)}
               {busy&&<article className="db-turn" data-testid="planner.running">

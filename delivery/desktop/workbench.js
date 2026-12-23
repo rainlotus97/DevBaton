@@ -1,3 +1,4 @@
+import {usagePanel} from './usage.js';
 import {standardsPanel} from './standards.js';
 import { onboardingPanel } from './onboarding.js';
 import { storagePanel } from './storage.js';
@@ -60,6 +61,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
   if(standalone)onboardingPanel({$,element,request,create:pages.create,active:()=>selected});
   let openModels = new URLSearchParams(location.search).get('models') === '1';
   const storage = standalone && storagePanel({$,element,request});
+  const usage = standalone && usagePanel({$,wf});
   const models = standalone && modelCenter({ $, element, request });
   const handoffs = standalone && handoffCenter({ $, element, request, refresh });
 
@@ -236,6 +238,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     if (view !== 'plan' || !project?.online) planView.stopPoll();
 
     if (models) models(project);
+    if (usage) usage(project);
     if (handoffs) handoffs(project);
     if (models && openModels && project && !$('modelsOpen').hidden) {
       openModels = false;

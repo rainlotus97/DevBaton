@@ -142,11 +142,11 @@ function bindings({ root, all, designs, refreshManaged }) {
       let subject;
       try { subject = workflow(row); }
       catch { continue; } // An uninitialized project must not hide a usable one.
-      const { repo, session } = subject;
+      const { repo, session, target } = subject;
       if (!repo || key(repo) === app) continue;
       const location = key(repo);
       if (!groups.has(location)) groups.set(location, []);
-      groups.get(location).push({ id, session, repo, label: row.label });
+      groups.get(location).push({ id, session, target, repo, label: row.label });
     }
     return groups;
   }
@@ -163,7 +163,7 @@ function bindings({ root, all, designs, refreshManaged }) {
     }
     return matches;
   }
-  function match(directory) {
+  function match(directory,{bindingOnly=false}={}) {
     refreshManaged?.();
     const { dirs } = ancestry(canonical(directory));
     // Changing A → B → A must not resurrect panels issued before the change.
@@ -190,7 +190,7 @@ function bindings({ root, all, designs, refreshManaged }) {
         requireThat(!states.get(explicit.projectId)?.removed,retired);
         const selected = current(explicit);
         requireThat(selected, stale);
-        return result(explicit.directory, explicit.projectId, session(explicit.projectId,[selected.session ?? selected.target,explicit.version]));
+        return result(explicit.directory, explicit.projectId, session(explicit.projectId,[bindingOnly ? selected.target : selected.session ?? selected.target,explicit.version]));
       }
       const group = workflows.get(key(at));
       if (group) {
@@ -199,7 +199,7 @@ function bindings({ root, all, designs, refreshManaged }) {
         const matches=group.filter(p=>!states.get(p.id)?.removed);
         requireThat(matches.length,retired);
         requireThat(matches.length === 1, '同一仓库对应多个工作流，请明确绑定项目');
-        return result(at, matches[0].id, session(matches[0].id,[matches[0].session,versions.get(key(at))]));
+        return result(at, matches[0].id, session(matches[0].id,[bindingOnly ? matches[0].target : matches[0].session,versions.get(key(at))]));
       }
     }
     // Two clones or worktrees of the same remote may serve different
@@ -219,7 +219,18 @@ function bindings({ root, all, designs, refreshManaged }) {
       return {directory:dir,projectId:sourceId,identity:revisionFor([identity(dir),row.version]),stale:true};
     }
   }
-  return { list, set, match, automatic, forUpgrade };
+  // A first git init is the only change allowed here. Never recover a
+  // different directory, replacement checkout, inherited binding or workflow.
+  function initializedInbox(directory){
+    const dir=canonical(directory);
+    const row=records().find(x=>x.location===key(dir));
+    const stat=fs.statSync(dir,{bigint:true});
+    requireThat(row&&!all.has(row.projectId)&&fs.existsSync(path.join(dir,'.git'))&&
+      row.source===revisionFor([String(stat.dev),String(stat.ino),undefined])&&
+      forUpgrade(dir,row.projectId)?.stale,stale);
+    return row.projectId;
+  }
+  return { list, set, match, automatic, forUpgrade, initializedInbox };
 }
 
 module.exports = { bindings };

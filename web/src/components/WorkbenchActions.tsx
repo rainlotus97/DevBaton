@@ -11,7 +11,8 @@ type Props={project:Project;deps:WorkbenchViewDeps;settings:()=>void};
 type Card={source?:SourceCard;runId:string;plan:string;id:string;title:string;agent?:string;units:string[];
   lane:string;base:string;ready:boolean;state:string;reason:string;revision:string};
 type Board={cards:Card[];preview?:boolean};
-type Answer={tools?:import('../types').PlannerTool[];promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
+type Proposal=Pick<Card,'runId'|'id'|'title'|'plan'|'agent'|'units'|'revision'>&{permission:string};
+type Answer={suggestion?:Proposal;tools?:import('../types').PlannerTool[];promptBytes?:number;contextMode?:string;usage?:{calls:number;total:number;unknown:number};answer:string;provider:string;model?:string;tokens?:{input:number;output:number;cacheRead?:number}};
 const identity=(c:Card)=>c.runId+'/'+c.id;
 const lane=(card:Card)=>card.lane==='ready'?0:card.lane==='waiting'?1:2;
 
@@ -97,6 +98,60 @@ function BoardView({project,deps,close}:Props & {close:()=>void}) {
   </DetailModal>
 }
 
+type Access={note:string;dispatch:boolean;version:string};
+function ProjectAccess({project,deps,busy}:Pick<Props,'project'|'deps'>&{busy:boolean}){
+  const [saved,setSaved]=useState<Access>();
+  const [draft,setDraft]=useState<Access>();
+  const [message,status]=useState('');
+  const [pending,lock]=useState(false);
+  async function sync(value?:Access){
+    lock(true);status('');
+    try{
+      const result=await deps.wf.invoke(project.id,'project_memory',value||{});
+      setSaved(result);setDraft(result);status(value?'已保存，下次提问生效':'');
+    }catch(e){status((e as Error).message)}
+    finally{lock(false)}
+  }
+  return <details className="db-access" onToggle={e=>{if(e.currentTarget.open&&!draft&&!pending)void sync()}}>
+    <summary data-testid="assistant.access">项目记忆与派发权限</summary>
+    <small>可用 /ref 名称 问题 引用本机已授权给当前 Pi 模型的 Skill 或只读 MCP。引用时禁止派发。</small>
+    <small>仅保存本项目约定，Pi 需要时可读取并发送给所选服务。请勿填写密码或密钥。</small>
+    {draft&&<fieldset disabled={pending||busy}>
+      <textarea aria-label="项目约定" data-testid="assistant.note" maxLength={1200} rows={3}
+        placeholder="例如，修改告警配置时必须验证重启后仍然生效。" value={draft.note}
+        onChange={e=>{setDraft({...draft,note:e.target.value});status('')}}/>
+      <label><input type="checkbox" data-testid="assistant.permission" checked={draft.dispatch}
+        onChange={e=>{setDraft({...draft,dispatch:e.target.checked});status('')}}/>允许 Pi 建议派发已批准的任务，启动前由我确认</label>
+      <div className="db-guide-actions">
+        <button type="button" onClick={()=>{setDraft({...draft,note:''});status('保存后清空')}} disabled={!draft.note}>清空内容</button>
+        <button type="button" data-testid="assistant.remember" disabled={draft.note===saved?.note&&draft.dispatch===saved?.dispatch}
+          onClick={()=>void sync(draft)}>保存约定与权限</button>
+      </div>
+    </fieldset>}
+    <small role="status">{pending?'同步中…':message}</small>
+    {!pending&&(!draft||message.includes('已变更'))&&<button type="button" onClick={()=>void sync()}>重新加载</button>}
+  </details>
+}
+
+function Dispatch({project,deps,card,busy}:Pick<Props,'project'|'deps'>&{card:Proposal;busy:boolean}){
+  const [state,setState]=useState('');
+  async function confirm(){
+    setState('正在排队…');
+    try{
+      const {runId,id:unitId,revision,permission}=card;
+      await deps.wf.invoke(project.id,'task_board',{action:'confirm',runId,unitId,revision,permission});
+      setState('已加入执行队列，请在任务看板查看进度');
+    }catch(e){setState((e as Error).message)}
+  }
+  return <section className="db-proposal">
+    <small>{card.plan} · {card.agent||'项目执行器'}</small>
+    <b>{card.title}</b>
+    {card.units.length>1&&<small>整组启动 · {card.units.join('、')}</small>}
+    {state?<span role="status">{state}</span>:<button type="button" data-testid="assistant.confirm" disabled={busy}
+      onClick={confirm}>确认启动{card.units.length>1?'整组任务':'任务'}</button>}
+  </section>
+}
+
 function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;board:()=>void}) {
   const [topic,setTopic]=useState('start');
   const [question,setQuestion]=useState('');
@@ -126,7 +181,7 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
     {id:'setup',name:'接入与配置',text:local?'从目录绑定接入本机 Git 仓库，核对迁移数量和目标项目。': '当前项目已接入执行器。本地开发和验收无需 GitHub 授权。要提交 PR，在发布配置中核对远端和目标分支，预检权限。主 Agent 在项目设置的「Agent 与模型」中选择。'},
     {id:'tests',name:'测试与复跑',text:'在测试中心选择已保存的自动化用例，核对当前版本和环境后复跑。固定脚本直接操作应用，不调用模型。独立 QA 和评审另计用量。失败时先检查步骤截图、定位和实际断言。'}
   ];
-  const costHelp={name:'模型用量',text:'查看具体消耗，请在任务编排点开开发、测试或评审节点。输入包含 CLI 上下文和缓存读取，输出包含模型回复。固定用例复跑无需模型。'};
+  const costHelp={name:'模型用量',text:'更多 → 项目用量可查每日消耗。任务编排可点开开发、测试或评审节点。输入包含 CLI 上下文和缓存读取，输出包含模型回复。固定用例复跑无需模型。'};
   const releaseHelp={name:'提交与合入',text:'推送分支只会上传代码。要合入，请到发布配置选择正式 PR，核对目标分支并开启自动合入。仅本地验收不会创建 PR。'};
   const suggested=/合入|合并|推送|提审|发布|\bpr\b/i.test(question)?releaseHelp:
     /token|消耗|费用|用量/i.test(question)?costHelp:
@@ -170,7 +225,8 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
         {history.length>0&&<button type="button" className="subtle" disabled={busy} onClick={()=>{setHistory([]);setAnswer(undefined)}}>新话题</button>}
         {deps.openModels&&<button type="button" className="subtle" disabled={busy} onClick={()=>{close();deps.openModels?.()}}>模型设置</button>}
       </div>
-      {!history.length&&!busy&&<small>{direct?'Pi 可按需查询本项目任务，不会代你启动或验收。':'模型设置中可启用内置 Pi，无需安装 Agent CLI。'}</small>}
+      {!history.length&&!busy&&<small>{direct?'Pi 可按需查询本项目任务，不会代你启动或验收。':'已沿用项目执行器，无需另配 Pi。'}</small>}
+      {direct&&<ProjectAccess project={project} deps={deps} busy={busy}/>}
       {(!!history.length||busy)&&<div ref={log} className="db-assistant-log" role="log"
         onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.clientHeight-el.scrollTop<44}}>
         {history.map(({question:q,result:r},i)=><React.Fragment key={i}>
@@ -178,6 +234,8 @@ function Assistant({project,deps,settings,close,board}:Props & {close:()=>void;b
           <article className="db-turn" data-testid="assistant.answer">
             <small>{r.provider==='pi'?'内置 Pi':r.provider} · {r.model||'默认模型'}</small>
             <Activity tools={r.tools}/><div>{r.answer}</div>
+            {direct&&r.suggestion&&i===history.length-1&&<Dispatch key={r.suggestion.permission}
+              card={r.suggestion} project={project} deps={deps} busy={busy}/>}
             <details className="db-assistant-usage"><summary>{r.tokens?(r.tokens.input+r.tokens.output).toLocaleString()+' Token':'用量未上报'}</summary>
               {r.tokens&&<small>输入 {r.tokens.input.toLocaleString()}（含缓存读取 {(r.tokens.cacheRead??0).toLocaleString()}） · 输出 {r.tokens.output.toLocaleString()}
                 {r.promptBytes!=null&&' · 工作台发送 '+r.promptBytes.toLocaleString()+' 字节'}</small>}

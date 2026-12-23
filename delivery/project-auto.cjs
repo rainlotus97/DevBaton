@@ -135,12 +135,17 @@ function detectStack(dir) {
   };
 }
 
-function nextPort(existingProjects = []) {
+async function nextPort(directory, existingProjects) {
+  // Separate registries can start runners concurrently on the same host.
+  const { available } = require('./desktop/service.cjs');
+  const start = 47870, count = 48999 - start;
+  const offset = require('node:crypto').createHash('sha256').update(directory).digest().readUInt32BE() % count;
   const used = new Set(existingProjects.map(p => Number(p?.port ?? 4180)).filter(Number.isInteger));
-  for (let port = 47870; port < 48999; port++) {
-    if (!used.has(port)) return port;
+  for (let i = 0; i < count; i++) {
+    const port = start + (offset + i) % count;
+    if (!used.has(port) && await available(port)) return port;
   }
-  return 47870;
+  throw Error('没有可用的本地执行端口，请停止闲置的执行服务后重试。');
 }
 
 async function detectProject(directory, existingProjects = [], options = {}) {
@@ -170,7 +175,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const profile = options.profile || 'local';
   requireThat(['local', 'delivery'].includes(profile), 'profile 仅支持 local 或 delivery');
   const target = options.target || gitInfo.target || 'main';
-  const port = existing?.port || nextPort(existingProjects);
+  const port = existing?.port || await nextPort(dir, existingProjects);
 
   const config = {
     project: id,
@@ -210,7 +215,26 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   };
 }
 
+function checkoutKey(directory){
+  const dir = canonicalDir(directory);
+  const root = fs.statSync(dir,{bigint:true});
+  const gitDir = fs.lstatSync(path.join(dir,'.git'),{bigint:true,throwIfNoEntry:false});
+  return [dir,root.dev,root.ino,gitDir?.dev,gitDir?.ino].join(':');
+}
+
 async function onboardProject(registry, args = {}) {
+  if(args.apply!==true || args.start!==true)return registerProject(registry,args);
+  // A free port check is only a snapshot. Serialize across registries from
+  // selection through the runner's readiness acknowledgement. Never queue
+  // previews. Revalidate the checkout after waiting and before publication.
+  const key = checkoutKey(args.directory);
+  return require('./desktop/service.cjs').startRunnerExclusive(()=>{
+    requireThat(checkoutKey(args.directory)===key,'目录已变化，请重新预览');
+    return registerProject(registry,args,key);
+  });
+}
+
+async function registerProject(registry, args, key) {
   const existing = typeof registry.registeredConfigs === 'function' ? registry.registeredConfigs() : [];
   const detected = await detectProject(args.directory, existing, args);
   if(args.githubOrigin && args.profile==='delivery'){
@@ -266,11 +290,11 @@ async function onboardProject(registry, args = {}) {
       await upgrade.copyAssets(registry.root,parsed,data,detected.git.baseSha);
       requireThat(await git(detected.directory,['rev-parse','HEAD'])===detected.git.baseSha,'仓库提交已变化，请重新预览');
     }
-    // Serialize only publication across desktop and MCP processes. Compilation
-    // and Git inspection happen before acquiring the cross-process lock.
+    // This per-registry lock also covers registrations without startup.
     const lock = new (require('node:sqlite').DatabaseSync)(path.join(registry.managedDir,'registration.sqlite'));
     try {
       lock.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+      if(key)requireThat(checkoutKey(args.directory)===key,'目录已变化，请重新预览');
       const current=registry.registeredConfigs();
       requireThat(!current.some(row=>row.repo===detected.directory || row.port===parsed.port),
         '仓库或端口刚被其他会话接入，请刷新后重新预览');

@@ -104,9 +104,13 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await other.getByTestId('roster.planner').filter({hasText:'Codex'}).waitFor();
   await other.getByTestId('workspace.more').click();
   await other.getByTestId('models.open').click();
+  await other.getByTestId('models.advanced').click();
   await other.getByTestId('models.planner.model').waitFor();
   await page.getByTestId('workspace.more').click();
   await page.getByTestId('models.open').click();
+  await page.getByTestId('models.summary').waitFor();
+  assert.equal(await page.getByTestId('models.planner.model').isVisible(),false);
+  await page.getByTestId('models.advanced').click();
   for(const role of ['planner','developer']){
     await page.getByTestId('models.'+role+'.provider.trigger').click();
     await page.locator('.uf-options [data-value="agy-cli"]').click();

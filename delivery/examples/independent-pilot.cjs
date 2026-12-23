@@ -31,6 +31,13 @@ async function start(port,selection='ab,cf,e'){
     title:'示例 · 组件交付',tasks:[{id:'demo',title:'实现告警卡片'},{id:'dependent',title:'接入告警数据',dependsOn:['demo']}]},
     units:Object.fromEntries(['demo','dependent'].map(id=>[id,{state:'READY',execution:{mode:'manual'}}]))};
   const handlers={
+    project_usage:()=>{
+      const data=require('../project-usage.cjs').ledger();
+      for(const run of Object.values(runs)){
+        for(const row of require('../context.cjs').promptHistory(run))data.add(row,row.at);
+      }
+      return {...data.report(),preview:true};
+    },
     task_board:args=>{
       if(args.action==='list')return {cards:board.cards(example,'preview'),preview:true};
       if(args.action!=='start'||args.runId!==example.id)throw Error('无效的演示任务');

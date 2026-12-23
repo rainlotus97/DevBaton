@@ -169,7 +169,7 @@ function poolConfirmation(result, draft, confirmStart) {
   const dispatch = result.dispatch || [];
   for (const row of dispatch) {
     const role = {developer:'开发',qa:'独立 QA',review:'评审'}[row.role];
-    const mode = row.type === 'cli' ? row.provider + ' CLI · ' + (row.model || '默认模型')
+    const mode = row.type === 'embedded' ? '内置 Pi · 单文件 · '+row.model : row.type === 'cli' ? row.provider + ' CLI · ' + (row.model || '默认模型')
       : row.type === 'desktop' ? '桌面接管' + (row.offline ? ' · 离线' : ' · 在线') : row.name;
     modal.append(node('small', role + ' · ' + mode, row.offline ? 'warn' : ''));
   }

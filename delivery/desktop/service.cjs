@@ -189,6 +189,12 @@ function createService({ dir, legacyDir, entry, port, origin, endpoint, stopTime
 
 const home = path.join(os.homedir(), '.uiforge', 'desktop');
 module.exports = {
+  available,
+  startRunnerExclusive(run) {
+    const dir = path.join(home, 'runner-start');
+    fs.mkdirSync(dir, {recursive:true,mode:0o700});
+    return serial(dir,run);
+  },
   activeRegistry: () => read(home)?.registry,
   ...createService({ ...fixed, dir: home,
     legacyDir: path.resolve(__dirname, '../../.delivery-state/desktop'), entry: require.resolve('../desktop.cjs') }),

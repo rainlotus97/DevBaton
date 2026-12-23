@@ -12,7 +12,13 @@ const {git} = require('../delivery/git.cjs');
 test('the service alone runs a browser, handles review rejection and rechecks after the launcher exits', {timeout:90000}, async t=>{
   const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'devbaton-detached-'));
   const repo=path.join(root,'repo'), file=path.join(root,'conf.json');
-  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  let started=false;
+  function stopRunner(){
+    if(!started)return;
+    cli('down');
+    started=false;
+  }
+  t.after(()=>{stopRunner();fs.rmSync(root,{recursive:true,force:true})});
   const servers=[];
   async function port(){
     const server=require('node:net').createServer().listen(0,'127.0.0.1');
@@ -37,13 +43,13 @@ test('the service alone runs a browser, handles review rejection and rechecks af
     fs.writeFileSync('delivery-options.json',JSON.stringify({deliveryNote:fixed?'已修复':'待修复'}));
     console.log(JSON.stringify({session_id:'demo-session',result:'updated'}));`);
   // The review CLI reads the actual worktree. No remote models or synthetic runner receipts.
-  fs.writeFileSync(reviewer,`process.stdin.resume();process.stdin.on('end',()=>{
+  fs.writeFileSync(reviewer,`let input='';process.stdin.on('data',x=>input+=x);process.stdin.on('end',()=>{
     const fixed=JSON.parse(require('node:fs').readFileSync('delivery-options.json')).deliveryNote==='已修复';
-    console.log(JSON.stringify(fixed?{status:'PASS',findings:[]}:{status:'FAIL',findings:[
+    console.log(JSON.stringify(fixed?require(${JSON.stringify(require.resolve("../delivery/examples/demo/review-fixture.cjs"))}).demoReview(input):{status:'FAIL',findings:[
       {severity:'blocking',path:'delivery-options.json',summary:'Update the delivery note'}]}));
   })`);
   const config={project:'alert-settings-demo',profile:'local',platform:'web',repo,port:http,state:path.join(root,'state'),
-    defaultAgent:'dev',qaAgent:'qa',reviewAgent:'review',maxAttempts:8,maxRepairs:1,tickMs:60,
+    defaultAgent:'dev',qaAgent:'qa',reviewAgent:'review',maxAttempts:12,maxRepairs:2,tickMs:60,
     requiredChecks:['build','functional','qa','review'],
     agents:{dev:{command:process.execPath,args:[developer],resumeArgs:['--resume','{session}']},
       qa:{command:process.execPath,args:[path.join(demo,'agent.cjs'),'qa'],readOnly:true},
@@ -53,6 +59,7 @@ test('the service alone runs a browser, handles review rejection and rechecks af
   fs.writeFileSync(file,JSON.stringify(config));
   const cli=mode=>execFileSync(process.execPath,[require.resolve('../delivery/cli.cjs'),mode,'-c',file],{encoding:'utf8',timeout:25000});
   const address=JSON.parse(cli('up'));
+  started=true;
   try {
     const start=`const c=new (require(process.argv[1]).Client)(process.argv[2],process.argv[3]);
     (async()=>{
@@ -67,10 +74,11 @@ test('the service alone runs a browser, handles review rejection and rechecks af
     const client=new Client(address.mcp,address.instance);
     let r;
     for(let i=0;i<200;i++){
-      await delay(250);
-      r=await client.call('run_status',{runId});
-      if(r.paused || r.phase==='awaiting_acceptance')break;
+      await delay(400);
+      const view=await client.call('run_brief',{runId});
+      if(view.paused || view.phase==='awaiting_acceptance')break;
     }
+    r=await client.call('run_status',{runId});
     assert.equal(r.phase,'awaiting_acceptance',JSON.stringify(r.hold)?.slice(0,600));
     assert.deepEqual(r.stageAttempts.filter(s=>s.stage==='review').map(s=>s.status),['FAIL','PASS']);
     assert.equal(r.repairBatches.length,1);
@@ -84,6 +92,18 @@ test('the service alone runs a browser, handles review rejection and rechecks af
     }
     assert.equal(r.attempts,8);
     assert.equal(r.pr,undefined);
+    const actions=require('../delivery/core/session-actions.cjs');
+    const wf=(name,args)=>client.call(name,args);
+    let intent;
+    const packet=await actions.acceptance(wf,runId,r.candidateSha,(action,input)=>{intent={action,input};return 'form'});
+    const feedback='Recheck exact copy after refresh';
+    const result=await actions.act(wf,intent,{action:'return',caseId:packet.cases[0].id,feedback});
+    assert.notEqual(result.phase,'awaiting_acceptance');
+    const latest=await wf('run_status',{runId});
+    assert.equal(latest.decisions.at(-1).feedback,feedback);
+    assert.equal(latest.decisions.at(-1).caseId,packet.cases[0].id);
+    console.log('observation native case return reached detached runner',result.phase,packet.cases[0].id,latest.decisions.at(-1).feedback);
+    await assert.rejects(actions.act(wf,intent,{action:'local'}));
     assert.equal(await git(repo,['rev-parse','HEAD']),base);
-  } finally {cli('down');}
+  } finally {stopRunner();}
 });

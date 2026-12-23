@@ -8,7 +8,7 @@ export interface AgentSessionSummaryProps {
 }
 
 export function callUsage(provider?:string,tokens?:NonNullable<UnitAttempt['context']>['tokens']){
-  if(!tokens)return {hasUsage:false,total:undefined};
+  if(!tokens||tokens.input==null||tokens.output==null)return {hasUsage:false,total:undefined};
   const input=(tokens.input??0)+(provider==='claude'?(tokens.cacheRead??0)+(tokens.cacheWrite??0):0);
   return {...tokens,hasUsage:true,input,total:tokens.total??input+(tokens.output??0)};
 }
@@ -41,7 +41,7 @@ export const AgentSessionSummary: React.FC<AgentSessionSummaryProps> = ({ run, c
   const ts = run.tokenSummary;
   const hasUsage = Boolean(ts?.total?.hasUsage);
   const totalTok = ts?.total?.total || 0;
-  const execMode = run.sessionMode ? bi('当前会话执行', 'Session Track') : bi('CLI 后台自动', 'CLI Background');
+  const execMode = run.sessionMode||detail?.promptHistory?.some(item=>item.provider==='desktop') ? bi('桌面协同', 'Desktop session') : bi('CLI 后台自动', 'CLI Background');
 
   const cost = run.costSummary;
   const costText = cost && typeof cost.estimatedUsd === 'number' && cost.total
@@ -113,6 +113,7 @@ export const AgentSessionSummary: React.FC<AgentSessionSummaryProps> = ({ run, c
         <div className="db-attempt-list">
           {attempts.slice(-8).map(({ unitId, attempt }, idx) => {
             const cont = continuityLabel(attempt.context);
+            const model=attempt.context?.model||attempt.model;
             const usage=attempt.context?.tokens;
             const tok=callUsage(attempt.context?.provider||attempt.provider,usage).total;
             return (
@@ -120,7 +121,7 @@ export const AgentSessionSummary: React.FC<AgentSessionSummaryProps> = ({ run, c
                 <div className="db-attempt-head">
                   <strong>
                     {unitId} · {attempt.agent || attempt.provider || 'agent'}
-                    {attempt.model ? ` (${attempt.model})` : ''}
+                    {model ? ` (${model})` : ''}
                   </strong>
                   <div className="db-gate-pills">
                     <span className={`db-badge ${cont.tone}`}>{cont.text}</span>

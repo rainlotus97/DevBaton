@@ -18,7 +18,7 @@ type Report = {
   suite: { version: string; platform: string; cases: DraftCase[] };
   audit: { id:string; assertions:number; warnings:{code:string;step?:number;message:string}[] }[];
 };
-type Library = Report & {revision:number; runnable:boolean};
+type Library = Report & {revision:number; runnable:boolean; canUndo?:boolean};
 
 export function TestAssets({deps, projectId, info, cases, runs}: Props) {
   const file = useRef<HTMLInputElement>(null);
@@ -29,7 +29,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
   const [preview,setPreview] = useState<Report>();
   const [selection,setSelection] = useState<string[]>([]);
   const [active,setActive] = useState('');
-  const [confirm,setConfirm] = useState<'remove'|'replace'|'run'>();
+  const [confirm,setConfirm] = useState<'remove'|'replace'|'run'|'undo_import'>();
   const draft = cases.filter(c=>c.check==='functional' && c.steps?.length && c.verifyMode!=='manual');
   const report = preview || library;
   const rows = report?.suite.cases || [];
@@ -82,13 +82,14 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
     a.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
-  function apply(action:'run'|'remove'|'save') {
+  function apply(action:'undo_import'|'run'|'remove'|'save') {
     const revision = library?.revision;
     void request(async()=>{
       if (action==='run') {
         const run = await invoke(action,{revision,ids:selection,baseSha:info?.baseSha});
         showRun(run.id);
-      } else if (action==='remove') saved(await invoke(action,{revision,ids:selection}));
+      } else if(action==='undo_import')saved(await invoke(action,{revision}));
+      else if (action==='remove') saved(await invoke(action,{revision,ids:selection}));
       else {
         const data = await invoke('save',{revision,suite,replace:confirm==='replace'});
         setLibrary(data);
@@ -110,12 +111,12 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
     {open && createPortal(<DetailModal open onClose={close} title={bi('项目用例','Project cases')}
       subtitle={projectId+'  /  '+(info?.platform==='arkui'?'OpenHarmony':'Web')+'  ·  '+bi('独立回归，不改变交付验收','Separate from acceptance')}
       footer={confirm ? <>
-        <span className="asset-message">{confirm==='run'
+        <span className="asset-message">{confirm==='undo_import'?bi('恢复上次导入前的用例库，历史结果保持不变。','Restore cases before the last import?'):confirm==='run'
           ? bi('在 '+info?.baseSha?.slice(0,10)+' 仅运行所选功能步骤，不调用 AI。可能修改测试数据。','Run on HEAD. Steps may change test data.')
           : confirm==='remove' ? bi('仅从项目用例移除，保留草案和历史证据。','Remove from library only. Keep drafts and history.')
             : bi('替换同名用例，历史结果保持不变。','Replace matching cases and keep past results.')}</span>
         <button onClick={()=>setConfirm(undefined)}>{bi('取消','Cancel')}</button>
-        <button className="primary" onClick={()=>apply(confirm==='replace'?'save':confirm)}>{bi('确认','Confirm')} · {selection.length}</button>
+        <button className="primary" onClick={()=>apply(confirm==='replace'?'save':confirm)}>{bi('确认','Confirm')}{confirm!=='undo_import'&&' · '+selection.length}</button>
       </> : <>
         <span className="asset-message">{bi('已选 ','Selected ')}{selection.length} / {rows.length}</span>
         <button disabled={busy || !selection.length} onClick={download}>{bi('导出所选','Export selected')}</button>
@@ -127,6 +128,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
         </>}
       </>}>
       <div className="asset-tools">
+        {!preview && library?.canUndo && <button disabled={locked} onClick={()=>setConfirm('undo_import')}>{bi('撤回上次导入','Undo import')}</button>}
         {preview && <button disabled={locked} onClick={()=>display()}>← {bi('返回项目库','Library')}</button>}
         <button data-testid="tests.assets.import" disabled={locked || !library} onClick={()=>file.current?.click()}>{bi('导入用例文件','Import cases')}</button>
         <input type="file" hidden accept=".json,application/json" ref={file} onChange={e=>{

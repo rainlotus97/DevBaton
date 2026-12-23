@@ -55,9 +55,7 @@ export function ProjectSettings({project,deps,onClose}:Props){
       <button type="button" disabled={busy} onClick={onClose}>{saved?'完成':'取消'}</button>
       {!saved&&<button type="button" className="primary" disabled={busy||!data} onClick={()=>preview(undefined,text,true)}>保存更改</button>}</>}>
     {!v?(message?<p>{message}</p>:<PageLoading/>):<fieldset className="db-settings" disabled={busy||saved}>
-      {deps.openModels&&<div className="db-setting-link"><span>{bi('主 Agent 用于助手问答和需求规划。已启动任务保留原模型。','The lead agent handles questions and planning. Existing runs keep their models.')}
-          {(['planner','developer','qa','review'] as const).map((role,i)=>modelLabel(role) &&
-            <small key={role} className="db-model-note">{bi(['主 Agent','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}</span>
+      {deps.openModels&&<div className="db-setting-link"><span>{bi('主 Agent 用于助手问答和需求规划。已启动任务保留原模型。','The lead agent handles questions and planning. Existing runs keep their models.')}</span>
         <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">
         <label>工作流预设<select data-testid="workflow.preset" value={v.preset} onChange={e=>preview({preset:e.target.value})}>
@@ -67,30 +65,40 @@ export function ProjectSettings({project,deps,onClose}:Props){
         <label>执行方式<select value={v.workflow.execution} onChange={e=>preview({workflow:{execution:e.target.value}})}>
           <option value="hybrid">桌面讨论 + 独立任务执行</option><option value="cli">独立 CLI</option><option value="desktop">桌面单任务</option>
         </select></label>
-        {(['developer','reviewer'] as const).map(k=><label key={k}>{k==='developer'?'开发 Agent':'审核 Agent'}
-          <select value={v.workflow[k]||(k==='developer'?info?.defaultAgent:info?.reviewAgent)||''}
-            onChange={e=>preview({workflow:{[k]:e.target.value}})}>
-            {(k==='developer'?info?.developmentAgents:info?.reviewAgents)?.map(a=><option key={a} value={a}>{[a,
-              a===(k==='developer'?info?.defaultAgent:info?.reviewAgent) && modelLabel(k==='developer'?'developer':'review')].filter(Boolean).join(' · ')}</option>)}
-          </select></label>)}
         <label>最大并发<select value={v.workflow.concurrency} onChange={e=>preview({workflow:{concurrency:Number(e.target.value)}})}>
           {Array.from({length:16},(_,i)=><option key={i}>{i+1}</option>)}</select></label>
         <label>截图策略<select value={v.testing.evidence.screenshots} onChange={e=>preview({testing:{evidence:{screenshots:e.target.value}}})}>
           <option value="checkpoints">关键步骤截图</option><option value="all">逐步截图</option></select></label>
       </div>
-      <div className="db-switches">
-        {([
-          ['组件优先开发',v.workflow.componentFirst,{workflow:{componentFirst:!v.workflow.componentFirst}}],
-          ['UI 视觉检查',v.testing.visual.enabled,{testing:{visual:{enabled:!v.testing.visual.enabled}}}],
-          ['功能自动测试',v.testing.functional.enabled,{testing:{functional:{enabled:!v.testing.functional.enabled}}}],
-          ['独立代码审核',v.review.enabled,{review:{enabled:!v.review.enabled}}],
-          ['Codex 单文件精简开发',!!v.usage?.compactEdits,{usage:{compactEdits:!v.usage?.compactEdits}}],
-          ['自动返修',v.repair.enabled,{repair:{enabled:!v.repair.enabled}}]
-        ] as const).map(([label,on,patch])=><label key={label}>{label}<input role="switch" type="checkbox" checked={on}
-          disabled={label==='独立代码审核'&&info?.profile==='delivery'} onChange={()=>preview(patch)}/></label>)}
-      </div>
-      <small className="wb-sub">精简开发会把获批的单个源码文件（最多 12 KiB）发给开发模型，校验修改位置后写入。多文件、组件和返修任务仍在工作区执行。测试与评审要求保持不变。</small>
-      <small className="wb-sub">预设保留已有覆盖项。仅执行已配置且适用的检查。移除获批用例所需的检查时必须重新规划。</small>
+      <details>
+        <summary>{bi('执行器与模型分工','Agents and model assignments')}</summary>
+        <div className="db-setting-pair">
+          {(['developer','reviewer'] as const).map(k=><label key={k}>{k==='developer'?'开发 Agent':'审核 Agent'}
+            <select value={v.workflow[k]||(k==='developer'?info?.defaultAgent:info?.reviewAgent)||''}
+              onChange={e=>preview({workflow:{[k]:e.target.value}})}>
+              {(k==='developer'?info?.developmentAgents:info?.reviewAgents)?.map(a=><option key={a} value={a}>{[a,
+                a===(k==='developer'?info?.defaultAgent:info?.reviewAgent) && modelLabel(k==='developer'?'developer':'review')].filter(Boolean).join(' · ')}</option>)}
+            </select></label>)}
+          {(['planner','developer','qa','review'] as const).map((role,i)=>modelLabel(role) &&
+            <small key={role} className="db-model-note">{bi(['主 Agent','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}
+          </div>
+      </details>
+      <details>
+        <summary>{bi('开发、测试与评审','Development, testing and review')}</summary>
+        <div className="db-switches">
+          {([
+            ['组件优先开发',v.workflow.componentFirst,{workflow:{componentFirst:!v.workflow.componentFirst}}],
+            ['UI 视觉检查',v.testing.visual.enabled,{testing:{visual:{enabled:!v.testing.visual.enabled}}}],
+            ['功能自动测试',v.testing.functional.enabled,{testing:{functional:{enabled:!v.testing.functional.enabled}}}],
+            ['独立代码审核',v.review.enabled,{review:{enabled:!v.review.enabled}}],
+            ['Codex 单文件精简开发',!!v.usage?.compactEdits,{usage:{compactEdits:!v.usage?.compactEdits}}],
+            ['自动返修',v.repair.enabled,{repair:{enabled:!v.repair.enabled}}]
+          ] as const).map(([label,on,patch])=><label key={label}>{label}<input role="switch" type="checkbox" checked={on}
+            disabled={label==='独立代码审核'&&info?.profile==='delivery'} onChange={()=>preview(patch)}/></label>)}
+        </div>
+        <small className="wb-sub">精简开发会把获批的单个源码文件（最多 12 KiB）发给开发模型，校验修改位置后写入。多文件、组件和返修任务仍在工作区执行。测试与评审要求保持不变。</small>
+        <small className="wb-sub">预设保留已有覆盖项。仅执行已配置且适用的检查。移除获批用例所需的检查时必须重新规划。</small>
+      </details>
       <details><summary>项目审核规范 · Markdown</summary>
         <textarea rows={6} value={rules} placeholder="补充本项目的约定和审核重点" onChange={e=>setRules(e.target.value)}/></details>
       <details><summary>高级配置 · YAML</summary>

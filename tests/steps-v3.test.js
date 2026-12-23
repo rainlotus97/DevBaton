@@ -409,12 +409,17 @@ test('supplement requires intact independent traces, matching candidate and fres
   row.log=null;
   assert.throws(()=>op(retry));
   row.log=log;
+  const notes=run.hold.result.findings;
+  for(let i=0;i<7;i++)notes.push({severity:'note',summary:'检查 '+i});
+  notes.push({severity:'blocking',behavior:'persist',path:'settings.js',line:30,summary:'校验'.repeat(200)+'保存失败'});
   assert.equal(op(retry).queued,true);
   assert.equal(run.phase,'review');
   assert.equal(run.paused,false);
   assert.equal(run.evidence.length,1);
   assert.equal(run.evidence[0].check,'functional');
-  assert.deepEqual(run.previousReviewNotes,['请验证持久化']);
+  const packet=JSON.parse(require('../delivery/context.cjs').reviewInput(
+    {candidateSha:sha,deliveryHistory:{previousNotes:run.previousReviewNotes}},'',[]));
+  assert.deepEqual(packet.deliveryHistory.previousNotes,notes);
   assert.throws(()=>op(retry));
   assert.equal(events.length,2);
 });

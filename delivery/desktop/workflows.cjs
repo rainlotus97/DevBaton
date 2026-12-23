@@ -109,7 +109,10 @@ async function workflowRoute(req, res, registry, origin) {
       // Expose display labels only. CLI settings and file paths stay local.
       const { modelPolicyFile, modelDefaults } = project.info;
       if (modelPolicyFile) {
-        const { roles,piLead,needsLeadChoice } = require('../model-store.cjs').read(modelPolicyFile, modelDefaults);
+        const store=require('../model-store.cjs');
+        const policy=store.read(modelPolicyFile,modelDefaults);
+        const {piLead,needsLeadChoice}=policy;
+        const roles=store.effective(policy);
         data.piLeadModel=piLead?.model;
         data.needsLeadChoice=needsLeadChoice;
         const modes = modelDefaults?.modes || {};

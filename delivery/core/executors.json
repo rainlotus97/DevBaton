@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "defaults": {"planner":"high","developer":"medium","qa":"high","review":"high"},
+  "cli": {
+    "codex":{"name":"Codex","command":"codex","efforts":["low","medium","high","xhigh","max","ultra"]},
+    "claude":{"name":"Claude","command":"claude","efforts":["low","medium","high"]},
+    "dsh":{"name":"DSH · 隔离任务","command":"dsh","efforts":["off"]},
+    "agy-cli":{"name":"AGY CLI","command":"agy","efforts":["low","medium","high"]}
+  },
+  "services": {
+    "deepseek":{"name":"DeepSeek","variable":"DEEPSEEK_API_KEY"},
+    "openai":{"name":"OpenAI","variable":"OPENAI_API_KEY"},
+    "anthropic":{"name":"Anthropic","variable":"ANTHROPIC_API_KEY"}
+  }
+}

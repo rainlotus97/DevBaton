@@ -34,6 +34,7 @@ const {strict:assert}=require('node:assert');
  await button('项目设置').click();
  if(process.env.DEVBATON_VERIFY_MODELS==='1'){
    await page.locator('.db-setting-link button').click();
+   await page.getByTestId('models.advanced').click();
    const requests=[];
    page.on('request',r=>{if(r.url().endsWith('/model-center')&&r.postDataJSON()?.catalog)requests.push(r.postDataJSON().provider)});
    for(const [id,key] of [['codex','models.discover'],['claude','models.discover.claude'],['agy-cli','models.discover.agy-cli']]){
