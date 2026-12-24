@@ -1,0 +1,57 @@
+name: Desktop assets
+on:
+  push:
+    branches: [master, feat/prebuilt-desktop-assets]
+    paths:
+      - 'delivery/desktop/**'
+      - 'extensions/svg-inbox/select.js'
+      - 'extensions/svg-inbox/select.css'
+      - 'web/src/**'
+      - 'scripts/build-desktop-assets.cjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/card-build.test.js'
+      - 'tests/desktop-prebuilt.test.js'
+      - '.github/workflows/desktop-assets.yml'
+  pull_request:
+    paths:
+      - 'delivery/desktop/**'
+      - 'extensions/svg-inbox/select.js'
+      - 'extensions/svg-inbox/select.css'
+      - 'web/src/**'
+      - 'scripts/build-desktop-assets.cjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tests/card-build.test.js'
+      - 'tests/desktop-prebuilt.test.js'
+      - '.github/workflows/desktop-assets.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build desktop static bundles
+        run: npm run build:assets
+      - name: Verify prebuilt loader and warm cache tests
+        run: node --test tests/desktop-prebuilt.test.js tests/card-build.test.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-assets
+          path: delivery/desktop/dist/
+          if-no-files-found: error
+          retention-days: 30

@@ -22,6 +22,7 @@
     "delivery": "node delivery/cli.cjs",
     "delivery:demo": "node delivery/examples/run-demo.cjs",
     "build:app": "node scripts/build-mcp-app.js",
+    "build:assets": "node scripts/build-desktop-assets.cjs",
     "typecheck:web": "tsc -p web/tsconfig.json --noEmit",
     "build:web": "vite build --config web/vite.config.mts",
     "dev:web": "vite --config web/vite.config.mts",

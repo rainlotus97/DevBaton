@@ -17,7 +17,10 @@ function displayStatus(panel,now){
 }
 let bundle;
 function script(){
-  return bundle??=require('esbuild').buildSync({
+  if(bundle)return bundle;
+  const prebuilt=require('./card-build.cjs').readPrebuilt('codex-client');
+  if(prebuilt!==null)return bundle=prebuilt;
+  return bundle=require('esbuild').buildSync({
     entryPoints:[path.join(__dirname,'codex-client.js')],bundle:true,write:false,minify:true,
     platform:'browser',define:{'process.env.NODE_ENV':'"production"'}
   }).outputFiles[0].text;

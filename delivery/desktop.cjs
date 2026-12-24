@@ -15,7 +15,8 @@ const description='Use the current workspace to select designs and documents, th
 let bundled,encoded;
 function html(){
   if(!bundled){
-    const js=require('./desktop/card-build.cjs').bundle(path.resolve(__dirname,'..'),{
+    const cardBuild=require('./desktop/card-build.cjs');
+    const js=cardBuild.readPrebuilt('card')??cardBuild.bundle(path.resolve(__dirname,'..'),{
       entryPoints:[path.join(__dirname,'desktop/card.js')],
       bundle:true,
       minify:true,
