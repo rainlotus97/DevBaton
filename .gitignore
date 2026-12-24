@@ -4,6 +4,7 @@ reports/
 *.log
 .DS_Store
 web/dist/
+delivery/desktop/dist/
 
 .uiforge-inbox/
 

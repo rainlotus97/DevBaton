@@ -28,6 +28,27 @@ function fingerprint(root,options,inputs){
   }
   return hash.digest('hex');
 }
+const defaultPrebuiltDir=path.join(__dirname,'dist');
+function readPrebuilt(name,dir=process.env.DEVBATON_PREBUILT_DIR||defaultPrebuiltDir){
+  if(process.env.DEVBATON_NO_PREBUILT==='1'||!dir)return null;
+  if(!/^[a-z0-9-]+$/i.test(name))return null;
+  try{
+    const base=path.resolve(dir);
+    const file=path.join(base,name+'.bundle.js');
+    const manifestFile=path.join(base,'manifest.json');
+    const stat=fs.lstatSync(file);
+    if(!stat.isFile()||stat.size>16*1024*1024)return null;
+    const code=fs.readFileSync(file);
+    if(fs.existsSync(manifestFile)){
+      const mstat=fs.lstatSync(manifestFile);
+      if(!mstat.isFile()||mstat.size>65536)return null;
+      const manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+      const entry=manifest?.bundles?.[name];
+      if(!entry||entry.file!==name+'.bundle.js'||entry.sha256!==digest(code))return null;
+    }
+    return code.toString('utf8');
+  }catch{return null;}
+}
 function bundle(root,options,cache=path.join(os.homedir(),'.uiforge','cache','card-v1.json')){
   const opts={...options,absWorkingDir:root,write:false,metafile:true};
   try{
@@ -49,4 +70,4 @@ function bundle(root,options,cache=path.join(os.homedir(),'.uiforge','cache','ca
   }catch{try{fs.unlinkSync(tmp)}catch{}}
   return code;
 }
-module.exports={bundle};
+module.exports={bundle,readPrebuilt,defaultPrebuiltDir};
