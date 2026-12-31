@@ -39,7 +39,7 @@ function workspaceTools(registry){
     task:require('./task-tool.cjs').taskTool(scoped,registry),
     open_workspace:tool('打开 DevBaton 工作台或列出可用项目 / Open DevBaton workspace or list available projects.',
       object({projectId,collection:string}),async args=>{
-        const projects=(await registry.list()).map(({binding,...project})=>project);
+        const projects=(await registry.list()).map(({binding,...project})=>binding?{...project,boundWorkspace:true}:project);
         if(args.projectId)requireThat(projects.some(p=>p.id===args.projectId),'未知项目');
         return {projects,...(registry.scope&&{scope:registry.scope}),...args};
       }),

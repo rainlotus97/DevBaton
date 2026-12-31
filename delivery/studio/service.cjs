@@ -1,0 +1,98 @@
+'use strict';
+const {requireThat,id}=require('../protocol.cjs');
+const {taskHistory}=require('../status.cjs');
+const {verificationScope,changedFiles}=require('../verification-scope.cjs');
+const {createDeployment}=require('./deployment.cjs');
+const {createRework}=require('./rework.cjs');
+const {createAcceptance}=require('./acceptance.cjs');
+const {auditEvidence}=require('./independent-review.cjs');
+
+function createService(ctx){
+  const {project,client,access,config={},preview,repo}=ctx;
+  async function getRun(runId){
+    const run=await ctx.getRun(id(runId));
+    requireThat(run?.id===runId&&run.project===project,'项目与运行不匹配');
+    return run;
+  }
+  const host={...ctx,getRun};
+  const deployment=createDeployment({...host,environment:preview?undefined:config?.acceptanceEnvironment});
+  const rework=createRework({...host,deployment});
+  const acceptance=createAcceptance({...host,deployment,rework});
+  async function draftFor(run){
+    if(!run.draftId)return;
+    const d=await client.call('get_draft',{draftId:run.draftId});
+    if(run.draftVersion&&d.draftVersion!==run.draftVersion)return;
+    return d.draft;
+  }
+  async function runs(){
+    const {runs}=await client.call('list_runs',{});
+    return runs.filter(r=>(preview||!r.simulation&&!r.testOnly)&&(!r.project||r.project===project))
+      .sort((a,b)=>String(b.updatedAt||'').localeCompare(String(a.updatedAt||'')));
+  }
+  async function history({runId,taskId}){
+    const current=await getRun(runId);
+    requireThat(current.draftId&&Object.hasOwn(current.units||{},id(taskId)),'没有对应任务');
+    const draftId=current.draftId;
+    const siblings=(await runs()).filter(r=>r.id!==runId&&r.draftId===draftId);
+    const items=[current];
+    for(const row of siblings)items.push(await getRun(row.id));
+    const result=taskHistory(items,{project,draftId,taskId});
+    const draft=await draftFor(current).catch(()=>null);
+    const briefId=draft?.origin?.briefId;
+    if(briefId){
+      result.briefId=briefId;
+      const brief=await client.call('get_brief',{briefId,summaryOnly:true}).catch(()=>null);
+      result.sessionId=brief?.original?.discussion?.id;
+    }
+    return result;
+  }
+  async function inspect(name,args){
+    const runId=args.runId||(await runs())[0]?.id;
+    if(!runId)return {message:'该项目还没有可核对的运行',canMerge:false,canApprove:false};
+    const run=await getRun(runId);
+    const draft=await draftFor(run).catch(()=>null)||{tasks:run.tasks,behaviors:run.planBehaviors,cases:run.caseExpectations};
+    const checks=run.mergeChecks||{};
+    const review=auditEvidence(run);
+    const base=draft.baseSha||checks.baseSha;
+    const actual=run.candidateSha&&!preview?await changedFiles(repo,base,run.candidateSha).catch(()=>[]):undefined;
+    const scope=verificationScope({draft,changedPaths:actual,config:config||{},platform:run.platform});
+    const merged=['merged','already-merged'].includes(run.mergeResult?.status);
+    let deploy={status:merged?'等待核对':'尚未合入',verified:false};
+    if(name.startsWith('pipeline.deploy.')){
+      requireThat(!preview,'预览不可执行部署');
+      deploy=await deployment(name.slice('pipeline.'.length),{runId},access);
+    }
+    const stale=review.status==='已过期'||run.mergeResult?.code==='PR_CHANGED';
+    const code=run.mergeResult?.code;
+    const reason=run.mergeResult?.status==='authorization-required'?'未授权':
+      ({REVIEW_REQUIRED:'仓库审批未满足',CI_FAILED:'持续集成未通过',CI_PENDING:'等待持续集成',MERGE_AUTHORIZATION_REQUIRED:'未授权',PR_CHANGED:'PR 已变化'})[code]||code;
+    const repairing=run.phase==='develop'&&Object.values(run.units||{}).some(u=>u.repairs>0);
+    const redStage=run.stageAttempts?.find(a=>a.stage==='tdd-red');
+    const eligibility=review.eligible&&checks.eligible===true&&!stale;
+    const first=(attempts,stage)=>attempts?.filter(a=>a.stage===stage).at(-1)?.result?.checks?.find(c=>c.check==='functional')?.cases;
+    const cases=first(run.stageAttempts,'tdd-red')||[];
+    const failed=cases.find(c=>c.status==='FAIL');
+    const observed=run.evidence?.find(e=>e.check==='functional'&&e.candidateSha===run.candidateSha)?.cases?.find(c=>c.id===failed?.id);
+    const summary=c=>({caseId:c?.id,actual:c?.lastAssertion?.observed??c?.observed,status:c?.status});
+    return {runId,title:run.title,...(preview&&{message:'隔离预览，不可发布'}),candidateSha:run.candidateSha,scope,checks:{...checks,state:stale?'已过期':review.status,eligible:eligibility},
+      review,red:failed?summary(failed):{status:redStage?.status},green:summary(observed),device:run.deviceEvidence,
+      pr:{head:run.mergeResult?.observedHead||run.pr?.candidateSha,state:merged?'已合入':run.pr?'等待合入':'尚未创建',
+        blocker:run.hold?.message||reason||
+          (checks.visual?.status!=='NOT_APPLICABLE'&&checks.visual?.reason)||checks.tdd?.reason||undefined},
+      mergeCount:merged?1:0,premergeCount:run.decisions?.filter(d=>!d.automatic&&d.action==='draft_pr').length||0,
+      taskState:run.paused?'已暂停':repairing?'返修中':run.phase,
+      deploy:{...deploy,sha:deploy.commit,state:deploy.status,canRetry:!!(!preview&&merged&&access.canRun&&config?.acceptanceEnvironment),
+        canAccept:deploy.verified===true},canMerge:!!(!preview&&access.canRun&&!merged&&eligibility&&run.mergeBase),
+      canApprove:!!(!preview&&access.canRun&&eligibility)};
+  }
+  return async(name,args)=>{
+    if(name==='task.history')return history(args);
+    if(['pipeline.sync','checks.compute','checks.verify','evidence.audit','pipeline.review','pipeline.deploy.verify','pipeline.deploy.retry'].includes(name))
+      return inspect(name,args);
+    if(name.startsWith('deploy.'))return deployment(name,args,access);
+    if(name.startsWith('accept.'))return acceptance(name,args,access);
+    if(['repair.get','repair.resume','repair.prepare','repair.verify'].includes(name))return rework(name,args,access);
+    throw Error('不支持该项目操作');
+  };
+}
+module.exports={createService};

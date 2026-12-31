@@ -1,3 +1,4 @@
+import {mountWorkspace} from '../../web/src/index.tsx';
 import {App,applyDocumentTheme,applyHostStyleVariables} from '@modelcontextprotocol/ext-apps';
 import '../../extensions/svg-inbox/select.js';
 import {enableBindings} from './bindings.js';
@@ -62,7 +63,8 @@ function choose(id,screen){
   const p=projects.find(p=>p.id===id);
   if(!p||p.example||busy)return;
   $('pickProject').close();
-  go(p.online?(screen||view||mode||'home'):'home',id);
+  const first=p.boundWorkspace&&!recentProject&&p.profile!=='inbox'&&!p.preview;
+  go(p.online?(screen||(first?'factory':view||mode||'home')):'home',id);
 }
 function forget(id){
   selections.delete(id);
@@ -143,7 +145,11 @@ function navigation(projectId){
   const full=standalone&&!focused;
   const allowDesk=canWorkbench(selected);
   if(!allowDesk&&mode==='workbench')mode=undefined;
-  if(full)desk.directory(view,selected);
+  if(full){
+    desk.directory(view,selected);
+    const screen=new URLSearchParams(location.search).get('view');
+    mountWorkspace(selected?.online&&selected.profile!=='inbox'?selected.id:undefined,screen==='factory'?screen:view);
+  }
   document.body.classList.toggle('assetsView',view==='assets');
   $('source').hidden=full&&(!selected?.online||view!=='');
   $('projectType').hidden=!selected||!full&&!focused;
@@ -400,6 +406,11 @@ function setup(data){
     const real=projects.filter(p=>!p.example);
     const auto=!location.search&&real.length===1&&real[0].online&&real[0].profile!=='inbox'?real[0]:null;
     const choice=projects.find(p=>p.id===desired)||(!desired?auto:null);
+    if(choice?.boundWorkspace&&choice.online&&!choice.preview&&choice.profile!=='inbox'&&!initial.has('view')&&!initial.has('mode')&&
+      !initial.has('collection')&&!location.hash&&(!requested||requested===choice.id)&&location.search===(''+(initial.size?'?'+initial:''))){
+      history.replaceState(null,'','/?'+new URLSearchParams({view:'factory',projectId:choice.id}));
+      view='plan';
+    }
     selectProject(choice?.id||'',requested&&requested===choice?.id?initial.get('collection')||'':undefined);
     return;
   }

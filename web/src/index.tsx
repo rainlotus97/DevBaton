@@ -152,3 +152,104 @@ export function createArchiveView(deps: WorkbenchViewDeps) {
     }
   };
 }
+
+import {QuickDiscussion,studioCall,type Opening} from './components/QuickDiscussion';
+import {EnvironmentAcceptance} from './components/EnvironmentAcceptance';
+import {StudioSettings} from './components/StudioSettings';
+import {PipelinePanel} from './lib/api';
+
+type Destination=Opening&{tab?:string;runId?:string;taskId?:string;archive?:boolean;receipt?:string};
+type Layer={kind:'discuss'|'settings'|'acceptance';detail:Destination};
+
+function readStorage(key:string){
+  try{return sessionStorage.getItem(key)}catch{return null}
+}
+function remember(key:string,value?:string){
+  try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key)}catch{/* Private window. */}
+}
+function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runId?:string}){
+  const {useEffect,useState}=React;
+  const talkKey='db.openTalk.'+projectId,settingsKey='db.settings.'+projectId;
+  const [layer,open]=useState<Layer|undefined>(()=>{
+    const tab=readStorage(settingsKey);
+    if(tab)return {kind:'settings',detail:{projectId,tab}};
+    if(readStorage(talkKey))return {kind:'discuss',detail:{projectId}};
+  });
+  const [notice,notify]=useState('');
+  const [factory,showBoard]=useState(screen==='factory');
+  useEffect(()=>{
+    const update=()=>showBoard(!!document.querySelector('.fb-root'));
+    const observer=new MutationObserver(update);
+    observer.observe(document.body,{childList:true});update();
+    return ()=>observer.disconnect();
+  },[screen]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const listen=(key:string,func:(d:Destination)=>void)=>{
+      window.addEventListener('devbaton:'+key,event=>{
+        const detail=(event as CustomEvent).detail;
+        if(detail?.projectId===projectId)func(detail);
+      },{signal:controller.signal});
+    };
+    listen('settings-tab',d=>remember(settingsKey,d.tab));
+    for(const kind of ['settings','acceptance','discuss'] as const)listen(kind,detail=>{
+      if(kind==='settings')remember(settingsKey,detail.tab||'appearance');
+      else remember(settingsKey);
+      if(kind==='acceptance'&&!detail.runId){
+        notify('请先在工厂选中已合入的任务。');return;
+      }
+      notify('');
+      open(old=>old?.kind==='discuss'&&kind==='discuss'?old:{kind,detail});
+    });
+    return ()=>controller.abort();
+  },[projectId]);
+  useEffect(()=>{
+    let stopped=false,timer:number|undefined;
+    const busy=(on:boolean)=>window.dispatchEvent(new CustomEvent('devbaton:busy',{detail:on}));
+    const refresh=async()=>{
+      const list=await studioCall<Array<{status:string;draft?:string;files:unknown[]}>>(projectId,'talk.list').catch(()=>[]);
+      if(stopped)return;
+      const active=list.some(t=>t.status==='running');
+      busy(active||list.some(t=>!!t.draft||t.files?.length));
+      if(active)timer=window.setTimeout(refresh,3000);
+    };
+    if(layer)busy(true);
+    else if(factory)void refresh();
+    return ()=>{stopped=true;window.clearTimeout(timer);busy(false)};
+  },[layer,projectId,factory]);
+  function close(){remember(settingsKey);open(undefined);notify('')}
+  const info=layer?.detail;
+  return <>
+    {!layer&&!factory&&(screen==='plan'||screen==='tests')&&
+      <PipelinePanel projectId={projectId} view={screen} runId={runId}
+        studioCall={(p:string,a:string,args:object)=>studioCall(p,a==='review.audit'?'pipeline.review':a.startsWith('deploy.')?'pipeline.'+a:a,args)}
+        onAccept={(id:string)=>open({kind:'acceptance',detail:{projectId,runId:id}})}/>}
+    {layer?.kind==='discuss'&&<QuickDiscussion key={projectId} opening={layer.detail} close={close} plan={async row=>{
+      try{
+        const reply=await studioCall<{briefId:string}>(projectId,'requirements.prepare',{id:row.id,version:row.version});
+        if(!reply.briefId)throw Error('未取得新需求的版本');
+        if(new URLSearchParams(location.search).get('projectId')!==projectId)return;
+        remember(talkKey);
+        location.assign('/?'+new URLSearchParams({view:'plan',projectId,brief:reply.briefId}));
+      }catch(e){notify(e instanceof Error?e.message:'整理失败，请保留草稿重试')}
+    }}/>}
+    {layer?.kind==='settings'&&<StudioSettings key={projectId} projectId={projectId} tab={info?.tab} runId={info?.runId||runId} close={close}/>}
+    {layer?.kind==='acceptance'&&info?.runId&&<EnvironmentAcceptance key={projectId+info.runId} projectId={projectId}
+      runId={info.runId} taskId={info.taskId} archive={info.archive} receipt={info.receipt} close={close}/>}
+    {notice&&<div role="alert" style={{position:'fixed',zIndex:200,top:18,left:'50%',transform:'translateX(-50%)',
+      padding:'10px 14px',background:'Canvas',color:'CanvasText',boxShadow:'0 5px 20px #0003',borderRadius:10}}>
+      {notice} <button aria-label="关闭提示" onClick={()=>notify('')}>×</button></div>}
+  </>;
+}
+
+let host:HTMLElement|undefined;
+export function mountWorkspace(projectId:string|undefined,screen:string){
+  if(!host){
+    host=document.createElement('div');
+    host.id='studio-overlays';
+    document.body.append(host);
+  }
+  const query=new URLSearchParams(location.search);
+  const runId=query.get('projectId')===projectId?query.get('run')||undefined:undefined;
+  mountView(host,projectId?<Workspace key={projectId} projectId={projectId} screen={screen} runId={runId}/>:<></>);
+}
