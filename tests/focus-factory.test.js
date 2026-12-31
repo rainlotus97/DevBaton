@@ -162,3 +162,34 @@ test('C63 demo is isolated and live task count, selection and discussion origin 
   await q('talk.open').click();
   assert.equal(await p.evaluate(()=>discussionCalls[0].projectId),'projectA');
 });
+
+test('a long flow title cannot collapse a task id, current execution is localized, shortcuts remain project scoped',async t=>{
+  const {p,q}=await board(t,{tickets:0});
+  await p.evaluate(()=>{
+    const snap=window.snapshot;
+    window.snapshot=()=>({...snap(),runs:[{id:'R',title:'会话与验收的交付工作流完整计划'.repeat(9),phase:'develop'}]});
+    flow.tasks=[{id:'T19',title:'最终验收',agent:'current-session'}];
+    flow.units={T19:{state:'RUNNING'}};
+    window.requests=[];
+    for(const type of ['devbaton:discuss','devbaton:settings'])window.addEventListener(type,e=>requests.push(e.detail));
+  });
+  await q('events.sync').click();
+  const id=q('task.T19').locator('small [title=T19]');
+  await id.waitFor();
+  assert.equal(await id.evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+  assert.match(await q('task.T19').textContent(),/当前会话/);
+  await q('talk.current').click();
+  await q('quick.input').fill('需求');
+  await q('quick.talk').click();
+  await q('settings.open').click();
+  for(const id of ['models.open','settings.review','settings.mcp']){
+    await q('settings.shortcuts').click();
+    await q(id).click();
+  }
+  const calls=await p.evaluate(()=>requests);
+  assert.equal(calls.length,6);
+  assert.ok(calls.every(c=>c.projectId==='projectA'));
+  assert.equal(calls[1].text,'需求');
+  assert.deepEqual(calls.slice(2).map(c=>c.tab),[undefined,'models','review','mcp']);
+  assert.ok(calls.slice(3).every(c=>c.runId==='R'));
+});

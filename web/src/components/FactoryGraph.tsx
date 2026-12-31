@@ -10,6 +10,7 @@ import {useFactoryMotion} from './useFactoryMotion';
 import {FactoryMonitors} from './FactoryMonitors';
 
 const icons={
+  down:'m6 9 6 6 6-6',talk:'M4 4h16v12H9l-5 4V4zm4 5h8m-8 3h5',
   gear:'M5 7h4m4 0h6M5 17h8m4 0h2M10 5v4m5 6v4',
   refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',arrow:'M5 12h14m-6-6 6 6-6 6',
   plus:'M4 12h16M12 4v16',close:'M6 6l12 12M6 18 18 6',back:'m15 6-6 6 6 6',next:'m9 6 6 6-6 6',
@@ -175,6 +176,46 @@ function Receipts({data,open}:{data:Chain;open:(id:string)=>void}){
   </section>;
 }
 
+function SettingsMenu({projectId,theme,runId}:{projectId:string;theme:Theme;runId?:string}){
+  const [open,expand]=useState(false);
+  const root=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(!open)return;
+    const close=(e:PointerEvent)=>{if(!root.current?.contains(e.target as Node))expand(false)};
+    document.addEventListener('pointerdown',close,true);
+    return ()=>document.removeEventListener('pointerdown',close,true);
+  },[open]);
+  const launch=(tab?:string)=>{expand(false);show('settings',{projectId,theme,runId,tab})};
+  const links=[
+    {label:bi('模型与执行器','Models and agents'),icon:'code',tab:'models',id:document.getElementById('modelsOpen')?'factory.models.open':'models.open'},
+    {label:bi('交叉评审','Cross review'),icon:'test',tab:'review',id:'settings.review'},
+    {label:bi('MCP 工具','MCP tools'),icon:'branch',tab:'mcp',id:'settings.mcp'}
+  ] as const;
+  return <div className="fb-settings" ref={root}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))expand(false)}}
+    onKeyDown={e=>{
+      if(e.key==='Escape'&&open){expand(false);trigger.current?.focus();e.preventDefault();e.stopPropagation()}
+      if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
+      e.preventDefault();
+      expand(true);
+      const active=document.activeElement;
+      requestAnimationFrame(()=>{
+        const items=Array.from(root.current?.querySelectorAll<HTMLButtonElement>('[role=menuitem]')||[]);
+        const next=active===trigger.current?(e.key==='ArrowUp'?items.length-1:0):
+          (items.indexOf(active as HTMLButtonElement)+(e.key==='ArrowUp'?-1:1)+items.length)%items.length;
+        items[next]?.focus();
+      });
+    }}>
+    <button type="button" data-testid="settings.open" aria-label={bi('设置','Settings')} onClick={()=>launch()}><Mark k="gear"/></button>
+    <button type="button" ref={trigger} data-testid="settings.shortcuts" aria-label={bi('快捷设置','Quick settings')}
+      aria-expanded={open} aria-haspopup="menu" onClick={()=>expand(!open)}><Mark k="down"/></button>
+    {open&&<div role="menu" aria-label={bi('快捷设置','Quick settings')}>{links.map(({label,icon,id,tab})=>
+      <button type="button" role="menuitem" key={tab} data-testid={id} onClick={()=>launch(tab)}><Mark k={icon}/>{label}</button>
+    )}</div>}
+  </div>;
+}
+
 export function FactoryStudio({source,projects,choose,close,startRunId}:PanelProps&{source:Source}){
   const projectId=source.project.id;
   const prefKey='devbaton.factory.v2.'+encodeURIComponent(projectId);
@@ -328,7 +369,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
       <button type="button" data-testid="factory.present" className="fb-line"><Mark k="screen"/>{bi('展示','Present')} <kbd>F</kbd></button>
       <button type="button" data-testid="accept.open" onClick={()=>show('acceptance',{projectId,runId:selected?.run?.id||parent?.run?.id})}>
         <Mark k="done"/>{bi('最终验收','Acceptance')}</button>
-      <button type="button" data-testid="settings.open" aria-label={bi('设置','Settings')} onClick={()=>show('settings',{projectId,theme})}><Mark k="gear"/></button>
+      <SettingsMenu projectId={projectId} theme={theme} runId={selected?.run?.id||parent?.run?.id}/>
       {source.newTask&&<button type="button" data-testid="factory.task" className="fb-line" onClick={source.newTask}><Mark k="plus"/>{bi('新建任务','New task')}</button>}
       {close&&<button type="button" aria-label={bi('退出工厂','Exit factory')} data-testid="factory.close" onClick={close}><Mark k="close"/></button>}
     </header>
@@ -390,7 +431,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
                 onClick={()=>{if(selected?.key===c.key)showDetails(true);else select(c)}}>
                 <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{compactId(id)}</span>{c.unitId&&<span>{parent?.title}</span>}</small>
                 <strong>{c.title}</strong>
-                <span><i/>{c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label}<span className="fb-spacer"/><small>{c.worker||''}</small></span>
+                <span><i/>{c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label}<span className="fb-spacer"/><small title={c.worker}>{c.worker==='current-session'?bi('当前会话','Current session'):c.worker}</small></span>
               </button>;
             })}
             {!rows.length&&<div className="fb-empty">{bi('暂无任务','No tasks')}</div>}
@@ -410,7 +451,9 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'){e.preventDefault();discussionEvent()}}}
         onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();e.stopPropagation();discussionEvent(Array.from(e.clipboardData.files))}}}
         placeholder={bi('按 / 开始讨论，或拖入图片和文件…','Press / to discuss, or drop files…')} aria-label={bi('新需求','New requirement')}/>
-      <button type="button" data-testid="talk.open" className="fb-send" aria-label={bi('开始讨论','Discuss')} onClick={()=>discussionEvent()}><Mark k="arrow"/></button>
+      <button type="button" data-testid="talk.current" className="fb-resume" title={bi('继续当前讨论','Resume discussion')}
+        aria-label={bi('继续当前讨论','Resume discussion')} onClick={()=>show('discuss',{projectId})}><Mark k="talk"/></button>
+      <button type="button" data-testid="talk.open" className="fb-send" aria-label={bi('开始讨论','Discuss')} onClick={()=>discussionEvent()}><span data-testid="quick.talk"><Mark k="arrow"/></span></button>
     </div>
     <div className="fb-displaytools">
       <button type="button" data-testid="display.fullscreen" aria-label={bi('系统全屏','System fullscreen')}><Mark k="expand"/></button>

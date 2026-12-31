@@ -517,3 +517,13 @@ body:has(.fb-root){overflow:hidden}
 .fb-root .fb-history div:first-child button{margin-left:auto}
 .fb-root .fb-note>small{min-width:0}
 @media(max-width:1120px){.fb-root .fb-note>small,.fb-root [data-testid="factory.source"]{display:none}.fb-root .fb-head .studio-picker{max-width:15vw}}
+.fb-root .ff-card>small>span:first-child{flex:none;max-width:100%}
+.fb-root .ff-card>small>span+span{min-width:0}
+.fb-root .fb-resume{color:var(--dim)}
+.fb-settings{position:relative;display:flex;align-items:center}
+.fb-root .fb-settings>button{padding:7px 5px}
+.fb-root .fb-settings>button+button{padding-left:0;color:var(--dim)}
+.fb-root .fb-settings [role=menu]{position:absolute;top:calc(100% + 6px);right:0;z-index:12;
+  padding:6px;min-width:174px;border-radius:11px;background:var(--paper);border:1px solid var(--line);box-shadow:0 8px 26px #0002}
+.fb-root .fb-settings [role=menuitem]{display:flex;width:100%;gap:10px;align-items:center;padding:10px 12px;justify-content:flex-start}
+.fb-settings [role=menuitem] svg{color:var(--dim)}
