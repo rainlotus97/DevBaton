@@ -2,7 +2,7 @@
 
 ## 从源码打开
 
-准备 Node.js 24 及以上版本、npm 和 Git。Web 测试和本地 SVG 试跑另需 Chrome、Edge 或 Playwright Chromium。首次下载依赖使用本机 npm 设置，内网可预先指定镜像或填充缓存。
+准备 Node.js 24 及以上版本、npm 和 Git。Web 测试和本地 SVG 试跑优先使用 Playwright 独立无头内核。安装依赖后执行 `npx playwright-core install chromium-headless-shell`，升级 Playwright 后按提示补装匹配版本。macOS 默认不回退到系统浏览器。首次下载依赖使用本机 npm 设置，内网可预先指定镜像或填充缓存。
 
 - Windows 双击根目录的 `DevBaton.vbs`。启动过程隐藏命令窗口，错误见同目录 `DevBaton-install.log`。若组织禁用 Windows Script Host，请在现有终端运行 `npm run setup`。以 .bat 方式启动时 Windows 本身仍可能先显示控制台。
 - macOS 双击 `DevBaton.command`。系统若阻止运行，请在已信任的源码目录执行 `npm run setup`。

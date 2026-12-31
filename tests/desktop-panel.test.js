@@ -61,7 +61,7 @@ test('old collector links preselect a group; only an explicit handoff reaches it
   assert.deepEqual(await online('read_selection',{},url,other),{pending:true});
 });
 
-test('focused browser hands off over HTTP, full settings rebinds, and the old panel cannot follow', async t=>{
+test('focused browser hands off over HTTP, legacy settings leads to project setup, a reassignment invalidates the selection, and the old panel cannot follow', async t=>{
   const fs=require('node:fs'),path=require('node:path');
   const {projects}=require('../delivery/desktop/projects.cjs');
   const directory=fs.realpathSync(fs.mkdtempSync(path.join(require('node:os').tmpdir(),'uiforge-directory-')));
@@ -94,12 +94,16 @@ test('focused browser hands off over HTTP, full settings rebinds, and the old pa
   const full=await browser.newPage({viewport:{width:700,height:760}});
   full.setDefaultTimeout(5500);
   await full.goto(origin+'/?settings=bindings&directory='+encodeURIComponent(directory));
-  await full.locator('#bindings[open] [data-edit]').waitFor();
-  assert.equal(await full.locator('#directory').inputValue(),directory);
-  await full.locator('button[data-select="bindingProject"]').click();
-  await full.locator('.uf-options [data-value="'+other.id+'"]').click();
-  await full.locator('#saveBinding').click();
-  await full.locator('#bindingStatus').filter({hasText:'已保存'}).waitFor();
+  await full.getByTestId('project.setup').waitFor();
+  assert.equal(new URL(full.url()).searchParams.has('directory'),false);
+  assert.equal(await full.locator('#bindings[open]').count(),0);
+  // A desktop integration can still reassign the directory. Exercise that
+  // actual HTTP boundary without exposing an obsolete binding editor.
+  const changed=await full.request.post(origin+'/bindings',{
+    headers:{Origin:origin,'X-UIForge-Inbox':'1'},data:{directory,projectId:other.id}
+  });
+  assert.equal(changed.status(),200);
+  assert.equal((await changed.json()).bindings.find(row=>row.directory===directory)?.projectId,other.id);
   await page.reload();
   await page.locator('#status').filter({hasText:'绑定已变化'}).waitFor();
   const next=await invoke('open_workspace');

@@ -259,6 +259,10 @@ export function enableBindings($,element,initial,mac){
   };
   dialog.addEventListener('upgrade',event=>open('',event.detail));
   $('openBindings').hidden=false;
-  $('openBindings').onclick=()=>open('');
-  if(initial.get('settings')==='bindings')open(initial.get('directory')||'');
+  const isPreview=document.body.hasAttribute('data-standalone-preview');
+  $('openBindings').onclick=()=>isPreview?open(''):location.assign('/?view=project-setup');
+  if(initial.get('settings')==='bindings'){
+    if(isPreview)open('');
+    else location.replace('/?view=project-setup');
+  }
 }

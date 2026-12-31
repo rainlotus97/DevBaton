@@ -1,11 +1,12 @@
 const {chromium}=require('playwright-core');
+const {launchBrowser}=require('../../packages/verifier/browser');
 const path=require('node:path');
 const output=path.resolve(__dirname,'../../output/playwright');
 const project=process.env.DEVBATON_VERIFY_PROJECT || 'devbaton';
 const address=view=>'http://127.0.0.1:47653/?'+new URLSearchParams({view,projectId:project});
 const {strict:assert}=require('node:assert');
 (async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await launchBrowser(chromium);
  try {
  const page=await browser.newPage({viewport:{width:1380,height:850}});
  page.setDefaultTimeout(12000);

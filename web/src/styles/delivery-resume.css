@@ -1,0 +1,17 @@
+.fb-root .dr-trigger{flex:none;color:var(--accent);background:var(--tint);border-radius:8px}
+.fb-root .dr-dialog{margin:auto;padding:22px 26px;width:min(530px,92vw);max-height:90dvh;border:1px solid var(--line);border-radius:20px;color:var(--ink);background:var(--paper);box-shadow:0 22px 90px #08163635;overflow-wrap:anywhere}
+.dr-dialog::backdrop{background:#0b14274d;backdrop-filter:blur(5px)}
+.dr-dialog header,.dr-dialog footer{display:flex;align-items:center;gap:10px;color:var(--dim)}
+.dr-dialog header{justify-content:space-between}.fb-root .dr-dialog header button{font-size:21px;padding:0 8px}
+.dr-dialog h2{font-size:20px;margin:12px 0}
+.dr-dialog ol{display:flex;gap:5px;list-style:none;margin:22px 0;padding:0}
+.dr-dialog li{flex:1;border-top:3px solid var(--line);padding-top:9px;color:var(--dim);font-size:13px}
+.dr-dialog li[data-active=true]{color:var(--accent);border-color:currentColor}
+.dr-dialog section{background:var(--bg);padding:18px;border-radius:13px}
+.dr-dialog h3{margin:4px 0;font-size:16px}
+.dr-dialog p,.dr-dialog small{font-size:13px;color:var(--dim);margin:0}
+.dr-files{max-height:135px;overflow:auto;margin-top:10px;font:12px/1.8 monospace}
+.dr-dialog footer{justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+.dr-dialog a{margin-right:auto;color:var(--accent)}
+.fb-root .dr-dialog footer button{border:1px solid var(--line);border-radius:9px;padding:8px 13px}
+.fb-root .dr-dialog footer .dr-submit:not(:disabled){background:var(--ink);color:var(--paper)}

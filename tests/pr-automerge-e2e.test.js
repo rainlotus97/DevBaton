@@ -166,6 +166,7 @@ async function createPrFixture(t, automatic, options={}) {
   const configPath = path.join(root, 'project.json');
   const config = {
     configFile: configPath,
+    verification: { paths: { 'src/app.js': 'ui' } },
     project: 'devbaton-e2e',
     platform: 'web',
     profile: 'delivery',

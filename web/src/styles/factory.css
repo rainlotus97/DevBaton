@@ -744,3 +744,11 @@ dialog.ff-shell[data-testid="demo.panel"]{--orange:light-dark(#3159d3,#ffd066);-
  .fb-root .fb-handoff button{font-size:11px}
  .fb-root .fb-handoff button.fb-accept{padding-inline:6px}
 }
+
+/* Put actionable pauses first while leaving historical records reversible. */
+.ff-shell [data-testid="paused.open"][data-current="true"]::before {
+  content:""; width:6px; height:6px; border-radius:50%; background:var(--orange);
+}
+.ff-shell .fb-pause-row[data-current=true] { border-inline-start:3px solid var(--orange); }
+.ff-shell .fb-pause-row > div:first-child {min-width:0;overflow-wrap:anywhere}
+.ff-shell .fb-pause-row > p {min-width:0;text-wrap:pretty}

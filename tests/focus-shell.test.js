@@ -44,34 +44,47 @@ test('custom settings controls support keyboard selection and explicit cancellat
 
 test('C03 C05 reconnect reuses a known project, access denial does not apply',async t=>{
   const p=await pageOf(t);
-  const html=fs.readFileSync('delivery/desktop/card.html','utf8');
-  const body=html.match(/<dialog id="bindings"[^]*?<\/dialog>/)[0];
-  const base='http://127.0.0.1:25080';
+  const {once}=require('node:events');
+  const path=require('node:path');
+  const {bridge}=require('../delivery/desktop.cjs');
+  const {projects}=require('../delivery/desktop/projects.cjs');
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'db-reconnect-'));
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  const file=path.join(root,'registry.json');
+  const directory=path.join(root,'目录 项目');
+  fs.mkdirSync(directory);
+  fs.writeFileSync(file,'{"projects":[]}');
+  const registry=projects(file);
+  const {project}=registry.manage({action:'create',label:'DevBaton'});
+  registry.bindings.set({directory,projectId:project.id});
+  // Substitute only the native picker. Run inspection and reconnection against
+  // a real registered local directory, without accessing a user's projects.
   let forbidden=true;
+  registry.chooseDirectory=async()=>{
+    if(forbidden)throw Error('拒绝访问');
+    return directory;
+  };
+  const server=bridge(registry,0);
+  t.after(()=>{server.closeAllConnections();server.close()});
+  await once(server,'listening');
   const posts=[];
-  const {text}=build(`import {enableBindings} from './delivery/desktop/bindings.js';
-    enableBindings(id=>document.getElementById(id),(tag,msg,css)=>Object.assign(document.createElement(tag),{textContent:msg,className:css||''}),new URLSearchParams(),true);`).find(a=>a.path.endsWith('js'));
-  await p.route('**/*',r=>{
-    const path=new URL(r.request().url()).pathname;
-    if(path==='/bindings')return r.fulfill({json:{bindings:[{projectId:'devbaton',directory:'/work/目录 项目',automatic:true}],projects:[{id:'devbaton',online:true}]}});
-    if(path==='/onboard-project'){
-      posts.push(r.request().postDataJSON());
-      return forbidden?r.fulfill({status:403,json:{error:'拒绝访问'}}):r.fulfill({json:{alreadyRegistered:true,projectId:'devbaton'}});
-    }
-    return r.fulfill({contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><body><button id="openBindings">目录</button>'+body+'</body></html>'});
+  p.on('request',req=>{
+    if(new URL(req.url()).pathname==='/onboard-project')posts.push(req.postDataJSON());
   });
-  await p.goto(base+'/?projectId=devbaton');
-  await p.addScriptTag({content:text});
-  await p.locator('#openBindings').click();
-  const choose=p.getByTestId('bindings.choose'),onboard=p.getByTestId('bindings.onboard');
+  await p.goto('http://127.0.0.1:'+server.address().port+'/?view=project-setup&projectId='+project.id);
+  const choose=p.getByTestId('project.selectDirectory');
   await choose.click();
-  await p.getByText('拒绝访问',{exact:true}).waitFor();
-  assert.equal(await onboard.isDisabled(),true);
-  assert.equal(new URL(p.url()).searchParams.get('projectId'),'devbaton');
+  await p.getByRole('alert').filter({hasText:'拒绝访问'}).waitFor();
+  assert.deepEqual(posts,[{setup:'choose'}]);
+  assert.equal(new URL(p.url()).searchParams.get('projectId'),project.id);
   forbidden=false;
   await choose.click();
-  await p.waitForFunction(()=>!document.getElementById('onboardRepo').disabled);
-  await onboard.click();
-  await p.waitForURL('**/?view=factory&projectId=devbaton');
-  assert.ok(posts.length>=2 && posts.every(x=>!x.apply&&!x.start&&x.directory==='/work/目录 项目'));
+  await p.getByTestId('project.deliveryMode').filter({hasText:'仅本地'}).waitFor({timeout:15000});
+  await p.waitForURL('**/?projectId='+project.id+'&view=home');
+  await p.getByTestId('workspace.home').waitFor();
+  assert.deepEqual((await registry.list()).map(row=>row.id),[project.id]);
+  assert.deepEqual(posts.map(x=>x.setup),['choose','choose','inspect','connect']);
+  assert.ok(posts[2].selection && posts[2].selection===posts[3].selection);
+  assert.ok(posts.every(x=>!x.apply&&!x.start&&!x.directory));
+  assert.deepEqual(fs.readdirSync(directory),[]);
 });

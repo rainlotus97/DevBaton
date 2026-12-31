@@ -109,7 +109,7 @@ test('Story and case downloads retain decisions, dependencies, preconditions and
   plan.cases[0].steps=[{action:'visible'}];
   assert.match(planGaps(plan).join(),/可见性/);
 });
-test('fresh workspace setup opens from More at phone width, offers a real Git binding dialog',async t=>{
+test('device setup selects a ready agent without requiring any account or project data',async t=>{
   const dir=temporary(t);
   const file=path.join(dir,'projects.json');
   fs.writeFileSync(file,'{"projects":[]}');
@@ -118,29 +118,36 @@ test('fresh workspace setup opens from More at phone width, offers a real Git bi
   t.after(()=>{desk.closeAllConnections();desk.close();});
   const browser=await launchBrowser(chromium);
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:390,height:800},colorScheme:'dark'});
-  const errors=[];
-  page.on('pageerror',e=>errors.push(e.message));
-  page.setDefaultTimeout(12000);
-  await page.goto('http://127.0.0.1:'+desk.address().port+'/?setup=1');
-  const panel=page.getByTestId('setup.panel');
-  await panel.waitFor();
-  assert.equal(await panel.locator('section').count(),4);
-  assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
-  await page.locator('#setupClose').click();
-  await page.getByTestId('workspace.more').click();
-  await page.getByTestId('setup.open').click();
-  await panel.waitFor();
-  await panel.getByText(/接入 Git 目录|Connect Git folder/).click();
-  await page.locator('#bindings').waitFor();
-  assert.equal(await page.locator('#onboardPublish').isChecked(),false);
-  await page.locator('#newBinding').click();
-  await page.locator('#saveBinding').waitFor();
-  assert.equal(await page.locator('#onboardPublish').isVisible(),false);
-  await page.locator('#newWorkflow').click();
-  await page.locator('#onboardPublish').waitFor();
-  assert.equal(await page.locator('#saveBinding').isVisible(),false);
-  assert.deepEqual(errors,[]);
+  const home='http://127.0.0.1:'+desk.address().port;
+  for(const scenario of ['agy','offline','slow']){
+    const page=await browser.newPage({viewport:{width:1280,height:760},colorScheme:scenario==='agy'?'dark':'light'});
+    const errors=[],actions=[];
+    page.on('pageerror',e=>errors.push(e.message));
+    page.setDefaultTimeout(6000);
+    await page.route('**/onboarding',route=>{
+      actions.push(route.request().postDataJSON().action);
+      if(scenario==='slow')return;
+      if(scenario==='offline')return route.abort();
+      return route.fulfill({json:{runners:[{engine:'agy',ready:true,resume:true}],defaultEngine:'agy'}});
+    });
+    await page.goto(home+(scenario==='agy'?'/?setup=1':'/'));
+    const welcome=page.getByTestId('device.welcome');
+    await welcome.waitFor();
+    if(scenario!=='slow')await page.locator('.dv-welcome:not([data-state="checking"])').waitFor();
+    assert.equal(await welcome.locator('li').count(),2);
+    assert.equal(await welcome.locator('input,select,textarea').count(),0);
+    assert.equal(await page.locator('#setupPanel[open],#bindings[open]').count(),0);
+    await page.getByTestId('device.start').click();
+    await page.getByTestId('workspace.empty').waitFor();
+    assert.match(await page.getByTestId('workspace.empty').innerText(),/添加项目|Add project/);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('devbaton.device.engine')),scenario==='agy'?'agy':null);
+    await page.reload();
+    await page.getByTestId('workspace.empty').waitFor();
+    assert.equal(await welcome.count(),0);
+    assert.deepEqual(actions,['runners']);
+    assert.deepEqual(errors,[]);
+    await page.close();
+  }
 });
 
 test('isolated workbench opens the guide and real read-only project standards from More', {timeout:45000},async t=>{

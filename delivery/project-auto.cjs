@@ -177,6 +177,10 @@ async function detectProject(directory, existingProjects = [], options = {}) {
   const target = options.target || gitInfo.target || 'main';
   const port = existing?.port || await nextPort(dir, existingProjects);
 
+  const discovery=await require('./studio/native.cjs').discoverRunners({cwd:dir,timeout:4500});
+  const provider=discovery.runners.find(r=>r.engine===discovery.defaultEngine)?.provider;
+  // Keep role names for later binding even when the user starts offline.
+  const agent=role=>({role,...(provider?{provider}:{unassigned:true,...(role!=='developer'&&{readOnly:true})})});
   const config = {
     project: id,
     platform: stack.platform,
@@ -185,13 +189,13 @@ async function detectProject(directory, existingProjects = [], options = {}) {
     repo: dir,
     port,
     modelCenter: true,
+    planningAgent: 'planner',
     defaultAgent: 'developer',
     qaAgent: 'qa',
     reviewAgent: 'reviewer',
     agents: {
-      developer: { provider: 'codex', role: 'developer' },
-      qa: { provider: 'codex', role: 'qa' },
-      reviewer: { provider: 'codex', role: 'review' }
+      planner: agent('planner'), developer: agent('developer'),
+      qa: agent('qa'), reviewer: agent('review')
     },
     requiredChecks: stack.requiredChecks,
     reviewNeeds: stack.reviewNeeds,
@@ -204,6 +208,7 @@ async function detectProject(directory, existingProjects = [], options = {}) {
 
   return {
     directory: dir,
+    discovery,
     id,
     label,
     originIdentity,
@@ -223,6 +228,7 @@ function checkoutKey(directory){
 }
 
 async function onboardProject(registry, args = {}) {
+  if (args.setup) return require('./desktop/project-setup.cjs').projectSetup(registry,args);
   if(args.apply!==true || args.start!==true)return registerProject(registry,args);
   // A free port check is only a snapshot. Serialize across registries from
   // selection through the runner's readiness acknowledgement. Never queue

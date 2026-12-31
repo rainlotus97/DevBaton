@@ -3,12 +3,13 @@ import {createPortal} from 'react-dom';
 import {StudioSelect,StudioSwitch} from './StudioControls';
 import {ThemeBaselines} from './ThemeBaselines';
 import {StudioRolesEditor} from './StudioRoles';
+import {preferredEngine} from '../lib/studioRoles';
 import {engines,studioCall} from './QuickDiscussion';
 
 type Props={projectId:string;close:()=>void;tab?:string;runId?:string};
 type Theme='auto'|'dark'|'light';
 const modes:Record<Theme,string>={auto:'跟随系统',dark:'深色',light:'浅色'};
-const labels={appearance:'外观与展示',models:'Agent 与模型',roles:'角色与成员',review:'交叉复核',mcp:'MCP 工具',baselines:'视觉基准'};
+const labels={appearance:'外观与展示',models:'Agent 与模型',roles:'角色与成员',review:'统计复核',mcp:'MCP 工具',baselines:'视觉基准'};
 type Tab=keyof typeof labels;
 const paths:Record<Tab,string>={
   appearance:'M3 4h18v13H3zM8 21h8m-4-4v4',
@@ -63,7 +64,7 @@ function Appearance(){
       </div>
       <div className="ss-line"><div><strong>自动进入展示</strong><p>空闲时收起导航，保留任务流转。输入、拖放或运行中暂停计时。</p></div>
         <StudioSelect label="自动展示等待时间" value={delay} items={delays} onChange={v=>{setDelay(v);show('')}}/></div>
-      <div className="ss-hint"><kbd>F</kbd> 切换展示 <kbd>/</kbd> 开始讨论 <kbd>⌘ / Ctrl + ,</kbd> 设置 <kbd>Esc</kbd> 返回</div>
+      <div className="ss-hint"><kbd>F</kbd> 切换展示 <kbd>空格</kbd> 开始讨论 <kbd>⌘ / Ctrl + ,</kbd> 设置 <kbd>Esc</kbd> 返回</div>
     </div>
     <footer><span role="status">{notice}</span><button className="ss-primary" data-testid="settings.save" onClick={save}>保存设置</button></footer>
   </>;
@@ -72,7 +73,7 @@ function Appearance(){
 type Provider={mode:string;url:string;model:string;keyEnv:string;bridge:string};
 type Probe={engine:string;version:string;installed:boolean;login:string;resume:boolean;readOnly:boolean;reason:string};
 function Models({projectId,close}:Props){
-  const [engine,pick]=useState('codex'),[probe,probed]=useState<Probe>();
+  const [engine,pick]=useState(()=>preferredEngine()==='harness'?'codex':preferredEngine()),[probe,probed]=useState<Probe>();
   const [requests,count]=useState(0);
   function call<T>(action:string,args:object={}){
     if(action==='talk.send')count(n=>n+1);
@@ -154,7 +155,7 @@ function Models({projectId,close}:Props){
               value={provider.keyEnv} placeholder="DEVBATON_MODEL_KEY" onChange={e=>edit({keyEnv:e.target.value})}/></label>
           </>}
         </div>:failure?<button onClick={()=>{fail('');refresh(n=>n+1)}}>重新读取</button>:<p>正在读取项目配置…</p>}
-        {provider?.mode==='compatible'&&<p>只填写变量名。测试连接会读取服务的模型列表，不会保存配置。</p>}
+        {provider?.mode==='compatible'&&<p>只填写变量名。测试连接仅读取清单。生成能力需发送消息后核实。</p>}
       </div>
       {failure&&<div className="ss-error" role="alert">{failure}</div>}
     </div>
@@ -192,7 +193,7 @@ function Review({projectId,runId}:Props){
   }
   return <>
     <div className="ss-content">
-      <div className="ss-line"><div><strong>多模型交叉复核</strong><p>允许附加模型检查脱敏的验收统计。主评审仍需独立完成代码审查。</p></div>
+      <div className="ss-line"><div><strong>验收统计复核</strong><p>允许附加模型检查脱敏的验收统计。主评审仍需独立完成代码审查。</p></div>
         <StudioSwitch label="多模型交叉复核" testId="review.cross" checked={cross}
           disabled={!policy||!!busy||(!cross&&!policy.configured)} onChange={v=>{setCross(v);show('');setReport(undefined)}}/></div>
       <div className="ss-box">

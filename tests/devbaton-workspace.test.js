@@ -40,7 +40,10 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(url);
   page.on('dialog',d=>{errors.push(d.message());void d.dismiss();});
+  await page.getByTestId('device.start').click();
   await page.click('#createLocal');
+  await page.getByTestId('project.setup').waitFor();
+  await page.getByRole('link',{name:'创建空白项目'}).click();
   await page.fill('#newName','  ');
   await page.click('#newLocal .primary');
   assert.equal(await page.getAttribute('#newName','aria-invalid'),'true');
@@ -54,7 +57,9 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   await page.keyboard.press('Escape');
   await page.click('#moreMenu summary');
   await page.click('#newProjectEntry');
+  await page.getByTestId('project.setup').waitFor();
   await page.keyboard.press('Escape');
+  await page.getByTestId('home.empty').waitFor();
   assert.equal((await registry.list()).length,1);
   await page.click('#newAction summary');
   await page.click('#startTask');
@@ -118,9 +123,11 @@ test('full workspace creates a project without a repo, tracks a task, resumes a 
   await page.click('#deletedList button');
   await page.locator('#binStatus').filter({hasText:'回收站为空'}).waitFor();
   await page.click('#recycle [data-close]');
-  await page.click('.chooseProject');
+  // The restored workspace is still this device's last real project.
+  await page.getByTestId('workspace.home').waitFor();
+  assert.equal(await page.innerText('#projectName'),'Inbox');
   await page.locator('#homeContent .wb-list-item').nth(1).waitFor();
-  const scope='&projectId='+new URL(page.url()).searchParams.get('projectId');
+  const scope='&projectId='+encodeURIComponent((await registry.list())[0].id);
   await page.goto(url+'?view=new-project'+scope);
   await page.locator('#newProject[open]').waitFor();
   await page.keyboard.press('Escape');
@@ -248,6 +255,9 @@ test('business plans, test cases and explicit sandbox links stay separate', {tim
   assert.equal(await page.innerText('#projectName'),'Build');
   assert.equal(await tab.innerText('#projectName'),'Shop');
   await tab.goto(origin+'/?view=home');
+  await tab.getByTestId('workspace.home').waitFor();
+  assert.equal(await tab.innerText('#projectName'),'Build');
+  await tab.goto(origin+'/?view=projects');
   await tab.locator('.chooseProject').first().waitFor();
   assert.equal(await tab.locator('#projectHome').isVisible(),false);
   await tab.close();
@@ -260,7 +270,12 @@ test('business plans, test cases and explicit sandbox links stay separate', {tim
   await page.goto(origin+'/?view=tests&projectId=training');
   await page.locator('#deliveryContent').filter({hasText:'Hidden sample plan'}).waitFor();
   assert.match(await page.innerText('#connection'),/演练/);
+  // Visiting an explicit example must not replace the most recent real workspace.
   await page.goto(origin);
+  await page.getByTestId('workspace.home').waitFor();
+  assert.equal(await page.innerText('#projectName'),'Build');
+  assert.doesNotMatch(await page.innerText('body'),/Hidden sample/);
+  await page.goto(origin+'/?view=projects');
   await page.waitForSelector('.chooseProject');
   assert.equal(await page.locator('#projectHome').isVisible(),false);
   await page.goto(origin+'/?view=home&projectId=verify');
