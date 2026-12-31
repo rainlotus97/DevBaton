@@ -1,3 +1,4 @@
+import {StudioSelect} from '../components/StudioControls';
 import {Activity,useAgentStream} from '../components/AgentActivity';
 import {CoverageView,SourceDetails} from '../components/DeliveryContext';
 import {useRoleModels} from '../lib/roleModels';
@@ -12,6 +13,7 @@ import { IconSparkle, IconUpload } from '../components/Icons';
 
 interface BriefStudioProps {
   project: Project;
+  initialNote?: string;
   briefId: string;
   info: ProjectInfo | null;
   deps: WorkbenchViewDeps;
@@ -30,7 +32,7 @@ function encodeFile(file: File): Promise<{ name: string; base64: string }> {
   });
 }
 
-export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info, deps, onReload }) => {
+export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info, deps, onReload, initialNote }) => {
   const inbox = project.profile === 'inbox';
   const [checkedProposal,checkProposal]=useState('');
   const [selected,setSelected]=useState<Record<string,string>>({});
@@ -51,7 +53,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     },150);
     return ()=>{live=false;clearTimeout(timer);};
   },[project.id,briefId,query,offset]);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(initialNote || '');
   const [uploaded, setUploaded] = useState<File[]>([]);
   const [dragover, setDragover] = useState(false);
   const [status, setStatus] = useState('');
@@ -63,6 +65,8 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const [usage,setUsage]=useState<DesignUsage>();
   const [extra, setExtra] = useState<File[]>([]);
   const [image,setImage]=useState<{key:string;url:string}>();
+  const [titleEdit,setTitleEdit]=useState<string|null>(null);
+  const replyBox=React.useRef<HTMLTextAreaElement>(null);
   const [reply, setReply] = useState('');
   const [activeTab, setActiveTab] = useState<'chat' | 'plan'>('chat');
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -74,7 +78,11 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const agent=selectedAgent||available[0]||'';
   const busy=!!brief?.busy;
   const lastVersion=React.useRef(0);
-  const stream=useAgentStream(project.id,inbox?'':briefId,brief?.version||0,()=>setReloadNonce(n=>n+1),info?.binding);
+  const stream=useAgentStream(project.id,inbox?'':briefId,brief?.version||0,()=>{
+    // Keep the version the reviewer saw. Never adopt a silently replaced proposal.
+    if(!busy&&!submitting&&(brief?.proposed||titleEdit!==null))setStatus('有新版本，请刷新核对');
+    else setReloadNonce(n=>n+1);
+  },info?.binding);
   const logEnd=React.useRef<HTMLDivElement>(null);
   const follow=React.useRef(true);
   useEffect(()=>{
@@ -95,12 +103,12 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   useEffect(()=>{
     if(follow.current&&activeTab==='chat')logEnd.current?.scrollIntoView({block:'nearest'});
   },[stream.feed,brief?.version,activeTab]);
-  useEffect(()=>{setExtra([]);setImage(undefined);setReply('');},[project.id,briefId]);
+  useEffect(()=>{setTitleEdit(null);setExtra([]);setImage(undefined);setReply('');},[project.id,briefId]);
   useEffect(() => {
     if (!briefId) {
       setLoading(false);
       setBrief(null);
-      setNote('');
+      setNote(initialNote || '');
       setUploaded([]);
       setStatus('');
       return;
@@ -367,8 +375,23 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
   const riskBlocked=brief.testCoverage?.groups.some(g=>g.required?.length);
   const proposalKey=brief.briefId+'@'+brief.version;
   const requiresCheck=!!brief.plan?.documents;
+  const title=brief.title||brief.plan?.title||'';
+  const edited=titleEdit!==null&&titleEdit!==title;
+  const conflict=/已更新|版本冲突|版本.*变化|stale|conflict/i.test(status);
+  const refresh=()=>{setTitleEdit(null);checkProposal('');setReloadNonce(n=>n+1)};
+  const saveTitle=async()=>{
+    if(!titleEdit?.trim()||submitting||busy||conflict)return;
+    setSubmitting(true);
+    try{
+      await deps.wf.invoke(project.id,'brief_turn',{briefId:brief.briefId,version:brief.version,title:titleEdit.trim()});
+      refresh();
+    }catch(e){setStatus(e instanceof Error?e.message:'保存失败')}
+    finally{setSubmitting(false)}
+  };
+  const blocked=!canPlan||busy||loading||submitting||edited||conflict||!brief.proposed||!brief.plan||
+    !!brief.sourceWarning||riskBlocked||!!brief.openQuestions?.length||requiresCheck&&checkedProposal!==proposalKey;
   const handleAdopt = async () => {
-    if(requiresCheck&&checkedProposal!==proposalKey)return;
+    if(blocked)return;
     setSubmitting(true);
     setStatus(bi('采纳中…', 'Adopting…'));
     try {
@@ -420,7 +443,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
             <details className="wb-details" open>
               <summary>{`${bi('待确认问题 · ', 'Open Questions · ')}${brief.openQuestions.length}`}</summary>
               <ul className="wb-step-list">
-                {brief.openQuestions.map((q, i) => <li key={i}>{q}</li>)}
+                {brief.openQuestions.map((q, i) => <li data-testid={i===0?'brief.question':undefined} key={i}>{q}</li>)}
               </ul>
             </details>
           )}
@@ -436,7 +459,13 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
       <section className="wb-card db-pane-card">
         <LoadingBar active={loading} />
         <div className="wb-card-head" style={{ flex: 'none' }}>
-          <h2>{brief.title || brief.briefId}</h2>
+          {canPlan?<div className="wb-actions" style={{flex:1,minWidth:0}}>
+            <input aria-label="需求标题" data-testid="brief.title" value={titleEdit??title} disabled={busy||submitting||loading}
+              style={{flex:1,minWidth:90,fontWeight:600}} maxLength={180} placeholder="需求标题" onChange={e=>setTitleEdit(e.target.value)}/>
+            <small>v<span data-testid="brief.version">{brief.version}</span></small>
+            <button type="button" data-testid="brief.save" disabled={busy||submitting||loading||conflict||!edited||!titleEdit?.trim()} onClick={saveTitle}>保存标题</button>
+            <button type="button" data-testid="brief.refresh" disabled={submitting||loading} onClick={refresh}>刷新</button>
+          </div>:<h2>{brief.title || brief.briefId}</h2>}
           <span className="db-badge neutral">
             {stream.live && <span className="db-live-dot" />}
             {busy?(stream.live?'主 Agent 工作中':'正在重连') : brief.proposed?'等待确认':brief.error?'已暂停':'需求讨论'}
@@ -542,7 +571,9 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
           )}
         </div>
         <div className="db-composer">
-          <textarea disabled={busy||submitting} data-testid="planner.reply" rows={2}
+          {canPlan&&!!brief.openQuestions?.length&&<button data-testid="brief.refine" type="button" disabled={busy||submitting}
+            onClick={()=>{setActiveTab('chat');replyBox.current?.focus()}}>回应待确认问题</button>}
+          <textarea ref={replyBox} disabled={busy||submitting} data-testid="planner.reply" rows={2}
             placeholder={bi('补充业务规则或回答问题…','Add details or answer questions…')}
             onKeyDown={e=>{
               if(!e.nativeEvent.isComposing&&e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&canPlan&&agent&&reply.trim()){
@@ -559,17 +590,17 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
               <button type="button" className="subtle" onClick={handleCopyPrompt}>复制讨论指令给当前对话</button>
             </>}
             {busy?<button disabled={submitting} data-testid="planner.stop" onClick={stop}>停止规划</button>:canPlan&&<>
-              {available.length>1?<select aria-label="主 Agent" value={agent} onChange={e=>choose(e.target.value)}>
-                {available.map(a=><option key={a}>{a}</option>)}</select>:<small className="wb-sub">{model||agent||'请配置主 Agent'}</small>}
+              {available.length>1?<StudioSelect label="主 Agent" value={agent} onChange={choose}
+                items={available.map(a=>({value:a,label:a}))}/>:<small className="wb-sub">{model||agent||'请配置主 Agent'}</small>}
               {agent==='devbaton-pi'&&<button type="button" data-testid="planner.clarify" disabled={submitting}
                 onClick={()=>handleSaveReply(true,true)}>只澄清需求</button>}
               <button type="button" data-testid="planner.send" disabled={submitting||!agent}
                 className={brief.proposed?'':'primary'} onClick={()=>handleSaveReply(true)}>
                 {reply.trim()||extra.length?'发送给主 Agent':brief.error?'重新规划':brief.plan?'重新分析':'请主 Agent 规划'}</button>
             </>}
-            {!inbox&&brief.proposed&&brief.plan&&!busy&&(
-              <button type="button" className="primary" data-testid="plan.adopt" disabled={submitting||!!brief.sourceWarning||riskBlocked||!!brief.openQuestions?.length||requiresCheck&&checkedProposal!==proposalKey} onClick={handleAdopt}>
-                {brief.draftId?'更新已采纳草案':'采纳为可编辑草案'}
+            {canPlan&&!busy&&(brief.proposed||!brief.draftId)&&(
+              <button type="button" className="primary" data-testid="brief.confirm" disabled={blocked} onClick={handleAdopt}>
+                <span data-testid="plan.adopt">{brief.draftId?'更新已采纳草案':'采纳为可编辑草案'}</span>
               </button>
             )}
             {brief.draftId&&!busy&&!brief.proposed&&<button type="button" onClick={()=>{
@@ -578,7 +609,8 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
           </div>
           {riskBlocked&&<small role="alert">已声明的业务风险仍缺验证，请补充提案中的用例后再采纳。</small>}
           {canPlan&&<small className="wb-sub">⌘ / Ctrl + Enter 发送 · 使用所选服务额度 · 只读规划，不会开工</small>}
-          {status && <small className="wb-sub">{status}</small>}
+          {canPlan&&!brief.draftId&&<small className="wb-sub">已建任务 <span data-testid="plan.taskCount">0</span> · 运行中 <span data-testid="plan.active">0</span></small>}
+          {status && <small className="wb-sub" role="status" data-testid="brief.status">{conflict?'版本冲突':status}</small>}
         </div>
       </section>
     </div>
