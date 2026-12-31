@@ -135,12 +135,12 @@ export function laneWindow<T>(list:T[],page:number,capacity:number){
   return {pages,current,rows:list.slice(current*cap,(current+1)*cap)};
 }
 
-export type FactoryPreferences={focus:string;flow:string;running:boolean;pages:Record<string,number>};
+export type FactoryPreferences={lanes:boolean;focus:string;flow:string;running:boolean;pages:Record<string,number>};
 export function factoryPreferences(key:string):FactoryPreferences {
-  const initial={focus:'',flow:'',running:false,pages:{}};
+  const initial={lanes:false,focus:'',flow:'',running:false,pages:{}};
   try {
     const data=JSON.parse(localStorage.getItem(key)||'{}');
-    return {focus:typeof data.focus==='string'?data.focus:'',flow:typeof data.flow==='string'?data.flow:'',
+    return {lanes:data.lanes===true,focus:typeof data.focus==='string'?data.focus:'',flow:typeof data.flow==='string'?data.flow:'',
       running:data.running===true,pages:Object.fromEntries(Object.entries(data.pages||{}).filter(([,n])=>Number.isSafeInteger(n)&&Number(n)>=0)) as Record<string,number>};
   }catch{return initial}
 }

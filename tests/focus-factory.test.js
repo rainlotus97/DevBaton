@@ -193,3 +193,31 @@ test('a long flow title cannot collapse a task id, current execution is localize
   assert.deepEqual(calls.slice(2).map(c=>c.tab),[undefined,'models','review','mcp']);
   assert.ok(calls.slice(3).every(c=>c.runId==='R'));
 });
+
+test('Live five-lane board remembers the project view, keeps history reachable, and exposes settings',async t=>{
+  const {p,q,load}=await board(t,{tickets:18});
+  await q('node.C').waitFor();
+  assert.equal(await q('settings.open').innerText(),'设置');
+  await q('board.lanes').click();
+  assert.equal(await p.locator('.fb-column:visible').count(),5);
+  assert.match(await p.locator('[data-lane=end]').innerText(),/完成输入/);
+  await p.locator('[data-lane=end] button.ff-card').first().click();
+  assert.equal(await q('task.selected').textContent(),'A');
+  await q('lane.next').click();
+  assert.equal(await q('task.selected').textContent(),'A');
+  for(const width of [1100,1360]){
+    await p.setViewportSize({width,height:760});
+    assert.equal(await p.evaluate(()=>document.body.scrollHeight<=innerHeight&&document.querySelector('.fb-columns').scrollWidth<=innerWidth),true);
+  }
+  await p.evaluate(()=>window.openProject('projectB'));
+  await p.waitForFunction(()=>document.querySelector('[data-testid="project.current"]').textContent==='projectB');
+  assert.equal(await q('board.overview').getAttribute('aria-pressed'),'true');
+  await p.reload();await load();
+  await q('board.lanes').waitFor();
+  assert.equal(await q('board.lanes').getAttribute('aria-pressed'),'true');
+  await q('board.overview').click();
+  await q('node.C').waitFor();
+  await p.evaluate(()=>window.addEventListener('devbaton:settings',e=>window.opened=e.detail.projectId));
+  await p.keyboard.press('Control+,');
+  assert.equal(await p.evaluate(()=>window.opened),'projectA');
+});

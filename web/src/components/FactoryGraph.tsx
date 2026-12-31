@@ -12,7 +12,10 @@ import {FactoryMonitors} from './FactoryMonitors';
 
 const icons={
   down:'m6 9 6 6 6-6',talk:'M4 4h16v12H9l-5 4V4zm4 5h8m-8 3h5',
-  gear:'M5 7h4m4 0h6M5 17h8m4 0h2M10 5v4m5 6v4',
+  gear:'M10 2h4l.5 2.3 2.1 1.2 2.2-.7 2 3.4-1.7 1.7v4.2l1.7 1.7-2 3.4-2.2-.7-2.1 1.2L14 22h-4l-.5-2.3-2.1-1.2-2.2.7-2-3.4 1.7-1.7V9.9L3.2 8.2l2-3.4 2.2.7 2.1-1.2ZM15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0',
+  columns:'M3 4h18v16H3ZM9 4v16m6-16v16M5 7h2m4 0h2m4 0h2',
+  overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  play:'M6 4v16l13-8Z',
   refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',arrow:'M5 12h14m-6-6 6 6-6 6',
   plus:'M4 12h16M12 4v16',close:'M6 6l12 12M6 18 18 6',back:'m15 6-6 6 6 6',next:'m9 6 6 6-6 6',
   wait:'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0m8-4v4l3 2',code:'m7 7-5 5 5 5M17 7l5 5-5 5m-4-13-2 16',
@@ -209,7 +212,7 @@ function SettingsMenu({projectId,theme,runId}:{projectId:string;theme:Theme;runI
         items[next]?.focus();
       });
     }}>
-    <button type="button" data-testid="settings.open" aria-label={bi('设置','Settings')} onClick={()=>launch()}><Mark k="gear"/></button>
+    <button type="button" data-testid="settings.open" aria-label={bi('设置','Settings')} title={bi('打开设置 · ⌘ / Ctrl + ,','Settings · ⌘ / Ctrl + ,')} onClick={()=>launch()}><Mark k="gear"/>{bi('设置','Settings')}</button>
     <button type="button" ref={trigger} data-testid="settings.shortcuts" aria-label={bi('快捷设置','Quick settings')}
       aria-expanded={open} aria-haspopup="menu" onClick={()=>expand(!open)}><Mark k="down"/></button>
     {open&&<div role="menu" aria-label={bi('快捷设置','Quick settings')}>{links.map(({label,icon,id,tab})=>
@@ -263,8 +266,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
     graph.find(c=>c.lane==='build')||graph.find(c=>c.lane!=='end')||graph.at(-1);
   const running=cards.filter(c=>c.lane==='build');
   const completed=cards.filter(c=>c.lane==='end');
-  const shown=useMemo(()=>cards.filter(c=>c.lane!=='end'&&(!prefs.running||c.lane==='build')&&
-    (!query||(identityOf(c)+' '+c.title+' '+c.label).toLowerCase().includes(query.toLowerCase().trim()))),[cards,prefs.running,query]);
+  const shown=useMemo(()=>cards.filter(c=>(prefs.lanes||c.lane!=='end')&&(!prefs.running||c.lane==='build')&&
+    (!query||(identityOf(c)+' '+c.title+' '+c.label).toLowerCase().includes(query.toLowerCase().trim()))),[cards,prefs.lanes,prefs.running,query]);
   const board=useFactoryMotion(cards,selected,false);
   useLayoutEffect(()=>{
     const host=shell.current!;
@@ -311,6 +314,9 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   useEffect(()=>{
     const keydown=(e:KeyboardEvent)=>{
       if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open], [aria-modal="true"]:not(.fb-drawer)'))return;
+      if((e.metaKey||e.ctrlKey)&&e.key===','&&!details&&!archive){
+        e.preventDefault();shell.current?.querySelector<HTMLButtonElement>('[data-testid="settings.open"]')?.click();return;
+      }
       if((details||archive)&&e.key==='Tab'){
         const focusable=shell.current!.querySelectorAll<HTMLElement>('.fb-drawer :is(button,input,a,[tabindex]):not([disabled],[tabindex="-1"])');
         const first=focusable[0],last=focusable[focusable.length-1];
@@ -368,12 +374,12 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   const isSingle=graph.length===1;
   const traceTarget=match?.kind==='run'&&match.id===parent?.id&&isSingle?active:match;
   const projectOptions=(projects||[]).filter(p=>p.online).map(p=>({value:p.id,label:p.id===projectId&&p.label==='DevBaton'?bi('当前项目','Current project'):p.label}));
-  const issuesOnly=shown.length>0&&shown.every(c=>c.lane==='attention'&&c.run&&!c.unitId)&&!query&&!prefs.running;
+  const issuesOnly=!prefs.lanes&&shown.length>0&&shown.every(c=>c.lane==='attention'&&c.run&&!c.unitId)&&!query&&!prefs.running;
   const completedUnits=graph.filter(c=>c.lane==='end').length;
   const blocked=parent?.lane==='attention'&&parent?.run?.paused;
   const canPrepare=active&&!data?.error&&!offline&&!active.unmet.length&&!active.invalid&&active.lane==='plan';
   return createPortal(<div className="ff-shell fb-root" ref={shell}
-      data-testid="factory.panel" data-appearance={theme} data-project={projectId} data-protected={!!(details||archive||discussion||query||newTask)}
+      data-testid="factory.panel" data-layout={prefs.lanes?"lanes":"overview"} data-appearance={theme} data-project={projectId} data-protected={!!(details||archive||discussion||query||newTask)}
       onDragOver={e=>{if(!newTask&&e.dataTransfer.types.includes('Files'))e.preventDefault()}}
       onDrop={e=>{if(!newTask&&e.dataTransfer.files.length){e.preventDefault();discussionEvent(Array.from(e.dataTransfer.files))}}}
       aria-label="DevBaton">
@@ -384,8 +390,14 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
       {choose&&<Mark k="folder"/>}
       {choose&&<StudioSelect label={bi('切换项目','Switch project')} testId="factory.projects.trigger" value={projectId}
         items={projectOptions} onChange={choose}/>}
+      <div className="fb-tabs fb-view" role="group" aria-label={bi('看板布局','Layout')}>
+        {([false,true] as const).map(lanes=><button type="button" key={String(lanes)} data-testid={lanes?'board.lanes':'board.overview'}
+          aria-pressed={prefs.lanes===lanes} onClick={()=>save(p=>p.lanes===lanes?p:{...p,lanes,pages:{}})}>
+          <Mark k={lanes?'columns':'overview'}/>{lanes?bi('流转看板','Board'):bi('概览','Overview')}
+        </button>)}
+      </div>
       <span className="fb-spacer"/>
-      <button type="button" data-testid="demo.play" onClick={()=>preview(true)}>{bi('动效演示','Demo')}</button>
+      <button type="button" data-testid="demo.play" title={bi('用模拟数据体验任务流转','Watch the simulated workflow')} onClick={()=>preview(true)}><Mark k="play"/>{bi('动效演示','Demo')}</button>
       <button type="button" data-testid="factory.present" className="fb-line"><Mark k="screen"/>{bi('展示','Present')} <kbd>F</kbd></button>
       <button type="button" data-testid="accept.open" onClick={()=>show('acceptance',{projectId,runId:selected?.run?.id||parent?.run?.id,taskId:selected?.run?selected.unitId:undefined})}>
         <Mark k="done"/>{bi('最终验收','Acceptance')}</button>
@@ -407,9 +419,9 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
           <small data-testid="project.current">{projectId}</small>
           <button type="button" data-testid="events.sync" aria-label={bi('刷新看板','Refresh board')} onClick={()=>bump(i=>i+1)}><Mark k="refresh"/></button>
         </div>
-        {active&&!isSingle?<Neighbourhood cards={graph} active={active} pick={select}/>:parents.length?<PhaseStrip parent={parent||parents[0]}/>:
+        {!prefs.lanes&&(active&&!isSingle?<Neighbourhood cards={graph} active={active} pick={select}/>:parents.length?<PhaseStrip parent={parent||parents[0]}/>:
           <div className="fb-welcome"><strong>{bi('从一条需求开始','Start with a requirement')}</strong>
-            <button type="button" onClick={()=>discussionEvent()}><Mark k="plus"/>{bi('开始讨论','Start a discussion')}</button></div>}
+            <button type="button" onClick={()=>discussionEvent()}><Mark k="plus"/>{bi('开始讨论','Start a discussion')}</button></div>)}
         <div className="fb-note" data-testid="factory.tracking" data-id={match?.id}>
           {offline||data?.error?<span className="fb-danger">{bi('同步失败，保留上次结果','Sync failed · showing previous data')}</span>:
           <><strong>{active&&(isSingle&&active.lane==='end'?
@@ -439,13 +451,13 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         </div>
         <button type="button" data-testid="archive.open" className="fb-line" onClick={()=>showArchive(true)}><Mark k="box"/>{bi('已完成','Finished')} {completed.length}</button>
       </div>
-      <div className="fb-columns" data-issues={issuesOnly} ref={board}>{laneOrder.map((lane,i)=>{
+      <div className="fb-columns" data-issues={issuesOnly} ref={board}>{(prefs.lanes?[...laneOrder,'end' as const]:laneOrder).map((lane,i)=>{
         const subset=shown.filter(c=>c.lane===lane);
         const limit=issuesOnly?Math.min(3,Math.max(1,Math.floor(((board.current?.clientHeight||352)-62)/74))):capacity;
         const {rows,current,pages}=laneWindow(subset,prefs.pages[lane]||0,limit);
         const move=(page:number)=>save(p=>({...p,pages:{...p.pages,[lane]:page}}));
         const suffix=i===0?'':'.'+lane;
-        return <div key={lane} data-lane={lane} className="fb-column" data-single-page={pages===1}>
+        return <div key={lane} data-lane={lane} className="fb-column" data-empty={!subset.length} data-single-page={pages===1}>
           <div className="fb-colhead"><Mark k={symbols[lane]}/><strong>{captions[i]}</strong><small>{subset.length}</small></div>
           <div className="fb-stack" style={{gridTemplateRows:'repeat('+(issuesOnly?Math.max(1,rows.length):capacity)+',minmax(0,1fr))'}}>
             {rows.map((c,j)=>{
@@ -462,7 +474,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
                   <span className="fb-issue-link">{bi('查看轨迹','Activity')}<Mark k="next"/></span>
                 </button>;
               }
-              return <button type="button" className="ff-card" key={c.key} aria-selected={selected?.key===c.key}
+              return <button type="button" className="ff-card" key={c.key} title={c.title} aria-selected={selected?.key===c.key}
                 aria-pressed={selected?.key===c.key} data-testid={'task.'+id} data-card={c.key}
                 onClick={()=>{if(selected?.key===c.key)showDetails(true);else select(c)}}>
                 <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{compactId(id)}</span>{c.unitId&&<span>{parent?.title}</span>}</small>
@@ -470,7 +482,10 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
                 <span><i/>{c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label}<span className="fb-spacer"/><small title={c.worker}>{c.worker==='current-session'?bi('当前会话','Current session'):c.worker}</small></span>
               </button>;
             })}
-            {!rows.length&&<div className="fb-empty">{bi('暂无任务','No tasks')}</div>}
+            {!rows.length&&<div className="fb-empty">{prefs.lanes&&!prefs.running&&!query?<><Mark k={symbols[lane]}/>{[
+              bi('暂无待开始的任务','No planned tasks'),bi('没有正在开发的任务','No tasks in development'),
+              bi('暂无待验证的变更','No changes to verify'),bi('暂无异常或返修','No blockers'),bi('完成的任务在这里归档','Completed work appears here')
+            ][i]}</>:bi('暂无任务','No tasks')}</div>}
           </div>
           <div className="fb-pager">
             <button type="button" data-testid={'lane.prev'+suffix} aria-label={captions[i]+bi('上一页',' previous')} disabled={!current} onClick={()=>move(current-1)}><Mark k="back"/></button>

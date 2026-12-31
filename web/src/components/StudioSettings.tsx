@@ -61,7 +61,7 @@ function Appearance(){
       </div>
       <div className="ss-line"><div><strong>自动进入展示</strong><p>空闲时收起导航，保留任务流转。输入、拖放或运行中暂停计时。</p></div>
         <StudioSelect label="自动展示等待时间" value={delay} items={delays} onChange={v=>{setDelay(v);show('')}}/></div>
-      <div className="ss-hint"><kbd>F</kbd> 切换展示 <kbd>/</kbd> 开始讨论 <kbd>Esc</kbd> 返回</div>
+      <div className="ss-hint"><kbd>F</kbd> 切换展示 <kbd>/</kbd> 开始讨论 <kbd>⌘ / Ctrl + ,</kbd> 设置 <kbd>Esc</kbd> 返回</div>
     </div>
     <footer><span role="status">{notice}</span><button className="ss-primary" data-testid="settings.save" onClick={save}>保存设置</button></footer>
   </>;

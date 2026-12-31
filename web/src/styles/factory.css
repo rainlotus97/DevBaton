@@ -602,3 +602,41 @@ body:has(.fb-root){overflow:hidden}
   .ft-tabs{gap:8px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
   .fb-root .ft-tabs button{display:grid;gap:2px;padding:9px 0;height:100%}
 }
+
+/* Live project layouts share the same tasks, search and detail drawer. */
+.fb-root .fb-view button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:0 1px 4px #0001}
+.fb-root .fb-head .fb-view button{gap:6px;padding:6px 11px;font-size:13px}
+.fb-root .fb-head .fb-settings{border:1px solid var(--line);border-radius:9px;gap:0;background:var(--paper)}
+.fb-root .fb-head .fb-settings>button:first-child{gap:6px;padding:7px 8px 7px 11px}
+.fb-root .fb-head .fb-settings>button+button{padding:7px 6px 7px 2px}
+.fb-root[data-layout=lanes] .fb-columns{grid-template-columns:repeat(5,minmax(0,1fr))}
+.fb-root[data-layout=lanes] .fb-colhead small{margin-left:auto;font-variant-numeric:tabular-nums}
+.fb-root[data-layout=lanes] .fb-column{min-width:0;border:1px solid var(--line)}
+.fb-root[data-layout=lanes] .fb-stack{align-content:start;grid-auto-rows:minmax(0,1fr)}
+.fb-root[data-layout=lanes] .fb-empty{place-content:center;gap:10px;font-size:12px;text-align:center}
+.fb-root[data-layout=lanes] .fb-empty svg{width:24px;height:24px;opacity:.45}
+.fb-root[data-layout=lanes] [data-lane=attention][data-empty=false]{background:color-mix(in srgb,var(--error) 5%,var(--soft))}
+.fb-root[data-layout=lanes] [data-lane=end] .fb-colhead svg{color:var(--good)}
+.fb-root[data-layout=lanes] .ff-card>span small{max-width:54%}
+.fb-root[data-layout=lanes] .ff-card strong{min-height:1.5em}
+@media(prefers-reduced-motion:no-preference){
+ .fb-root[data-layout=lanes] .fb-column{animation:fb-reveal .28s cubic-bezier(.22,.8,.3,1) both}
+ .fb-root[data-layout=lanes] .fb-column:nth-child(2){animation-delay:30ms}
+ .fb-root[data-layout=lanes] .fb-column:nth-child(3){animation-delay:60ms}
+ .fb-root[data-layout=lanes] .fb-column:nth-child(4){animation-delay:90ms}
+ .fb-root[data-layout=lanes] .fb-column:nth-child(5){animation-delay:120ms}
+ @keyframes fb-reveal{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+}
+@media(max-width:1150px){
+ .fb-root .fb-head{gap:5px}
+ .fb-root .fb-head .fb-view button,.fb-root .fb-head>button{padding:6px 7px;gap:4px}
+ .fb-root .fb-head .studio-picker{max-width:13vw}
+}
+@media(max-width:960px){
+ .fb-root .fb-head .fb-view svg,.fb-root .fb-head>button:not(.fb-create) svg,.fb-root .fb-head>.studio-picker+svg{display:none}
+ .fb-root .fb-head .studio-picker{max-width:11vw}
+ .fb-root .fb-head .fb-view button{padding:6px}
+}
+.fb-root[data-layout=lanes] .fb-column[data-single-page=true] .fb-pager{visibility:hidden}
+.fb-root[data-layout=lanes] .fb-stack .ff-card>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+@media(max-height:800px){.fb-root[data-layout=lanes] .fb-stack .ff-card>strong{-webkit-line-clamp:1}}
