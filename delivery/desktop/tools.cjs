@@ -149,6 +149,11 @@ function workspaceTools(registry){
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
+        if(action==='revoke_merge'&&!describe){
+          const config=registry.registeredConfigs?.().find(c=>c.id===p.id);
+          requireThat(!registry.previewProject&&!p.preview&&p.info?.profile==='delivery'&&
+            !config?.readOnly&&!p.info.readOnly,'预览或只读项目不能撤回合入授权');
+        }
         return describe?p.schema(action):p.call(action,input);
       }),
     setup_project:tool('预览本地 Git 接入。如返回 migration，用户确认后带 migrationDigest 和 apply:true 复制资产并保留原件 / Auto-detect a local Git repository and onboard into DevBaton without YAML.',

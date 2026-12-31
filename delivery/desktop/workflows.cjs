@@ -85,7 +85,13 @@ async function workflowRoute(req, res, registry, origin) {
       chunks.push(chunk);
     }
     body = Buffer.concat(chunks);
-    JSON.parse(body.toString('utf8'));
+    const rpc=JSON.parse(body.toString('utf8'));
+    if(path==='/mcp'&&rpc?.method==='tools/call'&&rpc.params?.name==='revoke_merge'){
+      const config=registry.registeredConfigs?.().find(c=>c.id===id);
+      if(registry.previewProject||project.preview||project.info.profile!=='delivery'||config?.readOnly||project.info.readOnly||
+        req.headers.origin!==origin||req.headers['x-uiforge-project']!==key)
+        return send(res,403,{error:'请从已连接的可写交付项目撤回授权'});
+    }
     headers['Content-Type'] = 'application/json';
   }
   if (res.destroyed) return;

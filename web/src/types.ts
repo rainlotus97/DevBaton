@@ -57,6 +57,7 @@ export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
   provider:string; model:string; effort:string; binding?:'cli'; multiFile?:boolean;
 }>>;
 export interface ProjectInfo {
+  readOnly?: boolean;
   piLeadModel?:string;
   needsLeadChoice?:boolean;
   hasCaseLibrary?: boolean;
@@ -414,6 +415,8 @@ export interface MergeChecks {
   visual: MergeCheck & { comparisons?: Array<{ check:string; theme?:string; diffPercent:number; maxDiffPercent:number }> };
 }
 export interface RunDetail extends RunSummary {
+  planHash?: string;
+  mergeAuthorization?: {autoMerge:boolean;planHash:string;repository:string;target:string};
   mergeChecks?: MergeChecks;
   mergeBase?: string;
   repository?: string;

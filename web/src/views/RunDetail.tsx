@@ -19,7 +19,7 @@ import { TestEvidence,readAttachment } from '../components/TestEvidence';
 import { verifiedEvidence } from '../components/StageDetails';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
 
-type Decision = 'merge' | 'archive' | 'publish' | 'close' | 'retest';
+type Decision = 'revoke' | 'merge' | 'archive' | 'publish' | 'close' | 'retest';
 
 function RunConfirmation({decision, subject, retestDetail, onCancel, onApprove}:{
   decision:Decision; subject:string; retestDetail:string; onCancel:()=>void; onApprove:()=>void;
@@ -32,6 +32,9 @@ function RunConfirmation({decision, subject, retestDetail, onCancel, onApprove}:
     return ()=>node.close();
   },[]);
   const [title,description,action]={
+    revoke:[bi('撤回自动合入授权','Withdraw automatic merge permission'),
+      bi('停止本计划后续的自动提审和合入。已发出的请求无法撤销，已有 PR 和提交会保留。','Stops future automatic publication and merge attempts for this plan. Requests already sent, PRs and commits are retained.'),
+      bi('确认撤回','Withdraw')],
     merge:[bi('核对并合并 PR','Verify and merge PR'),
       bi('仅授权下方 PR 和提交。服务会复核视觉差异、TDD、分支和仓库检查。条件满足时将修改目标分支，本次只尝试一次。',
         'Authorize one attempt for this PR and commit. The service verifies visual evidence, TDD, branches and repository checks before changing the target branch.'),
@@ -129,7 +132,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   const [busy, setBusy] = useState(false);
   const [decision,setDecision]=useState<{action:Decision;key:string}>();
   const decisionKey=JSON.stringify([project.id,runId,run?.candidateSha,run?.phase,run?.acceptance?.acceptanceKey,
-    run?.decision?.acceptanceKey,run?.pr?.number,run?.mergeBase,run?.repository,run?.target]);
+    run?.planHash,run?.mergeAuthorization,run?.decision?.acceptanceKey,run?.pr?.number,run?.mergeBase,run?.repository,run?.target]);
   useEffect(()=>setDecision(undefined),[decisionKey]);
   const [returnCaseId, setReturnCaseId] = useState('');
   const [waivedKey,setWaivedKey]=useState('');
@@ -188,7 +191,9 @@ export const RunDetail: React.FC<RunDetailProps> = ({
           else setActiveTab('tasks');
         }
         setLoading(false);
-        if (res.phase !== 'complete' && !res.simulation) {
+        const waitingForMerge=res.mergeAuthorization?.autoMerge&&
+          (!res.mergeResult?.status||res.mergeResult.status==='waiting');
+        if ((res.phase !== 'complete'||waitingForMerge) && !res.simulation) {
           repeat();
         }
       } catch (e) {
@@ -285,6 +290,11 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     setModalArtifact(null);
   };
 
+  const grant=run.mergeAuthorization;
+  const canRevoke=!project.preview&&!info?.readOnly&&!run.simulation&&project.profile==='delivery'&&
+    run.id===runId&&grant?.autoMerge===true&&!!run.planHash&&grant.planHash===run.planHash&&
+    grant.repository===run.repository&&grant.target===run.target&&
+    !['merged','already-merged'].includes(run.mergeResult?.status||'');
   const gate=currentChecks(run);
   const canMerge=gate?.eligible && gate.tdd.status==='PASS' && gate.visual.status==='PASS' &&
     !run.simulation && run.mergeBase===gate.baseSha && run.pr?.number && run.decision?.action==='draft_pr' &&
@@ -311,6 +321,18 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     const {action}=decision;
     setDecision(undefined);
     if(action==='close')return handleCloseRun();
+    if(action==='revoke'){
+      if(!canRevoke||!run)return;
+      setBusy(true);
+      setCtrlMsg('');
+      try{
+        await deps.wf.invoke(project.id,'revoke_merge',{runId:run.id,planHash:run.planHash});
+        setCtrlMsg(bi('已撤回本计划的自动合入授权','Automatic merge permission withdrawn for this plan'));
+        setReloadNonce(n=>n+1);
+      }catch(e){setCtrlMsg(String(e));}
+      finally{setBusy(false);}
+      return;
+    }
     if(action==='merge') {
       if(!canMerge || !run?.pr || !run.decision)return;
       setBusy(true);
@@ -347,6 +369,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
       <LoadingBar active={loading} />
       {decision?.key===decisionKey&&<RunConfirmation decision={decision.action} retestDetail={retestDetail}
         subject={[run.title||run.id,run.candidateSha?.slice(0,10),
+          decision.action==='revoke'&&[run.repository,run.target,run.planHash?.slice(0,12)].join(' → '),
           decision.action==='merge'&&[run.repository+' #'+run.pr?.number,run.candidateSha,run.target+' @ '+run.mergeBase].join(' → '),
           decision.action==='publish'&&[deliveryLabel,acc?.repository,acc?.target].filter(Boolean).join(' → '),
           (decision.action==='publish'||decision.action==='archive')&&waiveBlocks&&bi('含环境豁免','Includes waiver')].filter(Boolean).join(' · ')}
@@ -392,6 +415,8 @@ export const RunDetail: React.FC<RunDetailProps> = ({
             ].filter(Boolean).join(' · ')}
           </small>
           <div className="wb-actions">
+            {canRevoke&&<button type="button" className="subtle" data-testid="run.revoke" disabled={busy}
+              onClick={()=>ask('revoke')}>{bi('撤回自动合入','Withdraw auto-merge')}</button>}
             {!machineOnly && <button type="button" className="subtle" onClick={() => setSessionOpen(true)}>
               {bi('Agent 会话', 'Session')}
             </button>}

@@ -47,3 +47,99 @@ test('withdrawal during remote checks suppresses merge and stale local receipt w
   await advancePublished('x',host);
   assert.equal(writes,1);assert.equal(saves,1);
 });
+
+test('C43 desktop withdrawal reaches the scoped MCP action and revokes only the active plan',async t=>{
+  const {createPrFixture}=require('./pr-automerge-e2e.test.js');
+  const fixture=await createPrFixture(t,true);
+  const {runner,draft,config}=fixture;
+  t.after(()=>runner.close());
+  const plan=await runner.tools.validate_draft.call({draft});
+  const run=await runner.tools.approve_and_start.call({draftId:'draft-e2e',version:1,
+    approval:plan.revision,planHash:plan.planHash,autoMerge:plan.planHash});
+  const input={runId:run.id,planHash:plan.planHash};
+  const status=()=>runner.tools.run_status.call({runId:run.id});
+  const project={id:config.project,info:{profile:'delivery',readOnly:true},
+    call:(action,args)=>runner.tools[action].call(args)};
+  const registry={resolve:async id=>{assert.equal(id,project.id);return project}};
+  const {workspaceTools}=require('../delivery/desktop/tools.cjs');
+  const tools=workspaceTools(registry);
+  assert.ok(tools.workflow.inputSchema.properties.action.enum.includes('revoke_merge'));
+  const dispatch=require('../delivery/mcp.cjs').dispatcher('desktop',tools);
+  const invoke=async(name,args)=>{
+    const row=await dispatch({id:1,jsonrpc:'2.0',method:'tools/call',params:{name,arguments:args}});
+    if(row.result?.isError||row.error)throw Error(row.result?.content[0].text||row.error.message);
+    return row.result.structuredContent;
+  };
+  const revoke=body=>invoke('workflow',{projectId:project.id,action:'revoke_merge',input:body});
+  await assert.rejects(revoke(input),/只读/);
+  project.info.readOnly=false;
+  await assert.rejects(revoke({...input,planHash:'0'.repeat(64)}),/授权/);
+  assert.deepEqual((await status()).mergeAuthorization,run.mergeAuthorization);
+  const {launchBrowser}=require('../packages/verifier/playwright-collector');
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.setDefaultTimeout(12000);
+  await page.exposeFunction('desktopCall',invoke);
+  const bundle=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:require('node:path').resolve(__dirname,'..'),contents:`
+    import React from 'react';
+    import {createRoot} from 'react-dom/client';
+    import {RunDetail} from './web/src/views/RunDetail';
+    import {createWorkflowClient} from './delivery/desktop/ui/api.js';
+    const wf=createWorkflowClient({standalone:false,call:window.desktopCall});
+    const project={id:${JSON.stringify(project.id)},profile:'delivery',online:true};
+    createRoot(document.body.appendChild(document.createElement('div'))).render(<RunDetail
+      project={project} runId=${JSON.stringify(run.id)} info={{profile:'delivery'}}
+      deps={{wf,store:{state:{view:'plan'}}}} runsMeta={[]} draftsMeta={[]} onReload={()=>{}}/>);
+    `},bundle:true,write:false,outfile:'revoke.js',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles;
+  await page.addScriptTag({content:bundle.find(f=>f.path.endsWith('.js')).text});
+  const button=page.getByTestId('run.revoke');
+  await button.click();
+  await page.getByTestId('run.confirm').locator('[data-cancel]').click();
+  assert.ok((await status()).mergeAuthorization);
+  await button.click();
+  await page.getByTestId('run.approve').click();
+  await button.waitFor({state:'detached'});
+  assert.equal((await status()).mergeAuthorization,undefined);
+  await assert.rejects(revoke(input),/授权/);
+  assert.equal(fixture.mergedCount,0);
+  assert.deepEqual(errors,[]);
+});
+
+test('C43 standalone workflow proxy requires a pinned writable delivery project for withdrawal',async t=>{
+  const {workflowRoute}=require('../delivery/desktop/workflows.cjs');
+  const {once}=require('node:events');
+  const {createServer}=require('node:http');
+  async function serve(handler){
+    const server=createServer(handler).listen(0,'127.0.0.1');
+    await once(server,'listening');
+    t.after(()=>{server.closeAllConnections();server.close()});
+    return 'http://127.0.0.1:'+server.address().port;
+  }
+  let forwarded=0;
+  const base=await serve((req,res)=>{
+    forwarded++;
+    res.writeHead(200,{'Content-Type':'application/json'});
+    res.end(JSON.stringify({ok:true}));
+  });
+  const key='e'.repeat(64),project={id:'delivery',base,info:{profile:'delivery',workspaceKey:key}};
+  const cfg={id:project.id,readOnly:true};
+  const registry={registeredConfigs:()=>[cfg],resolve:async()=>project};
+  const origin=await serve((req,res)=>workflowRoute(req,res,registry,origin));
+  const revoke=(pin=key)=>fetch(origin+'/workflows/delivery/mcp',{
+    method:'POST',headers:{'Content-Type':'application/json',Origin:origin,...(pin&&{'X-UIForge-Project':pin})},
+    body:JSON.stringify({id:1,jsonrpc:'2.0',method:'tools/call',params:{name:'revoke_merge',arguments:{runId:'run',planHash:'a'.repeat(64)}}})
+  });
+  assert.equal((await revoke()).status,403);
+  cfg.readOnly=false;
+  assert.equal((await revoke('')).status,403);
+  assert.equal((await revoke('wrong')).status,409);
+  project.preview=true;
+  assert.equal((await revoke()).status,403);
+  project.preview=false;
+  assert.equal(forwarded,0);
+  assert.equal((await revoke()).status,200);
+  assert.equal(forwarded,1);
+});
