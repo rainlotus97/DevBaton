@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {createAcceptance}=require('../delivery/studio/acceptance.cjs');
-const {revisionFor}=require('../delivery/protocol.cjs');
+const {revisionFor,VERSION}=require('../delivery/protocol.cjs');
 function fixture(t){
  const state=fs.mkdtempSync(path.join(os.tmpdir(),'trial-'));
  t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
@@ -9,7 +9,7 @@ function fixture(t){
     caseExpectations:[{id:'C1',expected:'可选择'}],mergeResult:{sha:'d'.repeat(40)},pr:{number:86}};
  const env={project:'demo',runId:run.id,round:1,build:'441',pr:86,sourceSha:run.candidateSha,commit:run.mergeResult.sha,
    environment:'test',digest:'a'.repeat(64),verified:true,smoke:'通过',url:'http://127.0.0.1:10001/'};
- const machine={trial:false,returns:0,env,run};
+ const machine={trial:false,returns:0,env,run,state};
  const setup=()=>createAcceptance({state,repo:state,project:'demo',getRun:async()=>run,
    deployment:async()=>({...env,receipt:revisionFor(env)}),verifyTrial:async()=>machine.trial,
    rework:async()=>{machine.returns++;return {count:1,round:2,feedback:'已保留'}}});
@@ -85,4 +85,133 @@ test('localhost acceptance provider must confirm a completed exercise for the ob
  assert.equal((await call('accept.open',{runId:'r'},{...access,actor:'guest'})).trial,false);
  const done=await call('accept.confirm',trial,access);
  assert.equal(done.archive.build,'342');
+});
+
+function manyTasks(t){
+ const s=fixture(t);
+ const tasks=Array.from({length:19},(_,i)=>({id:'T'+String(i+1).padStart(2,'0'),title:i===10?'面板管理深浅视觉基准':'交付任务 '+(i+1)}));
+ Object.assign(s.run,{tasks,title:'项目工作台与交付验收',phase:'review',paused:true,hold:{message:'评审缺少回归记录'},
+   units:Object.fromEntries(tasks.map((task,i)=>[task.id,{state:i<17?'PASS':'RUNNING'}])),
+   caseExpectations:[{id:'C34',owner:'T11',check:'functional',expected:'确认后重新打开能看到基准图'}],
+   evidence:[{version:VERSION,check:'functional',status:'PASS',candidateSha:s.run.candidateSha,platform:'web',revision:s.run.revision,
+     cases:[{id:'C34',status:'PASS',trace:{sha256:'c'.repeat(64)}}]},{check:'review',status:'PASS',candidateSha:'e'.repeat(40)}],platform:'web'});
+ const options={state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run,
+   deployment:async()=>({...s.env,receipt:revisionFor(s.env)})};
+ return {...s,read:args=>createAcceptance(options)('accept.open',{runId:s.run.id,...args},{actor:'local',canRun:true})};
+}
+test('the readiness view lists current proof before task choice and never exposes stale passes',async t=>{
+ const s=manyTasks(t);
+ s.env.verified=false;s.env.status='未配置验收环境';
+ const before=fs.readdirSync(s.state);
+ const overview=await s.read();
+ assert.equal(overview.verified,false);
+ assert.equal(overview.tasks,undefined);
+ assert.equal(overview.status,'未配置验收环境');
+ assert.equal(overview.summary.total,19);
+ assert.equal(overview.summary.done,17);
+ assert.equal(overview.summary.blocker,s.run.hold.message);
+ assert.deepEqual(overview.summary.cases,[{id:'C34',expected:'确认后重新打开能看到基准图',status:'PASS'}]);
+ assert.equal(overview.summary.checks.find(c=>c.name==='review').status,'STALE');
+ assert.equal((await s.read({taskId:'T11'})).summary.title,'面板管理深浅视觉基准');
+ const evidence=s.run.evidence[0];
+ delete evidence.cases[0].trace;
+ const missingTrace=(await s.read()).summary;
+ assert.equal(missingTrace.checks.find(c=>c.name==='functional').status,'INVALID');
+ assert.equal(missingTrace.cases[0].status,'INVALID');
+ s.run.evidence.push(evidence);
+ assert.equal((await s.read()).summary.cases[0].status,'CONFLICT');
+ s.run.evidence.pop();evidence.cases[0].trace={sha256:'c'.repeat(64)};
+
+ assert.deepEqual(fs.readdirSync(s.state),before);
+ await assert.rejects(s.read({taskId:'T20'}),/未知任务/);
+ s.env.verified=true;s.env.status='已部署';
+ const prepared=await s.read();
+ assert.equal(prepared.tasks.length,19);
+ assert.equal(prepared.receipt,undefined);
+ assert.equal((await s.read({taskId:'T11'})).taskId,'T11');
+});
+
+test('an empty archive never presents a task list and a lone archive opens directly',async t=>{
+ const s=fixture(t);
+ s.run.units.T01={};
+ const read=()=>createAcceptance({state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run})('accept.archive',{runId:'run1'});
+ const absent=await read();
+ assert.equal(absent.status,'暂无归档');
+ assert.equal(absent.tasks,undefined);
+ const row=await s.call('open');
+ s.trial=true;
+ await s.call('confirm',await s.call('trial',row));
+ const result=await read();
+ assert.equal(result.taskId,'T02');
+ assert.equal(result.archive.build,'441');
+ assert.equal(result.tasks,undefined);
+});
+
+test('blocked acceptance stays compact and readable in both themes, task search opens only for a verified build', async t=>{
+ const s=manyTasks(t);
+ s.env.status='未配置验收环境';s.env.verified=false;
+ const {launchBrowser}=require('../packages/verifier/playwright-collector');
+ const browser=await launchBrowser(require('playwright-core').chromium);
+ t.after(()=>browser.close());
+ const assets=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:path.resolve(__dirname,'..'),contents:`
+   import React from 'react';import {createRoot} from 'react-dom/client';
+   import {EnvironmentAcceptance} from './web/src/components/EnvironmentAcceptance';
+   import './web/src/styles/tokens.css';
+   const root=createRoot(document.getElementById('app'));
+   window.display=()=>root.render(<EnvironmentAcceptance projectId="demo" runId="run1" close={()=>root.render(null)}/>);
+   display();`},write:false,bundle:true,outfile:'preview.js',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles;
+ const page=await browser.newPage({viewport:{width:1280,height:720}});
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const calls=[];
+ await page.route('**/*',async route=>{
+   const req=route.request();
+   if(req.url()==='http://localhost/studio/project'){
+     const {args,action}=req.postDataJSON();
+     calls.push([action,args.taskId]);
+     return route.fulfill({json:await s.read(args)});
+   }
+   if(req.url()==='http://localhost/'){
+     return route.fulfill({contentType:'text/html;charset=UTF-8',body:'<!doctype html><html lang="zh"><style>body{margin:0;background:#172236}header{height:38px}#deck{padding:40px;color:white;font:22px system-ui}</style><body><header>DevBaton</header><div id="deck">交付看板</div><div id="app"></div></body></html>'});
+   }
+   return route.abort();
+ });
+ page.setDefaultTimeout(12000);
+ const node=id=>page.getByTestId(id);
+ for(const [theme,width,height] of [['light',1280,720],['dark',1040,620]]){
+   await page.setViewportSize({width,height});
+   await page.goto('http://localhost/');
+   await page.evaluate(key=>localStorage.setItem('devbaton.factory.theme',key),theme);
+   for(const file of assets)if(file.path.endsWith('.css'))await page.addStyleTag({content:file.text});
+   await page.addScriptTag({content:assets.find(a=>a.path.endsWith('.js')).text});
+   await node('accept.overview').waitFor();
+   await page.getByText('评审缺少回归记录',{exact:false}).first().waitFor();
+   assert.match(await node('accept.progress').textContent(),/17\s*\/\s*19/);
+   assert.equal(await page.locator('iframe').count(),0);
+   assert.equal(await page.locator('.ea-root').getAttribute('data-appearance'),theme);
+   assert.equal(await page.locator('header').isVisible(),true);
+   assert.equal(await node('accept.taskFilter').count(),0);
+   assert.equal(await node('accept.confirm').count(),0);
+   assert.equal(await page.getByText('已过期',{exact:true}).count(),1);
+   await node('accept.cases').click();
+   await page.getByText('确认后重新打开能看到基准图').waitFor();
+   const size=await node('accept.overview').boundingBox();
+   assert.ok(size.height<height-35&&size.width<width-80,JSON.stringify(size));
+   assert.equal(await page.evaluate(()=>document.body.scrollHeight>innerHeight),false);
+   await page.keyboard.press('Escape');
+   await node('accept.overview').waitFor({state:'detached'});
+ }
+ assert.ok(calls.every(([action,id])=>action==='accept.open'&&!id));
+ s.env.verified=true;s.env.status='已部署';
+ await page.evaluate(()=>window.display());
+ await node('accept.taskFilter').fill('深浅');
+ assert.equal(await page.getByText('面板管理深浅视觉基准').count(),1);
+ await page.getByText('面板管理深浅视觉基准').click();
+ await node('trial.frame').waitFor();
+ assert.equal(await page.locator('header').isVisible(),false);
+ await node('accept.evidence').click();
+ await page.getByText('确认后重新打开能看到基准图',{exact:false}).waitFor();
+ await node('accept.trial').click();
+ assert.equal(await node('accept.confirm').isDisabled(),true);
+ assert.deepEqual(calls.at(-1),['accept.open','T11']);
+ assert.deepEqual(errors,[]);
 });

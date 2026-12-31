@@ -14,7 +14,13 @@ type Archive={
   checks?:{check:string;status:string;summary?:string}[];
   history?:{receipt:string;build:string;feedback?:string}[];
 };
+type Overview={
+  title?:string;phase?:string;paused?:boolean;done:number;total:number;preview?:boolean;candidate?:string;
+  pr?:number;merged?:boolean;blocker?:string;
+  checks:{name:string;status:string}[];cases:{id:string;expected:string;status:string}[];caseCount:number;
+};
 type Result={
+  summary?:Overview;
   runId?:string; taskId?:string; tasks?:{id:string;title:string}[];
   verified:boolean; build?:string; receipt?:string; version?:number; url?:string; round?:number;
   status:string; trial?:boolean; previous?:string; error?:string;
@@ -28,6 +34,8 @@ const icons={
   tick:'m5 12 4 4 10-10',open:'M14 4h6v6m0-6L10 14M11 5H4v15h15v-7',
   proof:'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7m-7 4h5',
   screen:'M3 4h18v13H3z M12 17v3m-4 0h8',next:'m9 6 6 6-6 6',
+  copy:'M9 9h11v11H9z M5 15H3V3h12v2',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6',
   retry:'M20 10a8 8 0 1 0-1 7M20 4v6h-6'
 };
 function Glyph({name}:{name:keyof typeof icons}){
@@ -72,11 +80,133 @@ function EvidencePane({result:r}:{result:Result}){
       {item?.trialAt&&<><dt>体验时间</dt><dd>{new Date(item.trialAt).toLocaleString()}</dd></>}
       {item?.planHash&&<><dt>计划指纹</dt><dd><code>{item.planHash}</code></dd></>}
     </dl>
+    {!item&&!!r.summary?.checks.length&&<><h3>检查结果</h3>{r.summary.checks.map(check=><p key={check.name}><b>
+      {checkTitles[check.name]||check.name}</b> {states[check.status]||'未验证'}</p>)}</>}
+    {!item&&!!r.summary?.cases.length&&<><h3>验收用例</h3>{r.summary.cases.map(c=><p key={c.id}><b>
+      {c.id} · {states[c.status]||'未验证'}</b> {c.expected}</p>)}</>}
     {!!item?.checks?.length&&<><h3>检查结果</h3>{item.checks.map((check,i)=><p key={i}><b>{check.check} · {check.status}</b> {check.summary}</p>)}</>}
     {!!item?.cases?.length&&<><h3>验收用例</h3>{item.cases.map((c,i)=><p key={i}><b>{c.id} {c.status}</b> {c.expected}</p>)}</>}
     {!!item?.history?.length&&<><h3>各轮记录</h3>{item.history.map((record,i)=><p key={i}>
       <b>第 {i+1} 轮 · 构建 {record.build}</b> {record.feedback}
     </p>)}</>}
+  </div>;
+}
+
+const states:Record<string,string>={PASS:'通过',FAIL:'未通过',STALE:'已过期',NOT_RUN:'未执行',
+  INVALID:'证据不完整',NOT_APPLICABLE:'不适用',BLOCK:'已阻塞',CONFLICT:'有冲突',PENDING:'等待中',REVIEW:'待复核'};
+const checkTitles:Record<string,string>={build:'构建',standards:'项目规范',performance:'性能',memory:'内存',api:'接口契约',functional:'功能测试',qa:'独立测试',review:'代码评审',visual:'视觉对比',night:'深色对比',quality:'代码质量'};
+function readiness(status:string,s?:Overview){
+  if(s?.preview)return {title:'当前是隔离预览',hint:'可以查看任务和已有证据。要体验真实构建，请切换到已部署的项目。'};
+  if(status==='暂无归档')return {title:status,hint:'这个任务还没有已确认的体验记录。完成构建体验后可以在这里查看归档。'};
+  if(status==='版本不符'||status.includes('冲突'))return {title:'构建版本已变化',hint:'请重新核对当前部署和合入提交。旧页面中的操作不会写入新构建。'};
+  if(s?.blocker)return {title:s.paused?'交付已暂停':'等待处理',hint:s.blocker};
+  if(s?.total&&s.done<s.total)return {title:'开发任务还在进行',hint:'完成剩余任务并通过检查后才能合入。可以先核对本轮验收用例。'};
+  if(s&&!s.merged){
+    if(s.phase==='review')return {title:'等待代码评审',hint:'评审仍在进行。通过仓库检查并完成合入后，才能核对部署。'};
+    if(s.phase==='test')return {title:'正在验证候选版本',hint:'完成测试后将进入独立评审。当前可查看已收到的检查记录。'};
+    if(!s.candidate)return {title:'等待候选提交',hint:'完成开发后提交候选版本，以便验证此次改动。'};
+    return {title:s.pr?'等待 PR 合入':'等待发布',hint:s.pr?'核对仓库审批和持续集成结果，合入后再验证部署。':'需要可追溯的合入记录。请核对这次交付的发布方式与授权。'};
+  }
+  if(status==='未配置验收环境')return {title:'需要接入验收环境',hint:'在项目配置中添加验收环境地址，让工作台核对部署版本、构建产物和运行状态。'};
+  if(status==='冒烟失败')return {title:'运行检查未通过',hint:'请检查验收服务的健康状态，恢复后再核对当前构建。'};
+  return {title:status,hint:'请检查验收服务是否在线，并确认部署的是当前合入版本。'};
+}
+
+type PendingProps={
+  projectId:string;runId:string;status:string;result?:Result;error:string;busy:boolean;
+  close:()=>void;refresh:()=>void;choose:(task:{id:string;title:string})=>void;
+};
+function Pending({projectId,runId,status,result,error,busy,close,refresh,choose}:PendingProps){
+  const [cases,showCases]=useState(false);
+  const [query,filter]=useState('');
+  const [copyState,setCopy]=useState('');
+  const s=result?.summary;
+  const pick=!!result?.tasks?.length;
+  const tasks=result?.tasks?.filter(t=>(t.id+' '+t.title).toLowerCase().includes(query.trim().toLowerCase()));
+  const archived=status==='选择归档';
+  const waiting=busy&&!result;
+  const unconfigured=status==='未配置验收环境'&&!s?.preview;
+  const environment=s?.preview?'隔离预览':unconfigured?'未配置':archived?'查看归档':s?.merged?status:'等待部署';
+  const {title,hint}=error?{title:status,hint:error}:readiness(status,s);
+  const details=s?.checks||[];
+  const applicable=details.filter(c=>c.status!=='NOT_APPLICABLE');
+  const passed=details.filter(c=>c.status==='PASS').length;
+  const items=cases?s?.cases||[]:details;
+  const checkLabel=applicable.length?passed+' / '+applicable.length+' 通过':details.length?'不适用':'等待结果';
+  const tasksDone=!!s?.total&&s.done===s.total;
+  const stages=[
+    {label:'开发任务',done:tasksDone,value:s?.total?s.done+' / '+s.total:'等待任务'},
+    {label:'验证与评审',done:!!details.length&&passed===applicable.length,value:checkLabel},
+    {label:'合入',done:s?.merged,value:s?.pr?'PR #'+s.pr+(s.merged?' · 已合入':''):'暂无记录'},
+    {label:'验收环境',done:pick&&!archived,value:pick&&result?.build?'构建 '+result.build:environment}
+  ];
+  const current=!s||pick?-1:s.merged?3:stages.findIndex(stage=>!stage.done);
+  const copy=async()=>{
+    const text=[projectId+' · '+(s?.title||runId),runId,s?.candidate,s?.pr&&'PR #'+s.pr,hint,
+      unconfigured&&'acceptanceEnvironment · 本机 HTTP 服务（127.0.0.1） · /manifest、/artifact、/health、/trial',
+      ...details.map(c=>(checkTitles[c.name]||c.name)+' · '+(states[c.status]||c.status))].filter(Boolean).join('\n');
+    try{await navigator.clipboard.writeText(text);setCopy('已复制')}
+    catch{setCopy('复制失败')}
+  };
+  return <div className="ea-overview" data-testid="accept.overview" aria-busy={busy}>
+    <div className="ea-overview-head">
+      <span><Glyph name="screen"/>最终验收</span>
+      <span className="ea-project">{projectId}</span>
+      <span className="ea-space"/>
+      <button className="ea-icon" type="button" data-testid="accept.exit" aria-label="退出验收" onClick={close}><Glyph name="exit"/></button>
+    </div>
+    {waiting?<div className="ea-wait" role="status"><Glyph name="retry"/>正在核对本轮交付</div>:<>
+      <div className="ea-overview-body">
+        <div className="ea-flow">
+          <h2 title={s?.title}>{s?.title||'交付进度'}</h2>
+          {s?.candidate&&<code title={s.candidate}>{s.candidate.slice(0,10)}</code>}
+          <ol>{stages.map((stage,i)=><li key={stage.label} data-state={stage.done?'done':i===current?'current':'waiting'}>
+            <i>{stage.done?<Glyph name="tick"/>:i+1}</i>
+            <span>{stage.label}</span><small data-testid={i===0?'accept.progress':undefined}>{stage.value}</small>
+          </li>)}</ol>
+        </div>
+        <div className="ea-decision">
+          {pick?<><h3>{archived?'查看任务归档':'这次体验对应哪项任务？'}</h3>
+            {!archived&&<p>反馈会回到所选任务的原开发会话。</p>}
+            <label className="ea-search"><Glyph name="search"/><input data-testid="accept.taskFilter" aria-label="搜索任务"
+              value={query} onChange={e=>filter(e.target.value)} placeholder="任务名称或编号"/></label>
+            <div className="ea-results">
+              {tasks?.map(t=><button type="button" key={t.id} disabled={busy} onClick={()=>choose(t)}>
+                <code>{t.id}</code><span>{t.title}</span><Glyph name="next"/></button>)}
+              {!tasks?.length&&<p>未找到匹配的任务</p>}
+            </div>
+          </>:<>
+            <h3>{title}</h3>
+            <p className="ea-hint">{hint}</p>
+            {unconfigured&&title!=='需要接入验收环境'&&<p>要体验合入后的版本，请在项目配置中接入本地验收服务。</p>}
+            {unconfigured&&s?.merged&&<p className="ea-config"><code>acceptanceEnvironment</code> · 本机 HTTP 服务</p>}
+            {s&&<><div className="ea-sections" role="group" aria-label="查看本轮证据">
+              <button type="button" aria-pressed={!cases} onClick={()=>showCases(false)}>检查记录 <small>{details.length}</small></button>
+              <button type="button" data-testid="accept.cases" aria-pressed={cases} onClick={()=>showCases(true)}>验收用例 <small>{s.caseCount}</small></button>
+            </div>
+            <div className="ea-results" tabIndex={0}>
+              {items.map(item=>{
+                const isCase='id' in item;
+                return <div key={isCase?item.id:item.name}>
+                  {isCase&&<code>{item.id}</code>}
+                  <span>{isCase?item.expected:checkTitles[item.name]||item.name}</span>
+                  <b data-state={item.status}>{states[item.status]||'未验证'}</b>
+                </div>;
+              })}
+              {cases&&s.caseCount>items.length&&<p>显示前 {items.length} 条用例</p>}
+              {!items.length&&<p>{cases?'这项交付还没有关联的验收用例。':'尚未收到本轮检查结果。'}</p>}
+            </div></>}
+          </>}
+        </div>
+      </div>
+      <div className="ea-overview-foot">
+        <span data-testid="accept.status" className="ea-status" role="status"><i/>{s?.preview?'隔离预览':status}</span>
+        <span className="ea-space"/>
+        {!pick&&<button type="button" onClick={copy}><Glyph name="copy"/>{copyState||'复制核对信息'}</button>}
+        <button type="button" className="ea-primary" disabled={busy} onClick={()=>{setCopy('');refresh()}}>
+          <Glyph name="retry"/>{busy?'核对中':'重新核对'}</button>
+      </div>
+    </>}
   </div>;
 }
 
@@ -106,6 +236,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
   const status=conflict||result?.status||(error?'读取失败':'正在核对环境');
   const eligible=!!ready&&!decided&&!conflict&&['待体验','已体验'].includes(status);
   const trial=eligible&&result?.trial===true&&status==='已体验';
+  const immersive=!!(eligible||decided);
   const transfer=action==='confirm'||action==='return';
   const canExit=!transfer;
   const repairCount=result?.repair?.count??0;
@@ -141,7 +272,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
         (next.archive&&next.build&&String(next.archive.build)!==String(next.build)))throw Error('版本冲突');
       // A confirmed trial may refresh the service version without changing the
       // deployment. Keep the same iframe and its component state in that case.
-      setResult(!read&&next.verified&&next.receipt===result?.receipt?{...next,url:result?.url}:next);
+      setResult(!read&&next.verified&&next.receipt===result?.receipt?{...next,url:result?.url,summary:result?.summary}:next);
       if(kind!=='trial'){
         write(false);edit('');
         inspect(!!next.archive||kind==='archive');
@@ -149,6 +280,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
     }catch(err){
       if(nonce!==active.current)return;
       const message=err instanceof Error?err.message:'暂时无法读取验收环境';
+      if(read)setResult(undefined);
       setError(message);
       if(/决定冲突|版本冲突/.test(message))write(false);
     }finally{
@@ -168,7 +300,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
       others.forEach((node,i)=>node.inert=restore[i]);
       previous?.focus({preventScroll:true});
     };
-  },[]);
+  },[immersive]);
   useEffect(()=>{
     void request(archive?'archive':'open');
     return ()=>{active.current++;inFlight.current=false};
@@ -188,15 +320,18 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
       if(e.isComposing||e.defaultPrevented||e.key!=='Escape')return;
       e.preventDefault();
       if(writing)write(false);
-      else if(evidence&&!decided)inspect(false);
+      else if(immersive&&evidence&&!decided)inspect(false);
       else dismiss();
     };
     window.addEventListener('keydown',key);
     return ()=>window.removeEventListener('keydown',key);
   });
 
-  const title=choice?.title||result?.taskId||taskId||projectId;
-  return createPortal(<div ref={area} className="ea-root" role="dialog" aria-modal="true" aria-label="最终验收" tabIndex={-1} data-appearance={theme}>
+  const title=result?.summary?.title||choice?.title||result?.taskId||taskId||projectId;
+  return createPortal(<div ref={area} className="ea-root" role="dialog" aria-modal="true" aria-label="最终验收" tabIndex={-1} data-appearance={theme} data-immersive={immersive}>
+    {!immersive?<Pending projectId={projectId} runId={runId} result={result} status={status} error={error}
+      busy={!!action||(!result&&!error)} close={dismiss} refresh={()=>void request(archive?'archive':'open')}
+      choose={task=>{setChoice(task);void request(archive?'archive':'open',task.id)}}/>:<>
     <div className="ea-heading">
       <div className="ea-context">
         <button type="button" className="ea-icon" data-testid="accept.exit" aria-label="退出验收" onClick={dismiss} disabled={!canExit}><Glyph name="exit"/></button>
@@ -215,12 +350,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
     </div>
     {result?.previous&&<div className="ea-feedback"><b>上轮反馈</b><span data-testid="accept.previous" title={result.previous}>{result.previous}</span></div>}
     <div className="ea-body">
-      {result?.tasks?.length?<div className="ea-pick">
-        <h3>选择要验收的任务</h3>
-        {result.tasks.map(t=><button type="button" key={t.id} disabled={!!action} onClick={()=>{setChoice(t);void request(archive?'archive':'open',t.id)}}>
-          <code>{t.id}</code><span>{t.title}</span><Glyph name="next"/>
-        </button>)}
-      </div>:decided&&result?.archive?<EvidencePane result={result}/>:result?.status==='已打回'?<div className="ea-message">
+      {decided&&result?.archive?<EvidencePane result={result}/>:result?.status==='已打回'?<div className="ea-message">
         <Glyph name="back"/><h3>已打回原任务</h3>
         <p data-testid="repair.feedback">{result.repair?.feedback}</p>
         {result.repair?.owner&&<small>负责人 {result.repair.owner}　·　第 {result.repair.round} 轮</small>}
@@ -260,6 +390,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
           <button type="button" className="ea-primary" data-testid="accept.confirm" disabled={!trial||!!action} onClick={()=>request('confirm')}><Glyph name="tick"/>确认归档</button>
         </>}
     </div>
+    </>}
   </div>,document.body);
 }
 export default EnvironmentAcceptance;
