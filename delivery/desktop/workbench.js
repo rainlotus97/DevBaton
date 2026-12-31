@@ -191,7 +191,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('boardPlan').hidden = !standalone;
     $('boardPlan').onclick = () => { $('projectBoard').close(); go('plan', project.id); };
     $('boardRuns').hidden = project.profile === 'inbox';
-    if (!$('boardRuns').hidden) $('boardRuns').href = '/?view=plan&projectId=' + encodeURIComponent(project.id);
+    if (!$('boardRuns').hidden) $('boardRuns').href = '/?view=factory&projectId=' + encodeURIComponent(project.id);
     else $('boardRuns').removeAttribute('href');
 
     if (!$('projectBoard').open) $('projectBoard').showModal();
@@ -367,7 +367,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     invalidate:id=>wf.clearCache(id),
     board,
     deepLink() {
-      if(initial.get('setup')==='1'&&!$('setupOpen').hidden)$('setupOpen').click();
+      if(initial.get('setup')==='1'&&new URLSearchParams(location.search).get('view')!=='factory'&&!$('setupOpen').hidden)$('setupOpen').click();
       if (initial.get('view') === 'new-project') pages.create();
       if (initial.get('view') === 'storage' && !$('storageOpen').hidden) $('storageOpen').click();
       if (initial.get('view') === 'help') $('helpEntry').click();

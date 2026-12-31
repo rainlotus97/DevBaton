@@ -16,13 +16,17 @@ function dashboard(file, fallback, registryFile = require('./service.cjs').activ
 function workspacePath(id, params=new URLSearchParams()){
   const dest=new URLSearchParams();
   const view=params.get('view');
-  const modes={tests:'tests',test:'tests',testui:'testui',history:'archive',archive:'archive',assets:'assets',requirements:'plan',workbench:'assets',tasks:'plan',plan:'plan'};
-  dest.set('view', Object.hasOwn(modes,view)?modes[view]:'home');
+  const modes={tests:'tests',test:'tests',testui:'testui',assets:'assets',workbench:'assets'};
+  dest.set('view', Object.hasOwn(modes,view)?modes[view]:'factory');
   dest.set('projectId',id);
+  if(['history','archive'].includes(view))dest.set('history','1');
   for(const name of ['run','draft','brief']){
     const value=params.get(name)||params.get(name+'Id');
     if(value && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(value)){
-      dest.set('view','plan');dest.set(name,value);break;
+      dest.set('view','factory');dest.set(name,value);
+      const accept=params.get('accept');
+      if(name==='run'&&accept&&/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(accept))dest.set('accept',accept);
+      break;
     }
   }
   for(const key of ['bundleId','itemId'])if(params.has(key)){

@@ -50,13 +50,13 @@ async function workspace(t,profile='local'){
 
 test('DevBaton unbound commands accept bare and dashed variants without creating a project',async t=>{
   const {open,base,calls}=await workspace(t,'unbound');
-  for(const [command,suffix] of Object.entries({full:'/?view=home',plan:'/?view=plan',assets:'/?view=assets',help:'/?view=help',test:'/?view=tests',testui:'/?view=testui',demo:'/demo/'})){
+  for(const [command,suffix] of Object.entries({full:'/?view=projects',plan:'/?view=projects',assets:'/?view=assets',help:'/?view=help',test:'/?view=tests',testui:'/?view=testui',demo:'/demo/'})){
     for(const prefix of ['', '-', '--']){
       if(command==='help'&&prefix==='--')continue;
       assert.deepEqual(await open(prefix+command),{url:base+suffix,print:true});
     }
   }
-  assert.equal((await open('--print','-full')).url,base+'/?view=home');
+  assert.equal((await open('--print','-full')).url,base+'/?view=projects');
   for(const option of ['--help','-h']){
     const {help}=await destination([option],'invalid');
     assert.match(help,/Delivery workspace/);
@@ -75,8 +75,9 @@ test('focused commands preserve the private handoff and filter values independen
   const {open,base,calls}=await workspace(t);
   for(const args of [[],['panel'],['task'],['--task']]){
     const url=new URL((await open(...args)).url);
-    assert.equal(url.searchParams.get('mode'),'task');
-    assert.match(url.hash,/^#selection=[a-f0-9]{32}$/);
+    assert.equal(url.searchParams.get('view'),'factory');
+    assert.equal(url.searchParams.get('compose'),args[0]?.endsWith('task')?'task':null);
+    assert.equal(url.hash,'');
   }
   for(const args of [['--collection','Notes'],['panel','--link',base+'/?collection=Notes']]){
     const url=new URL((await open(...args)).url);
@@ -89,22 +90,22 @@ test('focused commands preserve the private handoff and filter values independen
     assert.equal(url.searchParams.get('mode'),command);
     assert.match(url.hash,/^#selection=[a-f0-9]{32}$/);
   }
-  const history=new URL((await open('-tasks')).url);
-  assert.equal(history.searchParams.get('view'),'tasks');
+  assert.equal((await open('-tasks')).url,base+'/?view=factory&projectId=notes');
+  const history=new URL((await open('panel','--collection','Notes')).url);
   assert.match(history.hash,/^#selection=[a-f0-9]{32}$/);
   assert.deepEqual(await open('-read','--selection',history.hash.split('=')[1]),{handoff:{pending:true}});
   await assert.rejects(open('read','--selection','invalid'));
   await assert.rejects(open('panel','--selection',history.hash.split('=')[1]));
   const before=calls.length;
-  for(const [command,view] of Object.entries({test:'tests',plan:'plan',factory:'factory',assets:'assets',full:'home',testui:'testui'})){
+  for(const [command,view] of Object.entries({test:'tests',plan:'factory',factory:'factory',assets:'assets',full:'factory',testui:'testui'})){
     assert.equal((await open('-'+command)).url,base+'/?view='+view+'&projectId=notes');
   }
   assert.equal(calls.length,before);
   for(const command of ['review','pr','status']){
     const result=await open('--'+command);
-    assert.equal(result.url,base+'/?view=home&projectId=notes#'+command);
+    assert.equal(result.url,base+'/?view=factory&projectId=notes'+(command==='status'?'&history=1':''));
   }
-  assert.equal((await open('-workflow','other')).url,base+'/?view=home&projectId=other');
+  assert.equal((await open('-workflow','other')).url,base+'/?view=factory&projectId=other');
   assert.ok(calls.every(c=>c==='list_runs'));
 });
 

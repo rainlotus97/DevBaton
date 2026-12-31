@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import type {BriefDetail,CheckEvidence,DraftDoc,RunDetail,TaskRecord} from '../types';
-import type {FactoryItem} from '../lib/factory';
+import {holdText,type FactoryItem} from '../lib/factory';
 import {bi,formatDate,labelUnitState} from '../lib/i18n';
 import {currentChecks,mergeState,verdict} from '../lib/mergeChecks';
 
@@ -164,7 +164,7 @@ export function FactoryTrace({card,data,retry,panels,children}:{
   const id=card.unitId||card.id;
   const version=run?.draftVersion??card.version;
   const updated=run?.updatedAt||card.updatedAt;
-  const issue=run?.hold?.message||run?.digest?.blockers?.[0]||run?.reason||data?.brief?.error;
+  const issue=run?.reason||run?.hold||run?.digest?.blockers?.length?holdText(run):data?.brief?.error;
   const tabs=[
     {id:'timeline',title:bi('执行轨迹','Activity')},
     {id:'tests',title:bi('测试与 TDD','Tests & TDD'),badge:gate&&verdict(gate.tdd),state:gate?.tdd.status},

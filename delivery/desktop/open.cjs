@@ -73,17 +73,22 @@ async function destination(argv,base=origin){
   }
   let url=new URL('/',base);
   if(views.includes(page))url.searchParams.set('view',page==='test'?'tests':page);
-  if(['full','assets','plan','test','testui','factory'].includes(page)){
+  if(['full','assets','plan','test','testui','factory','settings'].includes(page)){
     const {projectId}=await online('open_workspace',{directory,lookupOnly:true},endpoint);
-    if(page==='full')url.searchParams.set('view','home');
+    if(['full','plan','factory','settings'].includes(page)){
+      url.searchParams.set('view',projectId?'factory':'projects');
+    }
     if(projectId){
       url.searchParams.set('projectId',projectId);
     }
   }
   if(page==='demo')url.pathname='/demo/';
   if(page==='settings'){
-    url.searchParams.set('settings','bindings');
-    url.searchParams.set('directory',directory);
+    if(url.searchParams.has('projectId'))url.searchParams.set('settings','appearance');
+    else{
+      url.searchParams.set('settings','bindings');
+      url.searchParams.set('directory',directory);
+    }
   }
   if(page==='workflow'&&alias){
     url=new URL(require('./endpoint.cjs').workspacePath(alias),base);
@@ -94,16 +99,25 @@ async function destination(argv,base=origin){
     if(modes.includes(page)&&page!=='task')args.mode=page;
     if(!focused)args.existingOnly=true;
     const panel=await online('open_workspace',args,endpoint);
-    const delivery=(page==='workflow'||tab)&&panel.workflowUrl;
+    const boardEntry=!values.link&&!values.collection&&['tasks','task','panel','brief'].includes(page);
+    const delivery=(page==='workflow'||tab||boardEntry)&&panel.workflowUrl;
     const target=delivery?panel.workflowUrl:panel.url;
     requireThat(target,delivery?'No online workflow bound to this directory. Open the full workspace or settings.':'Restart DevBaton with npm run desktop');
     url=new URL(target);
     requireThat(url.origin===base,'Unexpected DevBaton origin');
+    if(boardEntry&&delivery){
+      url.searchParams.set('view','factory');
+      if(page==='task'||page==='brief')url.searchParams.set('compose',page);
+      return {url:url.href,print:!!values.print};
+    }
     // Older bridges may only understand the original typed task modes.
     if(page==='task'||page==='panel'&&!values.link&&!values.collection)url.searchParams.set('mode','task');
     if(page==='workflow'&&!delivery)url.searchParams.set('view','delivery');
-    // Legacy review, PR and status fragments belong to the delivery tabs.
-    if(tab&&delivery){url.searchParams.set('view','home');url.hash=page;}
+    // Status goes to history. Review and PR cards live on the delivery board.
+    if(tab&&delivery){
+      url.searchParams.set('view','factory');
+      if(page==='status')url.searchParams.set('history','1');
+    }
     if(page==='tasks'||tab&&!delivery)url.searchParams.set('view','tasks');
   }
   return {url:url.href,print:!!values.print};

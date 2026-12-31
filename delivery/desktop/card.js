@@ -34,7 +34,7 @@ const limit=18;
 const selectedDesigns=()=>[...current.picks.values()].filter(row=>row.kind==='design');
 $('capture').textContent='收集 SVG · '+captureKey;
 $('capture').title='复制 SVG，用 '+captureKey+' 打开扩展，'+(mac?'⌘ V 粘贴，⌘ Enter 发送':'Ctrl + V 粘贴，Ctrl + Enter 发送');
-function report(err){$('status').textContent=err?.message||err||'';}
+function report(err){if(err)delete document.documentElement.dataset.starting;$('status').textContent=err?.message||err||'';}
 function lock(value){
   $('switchBound').disabled=value;
   busy=$('project').disabled=$('refresh').disabled=$('board').inert=$('startMode').inert=value;
@@ -43,6 +43,25 @@ function lock(value){
     queuedLaunch=undefined;
     setup(next);
   }
+}
+const boardProject=p=>p?.online&&p.boundWorkspace&&!p.preview&&p.profile!=='inbox';
+// Resolve the desktop destination before mounting any view. Paired handoffs,
+// asset collections and explicit setup flows keep their own scoped screens.
+function resolveBoard(project){
+  if(!boardProject(project))return;
+  const url=new URL(location.href),q=url.searchParams;
+  if(q.has('collection')||q.get('settings')==='bindings'||q.get('setup')==='release'||
+    (q.has('projectId')&&q.get('projectId')!==project.id)||
+    (q.has('mode')&&!['task','brief'].includes(q.get('mode')))||
+    (q.has('view')&&!['home','factory','plan','delivery','tasks','requirements','archive','history'].includes(q.get('view')))||
+    (url.hash&&!['#tasks','#requirements','#review','#pr','#status'].includes(url.hash)))return;
+  if(url.hash==='#status'||['archive','history'].includes(q.get('view')))q.set('history','1');
+  if(q.has('mode'))q.set('compose',q.get('mode'));
+  q.delete('mode');q.delete('setup');
+  q.set('view','factory');q.set('projectId',project.id);url.hash='';
+  if(url.href!==location.href)history.replaceState(history.state,'',url);
+  mode=undefined;view='plan';
+  try{localStorage.setItem('devbaton.lastProject',project.id)}catch{}
 }
 function route(){
   if(!standalone)return '';
@@ -76,6 +95,7 @@ function forget(id){
 }
 function go(screen,id=recentProject,record=true){
   if(busy||!standalone)return;
+  if(record&&boardProject(allProjects.find(p=>p.id===id))&&['home','plan'].includes(screen))screen='factory';
   view=screen==='factory'?'plan':['home','plan','tests','assets','archive'].includes(screen)?screen:'';
   mode=validMode(screen);
   projects=allProjects.filter(p=>!p.example||p.id===id);
@@ -146,8 +166,10 @@ function navigation(projectId){
   const allowDesk=canWorkbench(selected);
   if(!allowDesk&&mode==='workbench')mode=undefined;
   if(full){
-    desk.directory(view,selected);
     const screen=new URLSearchParams(location.search).get('view');
+    document.body.classList.toggle('studio-board',screen==='factory'&&!!selected?.online);
+    delete document.documentElement.dataset.starting;
+    desk.directory(view,selected);
     mountWorkspace(selected?.online&&selected.profile!=='inbox'?selected.id:undefined,screen==='factory'?screen:view);
   }
   document.body.classList.toggle('assetsView',view==='assets');
@@ -229,6 +251,7 @@ function selectProject(projectId,collection){
   report();
   current=null;
   if(standalone){
+    resolveBoard(projects.find(p=>p.id===projectId));
     recentProject=projectId;
     $('welcome').hidden=true;
     if(view==='home'||deliveryView()||!projects.find(p=>p.id===projectId)?.online){
@@ -392,7 +415,7 @@ function setup(data){
     $('expand').onclick=e=>{if(!app)return;e.preventDefault();void openExternal($('expand').href,$('status'));};
   }else if(focused&&active){
     $('expand').textContent='完整工作台 ↗';
-    $('expand').href='/?view=home&projectId='+encodeURIComponent(active.id);
+    $('expand').href='/?view=factory&projectId='+encodeURIComponent(active.id);
     $('expand').onclick=null;
   }
   $('currentProject').hidden=!focused;
@@ -403,14 +426,10 @@ function setup(data){
   const online=options.filter(o=>!o.disabled);
   if(standalone){
     const desired=requested||recentProject||projects.find(p=>p.preview&&p.defaultPreview)?.id;
-    const real=projects.filter(p=>!p.example);
-    const auto=!location.search&&real.length===1&&real[0].online&&real[0].profile!=='inbox'?real[0]:null;
-    const choice=projects.find(p=>p.id===desired)||(!desired?auto:null);
-    if(choice?.boundWorkspace&&choice.online&&!choice.preview&&choice.profile!=='inbox'&&!initial.has('view')&&!initial.has('mode')&&
-      !initial.has('collection')&&!location.hash&&(!requested||requested===choice.id)&&location.search===(''+(initial.size?'?'+initial:''))){
-      history.replaceState(null,'','/?'+new URLSearchParams({view:'factory',projectId:choice.id}));
-      view='plan';
-    }
+    const candidates=projects.filter(p=>!p.example&&boardProject(p));
+    const last=(()=>{try{return localStorage.getItem('devbaton.lastProject')}catch{return null}})();
+    const auto=candidates.length===1?candidates[0]:candidates.find(p=>p.id===last);
+    const choice=projects.find(p=>p.id===desired)||(!desired&&initial.get('view')!=='projects'?auto:null);
     selectProject(choice?.id||'',requested&&requested===choice?.id?initial.get('collection')||'':undefined);
     return;
   }
@@ -1040,6 +1059,7 @@ async function init(){
     $('workspaceNav').hidden=false;
     enableBindings($,element,initial,mac);
   }
+  if(!standalone)delete document.documentElement.dataset.starting;
   if(pairedKey!==null&&!paired){
     $('welcomeText').textContent='交接链接无效，请从当前对话重新打开。';
     $('refresh').disabled=true;
@@ -1072,8 +1092,8 @@ async function init(){
     theme(app.getHostContext());
   }
   if(!loaded&&!launchSeq)await $('refresh').onclick();
-  if(!embedded&&initial?.get('view')==='tasks'&&current)openTasks(current.projectId);
-  if(!embedded&&initial?.get('view')==='delivery'&&current)
+  if(!embedded&&view!=='plan'&&initial?.get('view')==='tasks'&&current)openTasks(current.projectId);
+  if(!embedded&&view!=='plan'&&initial?.get('view')==='delivery'&&current)
     desk.board(projects.find(p=>p.id===current.projectId));
   if(standalone)desk.deepLink();
 }

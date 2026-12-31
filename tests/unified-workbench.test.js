@@ -101,11 +101,12 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
 
-  // Bare origin URL directly opens the single connected project in native unified workbench (no nested iframe, stable left rail)
+  // Exercise the standalone, unbound compatibility views. Bound startup is covered in desktop-workflows.
   const origin = 'http://127.0.0.1:' + desk.address().port;
-  await page.goto(origin + '/');
+  const unboundHome=origin+'/?view=home&projectId=devbaton';
+  await page.goto(unboundHome);
   await page.getByTestId('workspace.home').waitFor();
-  assert.equal(page.url(), origin + '/');
+  assert.equal(page.url(), unboundHome);
   assert.equal(await page.locator('#unifiedFrame').count(), 0);
   assert.equal(await page.locator('#planNav').isVisible(), true);
   assert.equal(await page.locator('#testsNav').isVisible(), true);
@@ -115,7 +116,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   // relabelling an already approved run or persisting settings in the browser.
   const other = await page.context().newPage();
   other.setDefaultTimeout(8000);
-  await other.goto(origin + '/');
+  await other.goto(unboundHome);
   await other.getByTestId('roster.planner').filter({hasText:'Codex'}).waitFor();
   await other.getByTestId('workspace.more').click();
   await other.getByTestId('models.open').click();
@@ -199,14 +200,17 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await factory.getByTestId('factory.all').click();
   assert.ok(await factory.locator('[data-card]').count()>5);
   if (await factory.getAttribute('data-paused')!=='true') await factory.getByTestId('factory.pause').click();
-  const sample=factory.locator('[data-lane="attention"] [data-card]').first();
+  const sample=factory.locator('[data-lane="delivery"] [data-card]').first();
   const sampleId=await sample.getAttribute('data-card');
   await sample.click();
   assert.equal(await tracking.locator('img').count(),0);
   assert.equal(await tracking.getAttribute('data-id'),sampleId);
   assert.ok((await tracking.innerText()).includes(await sample.locator('strong').innerText()));
   await factory.getByRole('button',{name:'模拟批量确认'}).click();
-  assert.equal(await factory.locator('[data-lane="attention"] [data-card]').count(),0);
+  assert.equal(await factory.locator('[data-lane="delivery"] [data-card]').count(),0);
+  await factory.locator('[data-testid="factory.tracking"]:is([data-lane="build"],[data-lane="verify"])').waitFor();
+  await factory.getByTestId('demo.history').click();
+  await factory.locator('.ff-history-list button').filter({hasText:sampleId}).click();
   assert.equal(await tracking.getAttribute('data-id'),sampleId);
   assert.equal(await tracking.getAttribute('data-lane'),'end');
   assert.match(await tracking.innerText(),/模拟完成/);
@@ -291,7 +295,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
 
   // A settled draft must never be resurrected by the home page. A new version still needs planning.
   const home = await browser.newPage();
-  await home.goto(origin);
+  await home.goto(unboundHome);
   await home.locator('#homeContent .db-home-columns').waitFor();
   assert.doesNotMatch(await home.locator('#homeContent').innerText(),/待排期|进入编排|编辑计划|验收用例 ·/);
   assert.equal(await home.locator('#homeContent #pipeline').count(),0);
@@ -334,7 +338,7 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   // Opening a completed draft directly via ?draft=... renders 已交付归档 on initial load (no 待排 flash)
   const directPage = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   directPage.setDefaultTimeout(8000);
-  await directPage.goto(origin + '/workflows/devbaton/?draft=draft-active');
+  await directPage.goto(origin + '/?view=plan&projectId=devbaton&draft=draft-active');
   await directPage.getByTestId('pool.state').waitFor({ state: 'visible' });
   assert.equal(await directPage.getByTestId('pool.state').innerText(), '已交付归档');
   assert.equal(await directPage.getByTestId('pool.all').count(), 0);

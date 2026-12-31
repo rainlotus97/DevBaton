@@ -16,7 +16,7 @@ async function temporary(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-async function setup(t,{preview=false}={}) {
+async function setup(t,{preview=false,bound=false}={}) {
   const rows = {}, calls = [];
   let closed;
   const disconnected = new Promise(resolve => { closed = resolve; });
@@ -64,6 +64,10 @@ async function setup(t,{preview=false}={}) {
     tasks:{call:()=>({items:[],total:0})},
     list: () => Object.keys(rows).map(id => ({id,label:id,online:true,profile:'local',platform:'web'}))
   };
+  if(bound){
+    registry.list=()=>[{id:'alpha',label:'Alpha',online:true,binding:rows.alpha.info.workspaceKey,profile:'local',platform:'web'}];
+    rows.alpha.call=async name=>({list_runs:{runs:[]},list_drafts:{drafts:[]},list_briefs:{briefs:[]},project_info:rows.alpha.info})[name];
+  }
   if(preview){
     const fs=require('node:fs');
     const root=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'db-trial-'));
@@ -91,12 +95,12 @@ test('registered panels use only the selected MCP and archive, without forwardin
   for (const route of [first,first+'studio/']) {
     const response = await fetch(route.slice(0,-1)+'?view=home',{redirect:'manual'});
     assert.equal(response.status,route===first?307:308);
-    assert.equal(new URL(response.headers.get('location'),origin).href,route===first?origin+'/?view=home&projectId=alpha':route+'?view=home');
+    assert.equal(new URL(response.headers.get('location'),origin).href,route===first?origin+'/?view=factory&projectId=alpha':route+'?view=home');
   }
   assert.equal(calls.length,0);
   const data = await (await fetch(first+'project')).json();
   assert.equal(data.binding,rows.alpha.info.workspaceKey);
-  assert.equal(data.linkedPilot,origin+'/?view=home&projectId=beta');
+  assert.equal(data.linkedPilot,origin+'/?view=factory&projectId=beta');
   assert.equal((await (await fetch(second+'project')).json()).linkedPilot,undefined);
   const results = await Promise.all([first,second].map(async url => {
     const req = json({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'project_info'}});
@@ -163,7 +167,7 @@ test('brief events arrive before completion and closing a tab releases the upstr
 
 test('legacy pages redirect to the unified workbench with pinned project, selected run and no panel scripts',async t=>{
   const {first,origin,calls}=await setup(t);
-  for(const [query,target] of [['','home&projectId=alpha'],['?projectId=beta&run=R-1','plan&projectId=alpha&run=R-1'],['?draft=d','plan&projectId=alpha&draft=d'],['?view=test','tests&projectId=alpha']]){
+  for(const [query,target] of [['','factory&projectId=alpha'],['?projectId=beta&run=R-1','factory&projectId=alpha&run=R-1'],['?draft=d','factory&projectId=alpha&draft=d'],['?view=test','tests&projectId=alpha']]){
     const result=await fetch(first+query,{redirect:'manual'});
     assert.equal(result.status,307);
     assert.equal(result.headers.get('location'),'/?view='+target);
@@ -254,8 +258,8 @@ test('workbench permits decoding locally assembled evidence images under its rea
   assert.equal(width,8);
 });
 
-test('manual verification does not mark missing review or tests as passed',async t=>{
-  const {first}=await setup(t);
+test('unbound manual verification does not mark missing review or tests as passed',async t=>{
+  const {first,origin}=await setup(t);
   const browser=await launchBrowser(chromium);
   t.after(()=>browser.close());
   const page=await browser.newPage();
@@ -270,7 +274,7 @@ test('manual verification does not mark missing review or tests as passed',async
     if(!data)return route.continue();
     await route.fulfill({json:{jsonrpc:'2.0',id,result:{structuredContent:data}}});
   });
-  await page.goto(first+'?view=plan');
+  await page.goto(origin+'/?view=plan&projectId=alpha');
   const entry=page.locator('[data-run-id="r1"]');
   await entry.getByText('去验收 →',{exact:true}).waitFor();
   await entry.click();
@@ -333,4 +337,52 @@ test('C68 actual absent platform receipts and an isolated inconsistent single-pl
   assert.equal(await q('platform.mac').textContent(),'通过');
   assert.equal(await q('platform.windows').textContent(),'未验证');
   assert.equal(await q('release.complete').isEnabled(),false);
+});
+
+test('a bound desktop opens its board without painting legacy chrome or stacking dialogs',async t=>{
+  const {origin}=await setup(t,{bound:true});
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:760}});
+  page.setDefaultTimeout(6000);
+  await page.addInitScript(()=>{
+    window.legacyPaint=false;
+    function sample(){
+      if(document.querySelector('body > main #workspaceNav')?.getClientRects().length &&
+        getComputedStyle(document.querySelector('#workspaceNav')).visibility==='visible')window.legacyPaint=true;
+      requestAnimationFrame(sample);
+    }
+    requestAnimationFrame(sample);
+  });
+  for(const path of ['/', '/?setup=1','/?view=home&projectId=alpha','/?view=tasks&projectId=alpha',
+    '/?view=delivery&projectId=alpha','/?view=plan&projectId=alpha','/?mode=task&projectId=alpha']){
+    await page.goto(origin+path);
+    await page.getByTestId('board.lanes').waitFor();
+    const url=new URL(page.url());
+    assert.equal(url.searchParams.get('view'),'factory');
+    assert.equal(url.searchParams.get('projectId'),'alpha');
+    assert.equal(await page.evaluate(()=>window.legacyPaint),false,path);
+    assert.equal(await page.locator('#setupPanel[open],#tasks[open],#projectBoard[open]').count(),0);
+  }
+  await page.goto(origin+'/?view=home&projectId=alpha#status');
+  await page.locator('.fb-drawer').waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(new URL(page.url()).searchParams.has('history'),false);
+  await page.goto(origin+'/?view=factory&projectId=alpha&run=R-1&accept=T19');
+  await page.getByTestId('accept.status').waitFor();
+  await page.getByTestId('board.lanes').waitFor();
+  await page.evaluate(()=>{
+    const later=document.createElement('button');
+    later.id='later-control';document.body.append(later);
+  });
+  await page.keyboard.press('Tab');
+  assert.equal(await page.locator('#later-control').evaluate(n=>n.inert),true);
+  assert.equal(await page.locator('.fb-root').evaluate(n=>n.inert),true);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('accept.status').waitFor({state:'hidden'});
+  assert.equal(await page.locator('#later-control').evaluate(n=>n.inert),false);
+  assert.equal(new URL(page.url()).searchParams.has('accept'),false);
+  await page.reload();
+  await page.getByTestId('board.lanes').waitFor();
+  assert.equal(await page.getByTestId('accept.status').count(),0);
 });

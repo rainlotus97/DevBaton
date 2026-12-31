@@ -23,9 +23,16 @@ export function laneOf(run: RunSummary): Lane {
   return 'attention';
 }
 
+export function waitingForMerge(r?:RunSummary){
+  return !!r?.mergePending&&r.mergeResult?.status==='waiting'&&!r.paused&&
+    (!r.mergeResult.code||r.mergeResult.code==='CI_PENDING');
+}
 export function phaseLabel(run: RunSummary) {
   if (run.testingBase) return bi('验证开发前基线','Testing approved base');
   if (run.phase === 'complete') {
+    if(waitingForMerge(run))
+      return 'PR #'+run.pr?.number+bi(' · 等待合入',' · Pending merge');
+    if(run.mergePending&&run.mergeResult?.code)return holdText(run);
     if(run.mergePending) return 'PR #'+run.pr?.number+' · '+(run.dualPassed?bi('待合入核对','Check merge'):bi('验收未通过','Checks blocked'));
     if(['merged','already-merged'].includes(run.mergeResult?.status||''))return bi('已合入','Merged');
     if (run.closed || run.decision?.action === 'closed') return bi('已终止','Closed');
@@ -117,6 +124,7 @@ export function unitCards(parent:FactoryItem,tasks:import('../types').DraftTask[
     const unit=units?.[t.id], state=unit?.state;
     let lane:Lane='plan', label=bi('待启动','Planned');
     if(invalid){lane='attention';label=bi('依赖异常','Invalid dependencies')}
+    else if(parent.run?.buildDecisions?.returned.includes(t.id)){lane='attention';label=bi('待返修 ','Rework ')+t.id}
     else if(state==='PASS'){lane='end';label=bi('已完成','Complete')}
     else if(['FAIL','HELD','BLOCKED','FAILED'].includes(state||'')){lane='attention';label=state==='HELD'?bi('待处理','On hold'):bi('失败','Failed')}
     else if(unmet.length)label=bi('等待 ','Waiting for ')+unmet.join(' · ');
@@ -143,4 +151,66 @@ export function factoryPreferences(key:string):FactoryPreferences {
     return {lanes:data.lanes===true,focus:typeof data.focus==='string'?data.focus:'',flow:typeof data.flow==='string'?data.flow:'',
       running:data.running===true,pages:Object.fromEntries(Object.entries(data.pages||{}).filter(([,n])=>Number.isSafeInteger(n)&&Number(n)>=0)) as Record<string,number>};
   }catch{return initial}
+}
+
+// A hold is an attribute of the current stage. Preserve it until the run
+// supplies a newer phase. Implementation PASS is not a deployment receipt.
+export const stages=['plan','build','test','review','delivery'] as const;
+export function stageOf(c:UnitCard):typeof stages[number]|'history'{
+  const r=c.run;
+  if(c.unitId){
+    if(c.lane==='end')return 'history';
+    return c.lane==='build'||c.lane==='attention'&&!c.invalid?'build':'plan';
+  }
+  if(c.lane==='end'){
+    const d=r?.buildDecisions;
+    if(d?.returned.length&&d.archived+d.replaced+d.returned.length===d.total)return 'build';
+    if(d&&d.total>0&&d.archived+d.replaced===d.total)return 'history';
+    if(r&&!r.manualAccepted&&r.deliveryStatus!=='ARCHIVED'&&!r.closed&&
+      ['merged','already-merged'].includes(r.mergeResult?.status||''))return 'delivery';
+    return 'history';
+  }
+  if(r?.testingBase)return 'test';
+  if(r&&c.lane!=='plan'){
+    if(r.phase==='review')return 'review';
+    if(r.phase==='test')return 'test';
+    if(['develop','integrate'].includes(r.phase))return 'build';
+    if(['publish','complete','manual','awaiting_acceptance'].includes(r.phase))return 'delivery';
+  }
+  if(c.ticket?.status==='verify')return 'delivery';
+  return c.lane==='build'?'build':c.lane==='verify'?'test':'plan';
+}
+// Only fold obsolete snapshots when the runner confirms it has no work in flight.
+export function shelved(c:FactoryItem){
+  const r=c.run;
+  return !!r?.paused&&(r.reason||r.hold?.code)==='PLAN_CHANGED'&&r.active?.length===0;
+}
+export function buildLabel(c:UnitCard){
+  const d=c.run?.buildDecisions;
+  if(d?.returned.length)return bi('待体验 ','Awaiting trial ')+(d.total-d.returned.length-d.archived-d.replaced)+' / '+d.total;
+  if(d?.archived)return bi('已归档 ','Archived ')+d.archived+'/'+d.total+bi(' · 待体验',' · Try build');
+  return bi('已合入 · 待体验','Merged · Try build');
+}
+export function activeWork(c:UnitCard){
+  return !c.run?.paused&&!c.run?.hold&&(c.lane==='build'||c.lane==='verify');
+}
+export function holdText(run?:RunSummary){
+  if(!run)return '';
+  if(run.mergePending&&run.mergeResult?.code){
+    const blockers:Record<string,string>={
+      CI_FAILED:bi('CI 未通过，查看检查记录','CI failed · View checks'),
+      REVIEW_REQUIRED:bi('等待独立评审','Review required'),
+      CHECK_UNAVAILABLE:bi('暂时无法读取检查结果','Checks unavailable'),
+      PR_CHANGED:bi('PR 有更新，需重新验证','PR changed · Retest'),
+      MERGE_AUTHORIZATION_REQUIRED:bi('缺少合入授权','Merge authorization required')
+    };
+    return blockers[run.mergeResult.code]||run.message||run.mergeResult.code;
+  }
+  const reason=run.hold?.code||run.reason;
+  if(reason==='PLAN_CHANGED')return bi('计划已更新，需重新核对','Plan changed · recheck required');
+  if(reason==='REVIEW')return bi('等待评审，请查看检查记录','Review pending · inspect checks');
+  if(reason==='UNAVAILABLE')return bi('执行环境不可用，请查看检查记录','Environment unavailable · inspect checks');
+  if(reason==='PICK_TAKEOVER')return bi('需重新核对目标分支与冲突','Check target and conflicts');
+  if(reason==='QUOTA')return bi('模型额度不足，请检查执行器','Quota reached · check provider');
+  return run.hold?.message||run.message||run.digest?.blockers?.[0]||reason||'';
 }
