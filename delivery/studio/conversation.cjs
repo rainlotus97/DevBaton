@@ -9,7 +9,11 @@ function discussion({project,repo,state,runNative=native.runNative}){
   const provider=openHarness({project,state});
   const jobs=new Map();
   let closed=false;
-  function view(id){
+  function view(id,ifVersion){
+    const job=jobs.get(id);
+    if(job&&job.version===ifVersion){
+      return {unchanged:true,id,version:ifVersion,status:'running',progress:job.progress};
+    }
     const current=sessions.get(id);
     return {...current,progress:jobs.get(id)?.progress||[]};
   }
@@ -18,7 +22,7 @@ function discussion({project,repo,state,runNative=native.runNative}){
     requireThat(!jobs.has(id),'会话仍在运行');
     const turn=sessions.begin(id,{version});
     const controller=new AbortController();
-    const job={controller,progress:[]};
+    const job={controller,progress:[],version:version+1};
     jobs.set(id,job);
     const onEvent=event=>{
       if(controller.signal.aborted||event.type==='text')return;
@@ -35,7 +39,7 @@ function discussion({project,repo,state,runNative=native.runNative}){
       if(!closed&&!opts.signal.aborted)sessions.finish(id,{...result,turnId:turn.turnId});
     }).catch(e=>{
       if(!closed&&!opts.signal.aborted)sessions.fail(id,{turnId:turn.turnId,error:e.message});
-    }).finally(()=>jobs.delete(id));
+    }).finally(()=>{if(jobs.get(id)===job)jobs.delete(id)});
     return view(id);
   }
   function call(action,args={}){
@@ -43,13 +47,15 @@ function discussion({project,repo,state,runNative=native.runNative}){
     switch(action){
       case 'talk.list':return sessions.list();
       case 'talk.create':return sessions.create({engine:args.engine});
-      case 'talk.get':return view(id);
+      case 'talk.get':return view(id,args.ifVersion);
       case 'talk.save':return sessions.save(id,{version,draft:args.draft,fileIds:args.fileIds});
       case 'talk.send':return send(id,version);
       case 'talk.cancel':{
         requireThat(jobs.has(id),'当前进程没有可取消的任务');
         const next=sessions.cancel(id,{version});
-        jobs.get(id).controller.abort();
+        const old=jobs.get(id);
+        jobs.delete(id);
+        old.controller.abort();
         return next;
       }
       case 'provider.get':return provider.get();
