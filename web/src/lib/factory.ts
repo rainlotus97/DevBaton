@@ -85,3 +85,62 @@ export function inGroup(card: FactoryItem, group: Group) {
   if (group === 'checks') return !!card.checkOnly;
   return group === 'all' || !card.checkOnly;
 }
+
+export type UnitCard = FactoryItem & {
+  unitId?:string; before:string[]; after:string[]; unmet:string[]; worker?:string; invalid?:boolean;
+};
+export const identityOf=(c:UnitCard)=>c.unitId||c.id;
+
+// Keep run identity for evidence queries; node IDs are only unique within one revision.
+export function unitCards(parent:FactoryItem,tasks:import('../types').DraftTask[],units?:import('../types').RunDetail['units']):UnitCard[]{
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  if (byId.size!==tasks.length) return [];
+  const after=new Map<string,string[]>(),pending=new Map<string,number>();
+  for(const task of tasks){
+    const deps=[...new Set(task.dependsOn||[])];
+    pending.set(task.id,deps.length);
+    for(const dep of deps){
+      const rows=after.get(dep)||[];
+      rows.push(task.id);after.set(dep,rows);
+    }
+  }
+  // Kahn's algorithm also excludes descendants of missing/circular references.
+  const ordered=tasks.filter(t=>pending.get(t.id)===0).map(t=>t.id);
+  for(const key of ordered)for(const id of after.get(key)||[]){
+    const count=pending.get(id)!-1;
+    pending.set(id,count);
+    if(!count)ordered.push(id);
+  }
+  return tasks.map(t=>{
+    const before=[...new Set(t.dependsOn||[])], invalid=pending.get(t.id)!>0;
+    const unmet=before.filter(id=>units?.[id]?.state!=='PASS'||!byId.has(id));
+    const unit=units?.[t.id], state=unit?.state;
+    let lane:Lane='plan', label=bi('待启动','Planned');
+    if(invalid){lane='attention';label=bi('依赖异常','Invalid dependencies')}
+    else if(state==='PASS'){lane='end';label=bi('已完成','Complete')}
+    else if(['FAIL','HELD','BLOCKED','FAILED'].includes(state||'')){lane='attention';label=state==='HELD'?bi('待处理','On hold'):bi('失败','Failed')}
+    else if(unmet.length)label=bi('等待 ','Waiting for ')+unmet.join(' · ');
+    else if(state==='RUNNING'){lane='build';label=bi('运行中','Running')}
+    else if(state==='READY')label=bi('就绪','Ready');
+    else if(state)label=state;
+    return {...parent,key:parent.key+'#'+encodeURIComponent(t.id),unitId:t.id,worker:unit?.agent||t.agent,
+      before,after:after.get(t.id)||[],unmet,invalid,title:t.title||t.id,lane,label};
+  });
+}
+
+export function laneWindow<T>(list:T[],page:number,capacity:number){
+  const cap=Math.max(1,Math.floor(capacity));
+  const pages=Math.max(1,Math.ceil(list.length/cap));
+  const current=Math.min(pages-1,Math.max(0,Math.floor(page)));
+  return {pages,current,rows:list.slice(current*cap,(current+1)*cap)};
+}
+
+export type FactoryPreferences={focus:string;flow:string;running:boolean;pages:Record<string,number>};
+export function factoryPreferences(key:string):FactoryPreferences {
+  const initial={focus:'',flow:'',running:false,pages:{}};
+  try {
+    const data=JSON.parse(localStorage.getItem(key)||'{}');
+    return {focus:typeof data.focus==='string'?data.focus:'',flow:typeof data.flow==='string'?data.flow:'',
+      running:data.running===true,pages:Object.fromEntries(Object.entries(data.pages||{}).filter(([,n])=>Number.isSafeInteger(n)&&Number(n)>=0)) as Record<string,number>};
+  }catch{return initial}
+}

@@ -7,12 +7,13 @@ import { demoActors, demoInterval, demoItems } from '../lib/factoryDemo';
 import { FactoryMonitors } from './FactoryMonitors';
 import { useFactoryMotion } from './useFactoryMotion';
 import '../styles/factory.css';
+import {FactoryStudio} from './FactoryGraph';
 
 type Snapshot = Pick<WorkflowSnapshot,'info'|'runs'|'briefs'|'drafts'> & {tickets?:TaskRecord[]};
-type Source = { project: Project; wf: WorkflowClient; initial: Snapshot; refresh?:()=>Promise<Snapshot>; ticket?:(id:string)=>Promise<TaskRecord>;
+export type Source = { project: Project; wf: WorkflowClient; initial: Snapshot; refresh?:()=>Promise<Snapshot>; ticket?:(id:string)=>Promise<TaskRecord>;
   newTask?:()=>void;
   open: (kind: FactoryItem['kind'],id: string, note?: string) => void };
-type PanelProps = { source?: Source; close?: () => void; projects?:Project[];
+export type PanelProps = { source?: Source; close?: () => void; projects?:Project[];
   choose?:(id:string)=>void; startOnBoard?:boolean; startRunId?:string };
 const colors = ['var(--planner)','var(--developer)','var(--tester)','var(--reviewer)','var(--release)'];
 const groups: Group[] = ['all','delivery','checks','attention'];
@@ -21,20 +22,11 @@ const words = () => ({
   lanes: [bi('待执行','Planned'),bi('开发中','Building'),bi('验证与发布','Verifying'),bi('待我处理','Needs you'),bi('已结束','Finished')],
   groups: [bi('全部工作','All work'),bi('开发交付','Delivery'),bi('独立测试','Test runs'),bi('待我处理','Needs you')],
 });
-const shapes = [
-  'M5 15C5 6 27 6 27 15V21C27 31 5 31 5 21Z',
-  'M6 14 16 5 26 14Q31 27 23 27H9Q1 27 6 14',
-  'M5 12Q5 8 10 8H22Q27 8 27 12V23Q27 27 22 27H10Q5 27 5 23Z',
-  'M16 5 27 11V24L16 30 5 24V11Z',
-  'M3 23 12 7Q16 1 20 7L29 23Q31 28 25 28H7Q1 28 3 23'
-];
-function Bot({n,small=false}:{n:number;small?:boolean}) {
+function RoleMark({n,small=false}:{n:number;small?:boolean}) {
   return <svg className={'ff-bot'+(small?' ff-tiny':'')} style={{color:colors[n]}} viewBox="0 0 32 32" aria-hidden="true">
-    <path d={shapes[n]} fill="currentColor" />
-    {n === 2 && <path d="M16 10V4M2 16V21M30 16V21" stroke="currentColor" strokeWidth="3" strokeLinecap="round"/>}
-    {n === 0 && <circle cx="16" cy="6" r="2" fill="currentColor"/>}
-    <path d="M9 17Q9 14 12 14H20Q23 14 23 17V20Q23 23 20 23H12Q9 23 9 20Z" fill="#16181b" opacity=".85"/>
-    <path className="ff-eyes" d="M13 17.5v2M19 17.5v2" stroke="white" strokeWidth="2.3" strokeLinecap="round"/>
+    <rect x="1" y="1" width="30" height="30" rx="8" fill="currentColor" opacity=".12"/>
+    <path d={['M10 8h12v16H10zM13 13h6m-6 5h5','M12 10l-6 6 6 6m8-12 6 6-6 6m-3-13-2 14','M12 8h8m-6 0v6l-6 10h16l-6-10V8m-7 11h10','M16 6l9 4v6q0 5-9 10-9-5-9-10v-6zM12 16l3 3 5-6','M8 17v7h16v-7M16 20V7m-6 6 6-6 6 6'][n]}
+      stroke="currentColor" strokeWidth="2" fill="none" strokeLinejoin="round" strokeLinecap="round"/>
   </svg>;
 }
 const paths = {
@@ -98,7 +90,7 @@ function MapView({items,info,demo,project,show,newBrief}:{
     <div className="ff-stats">
       <div className="ff-numbers">{[busy.length,counts[3],counts[4]].map((n,i)=><div key={i}>
         <b>{n.toLocaleString()}</b><span>{[bi('执行中','In progress'),w.groups[3],w.lanes[4]][i]}</span></div>)}</div>
-      <button className="ff-lead" onClick={()=>show('all')}><Bot n={2}/><span><strong>{project}</strong>
+      <button className="ff-lead" onClick={()=>show('all')}><RoleMark n={2}/><span><strong>{project}</strong>
         <small>{bi('主控台','Control room')} · {bi('并发上限','Max parallel')} {demo?8:info?.policy?.concurrency ?? info?.concurrency ?? '—'}</small></span><Icon name="exit"/></button>
       <div className="ff-bars">{counts.map((n,i)=><div key={i}><b>{n}</b><i style={{transform:'scaleY('+Math.max(.04,n/Math.max(...counts,1))+')',background:colors[i]}}/><small>{w.lanes[i]}</small></div>)}</div>
     </div>
@@ -106,7 +98,7 @@ function MapView({items,info,demo,project,show,newBrief}:{
     <div className="ff-five">{w.roles.map((name,i)=>{
       const queue=open.filter(c=>c.role===i);
       return <button key={name} className="ff-tile ff-role" onClick={()=>show('all',i)}>
-        <div className="ff-row"><Bot n={i}/><div><strong>{name}</strong><small title={names[i]}>{names[i]}</small></div></div>
+        <div className="ff-row"><RoleMark n={i}/><div><strong>{name}</strong><small title={names[i]}>{names[i]}</small></div></div>
         <div className="ff-line"><span>{bi('未结束','Open')}</span><b style={{color:colors[i]}}>{queue.length}</b></div>
         <small key={queue[0]?.key} className="ff-ticker">{queue[0]?.title || bi('暂无任务','Idle')}</small>
       </button>;
@@ -116,7 +108,7 @@ function MapView({items,info,demo,project,show,newBrief}:{
       const active=list.filter(c=>c.lane!=='end');
       return <button key={g} data-testid={'factory.'+g} onClick={()=>show(g)} className="ff-tile ff-group">
         <div className="ff-line"><span className="ff-row"><Icon name="grid"/><strong>{w.groups[i]}</strong></span><Icon name="exit"/></div>
-        <div className="ff-team">{active.length ? active.slice(0,9).map(c=><Bot key={c.key} n={c.role} small/>):'—'}</div>
+        <div className="ff-team">{active.length ? active.slice(0,9).map(c=><RoleMark key={c.key} n={c.role} small/>):'—'}</div>
         <div className="ff-line"><span>{list.length} {bi('条记录','entries')}</span><em>{bi('未结束 ','Open ')}{active.length}</em></div>
         <small className="ff-ticker" key={list[0]?.label}>{active[0]?.label || bi('暂无进行中的任务','No active work')}</small>
       </button>;
@@ -125,7 +117,7 @@ function MapView({items,info,demo,project,show,newBrief}:{
     <div className="ff-section"><Icon name="branch"/>{bi('最近任务与运行','Recent tasks and runs')}</div>
     <div className="ff-five ff-recents">{latest.length?latest.map(c=>
       <button key={c.id} className="ff-recent" onClick={()=>show('all',undefined,c.key)}>
-        <strong>{c.title}</strong><small><Bot small n={c.role}/>{c.label}</small>
+        <strong>{c.title}</strong><small><RoleMark small n={c.role}/>{c.label}</small>
       </button>)
       : <span>{bi('尚无运行记录','No runs yet')}</span>}</div>
   </div>;
@@ -165,7 +157,7 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
       <small>{bi('协作角色','Team')}</small>
       {w.roles.map((r,i)=><button key={i} className="ff-row" aria-pressed={role===i} title={r+' · '+names[i]}
         data-owner={selected?.role===i} style={{'--worker':colors[i]} as React.CSSProperties} onClick={()=>filter(role===i?undefined:i)}>
-        <Bot n={i}/><div><strong>{r}</strong><small>{names[i]}</small></div>
+        <RoleMark n={i}/><div><strong>{r}</strong><small>{names[i]}</small></div>
       </button>)}
       <small>{bi('项目检查','Project checks')}</small>
       <div className="ff-rules">{(demo?['TDD',bi('视觉差异','Visual diff'),bi('独立评审','Review')]:info?.requiredChecks?.map(k=>labelCheck(k,info)) || []).join(' · ') || bi('尚未配置自动检查','No automated checks configured')}</div>
@@ -204,7 +196,7 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
             <button key={c.key} className="ff-card" data-card={c.key} aria-pressed={selected?.key===c.key} aria-controls="factory-monitors"
               onClick={()=>choose(c)} style={{'--worker':colors[c.role]} as React.CSSProperties}>
               <strong title={c.title}>{c.title}</strong>
-              <span className="ff-row"><Bot small n={c.role}/>{c.ticket?bi('单任务','Task'):w.roles[c.role]}
+              <span className="ff-row"><RoleMark small n={c.role}/>{c.ticket?bi('单任务','Task'):w.roles[c.role]}
                 {compact && count<=3 && <time>{shortTime(c)}</time>}
                 <small className="ff-push" title={c.id}>{c.run?.candidateSha?.slice(0,8)||c.id.slice(-8)}</small></span>
               {compact && cardNote(c) && <span className="ff-note">{cardNote(c)}</span>}
@@ -244,7 +236,11 @@ function NewBrief({demo,cancel,start}:{demo:boolean;cancel:()=>void;start:(title
   </dialog>;
 }
 
-export function FactoryPanel({source,close,projects,choose,startOnBoard,startRunId}:PanelProps) {
+export function FactoryPanel(props:PanelProps){
+  if(props.source&&props.startOnBoard)return <FactoryStudio key={props.source.project.id} {...props} source={props.source}/>;
+  return <Overview {...props}/>;
+}
+function Overview({source,close,projects,choose,startOnBoard,startRunId}:PanelProps) {
   const [theme,setTheme]=useState<Theme>(initialTheme);
   const dialog=useRef<HTMLDialogElement>(null);
   const search=useRef<HTMLInputElement>(null);
@@ -343,7 +339,7 @@ export function FactoryPanel({source,close,projects,choose,startOnBoard,startRun
       </nav>
       <div className="ff-surface" ref={surface} key={group||'map'}>
         {!demo && !items.length ? <div className="ff-welcome">
-          <div className="ff-team">{colors.map((c,i)=><Bot key={c} n={i}/>)}</div>
+          <div className="ff-team">{colors.map((c,i)=><RoleMark key={c} n={i}/>)}</div>
           <strong>{bi('从一个任务开始','Start with a task')}</strong>
           <p>{bi('写下要改什么和怎样算完成。可以先整理需求，确定计划后再派发。','Describe the change and how to verify it. Plan first and dispatch when ready.')}</p>
           <div className="ff-row">{source?.newTask&&<button className="ff-cta" onClick={source.newTask}>{bi('新建任务','New task')}</button>}

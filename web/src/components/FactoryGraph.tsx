@@ -1,0 +1,379 @@
+import React,{useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {createPortal} from 'react-dom';
+import {bi} from '../lib/i18n';
+import type {DraftTask,RunDetail} from '../types';
+import type {PanelProps,Source} from './FactoryPanel';
+import {factoryItems,factoryPreferences,identityOf,laneWindow,unitCards,type FactoryItem,type UnitCard} from '../lib/factory';
+import {StudioSelect} from './StudioControls';
+import {useFactoryMotion} from './useFactoryMotion';
+import {FactoryMonitors} from './FactoryMonitors';
+
+const icons={
+  gear:'M5 7h4m4 0h6M5 17h8m4 0h2M10 5v4m5 6v4',
+  refresh:'M20 10a8 8 0 1 0-1 7M20 4v6h-6',arrow:'M5 12h14m-6-6 6 6-6 6',
+  plus:'M4 12h16M12 4v16',close:'M6 6l12 12M6 18 18 6',back:'m15 6-6 6 6 6',next:'m9 6 6 6-6 6',
+  wait:'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0m8-4v4l3 2',code:'m7 7-5 5 5 5M17 7l5 5-5 5m-4-13-2 16',
+  test:'M9 3h6M10 3v7l-6 10h16l-6-10V3M8 15h8',warn:'M5 5a10 10 0 1 1-.1.1M12 7v6m0 3v.25',
+  done:'m5 12 4 4L19 6',screen:'M3 4h18v13H3z M12 17v3m-4 0h8',expand:'M3 9V3h6M15 3h6v6M3 15v6h6M15 21h6v-6',
+  box:'M3 4h18v4H3zm2 4v12h14V8m-9 4h4',paper:'M13 7l-6 6a3 3 0 1 0 4 4l8-8a5 5 0 0 0-7-7l-9 9a7 7 0 0 0 10 10l7-7',
+  branch:'M5 4v16m0-8q0-4 5-4h8m-3-3 3 3-3 3M5 12q0 5 5 5h8m-3-3 3 3-3 3',
+  folder:'M3 6h6l3 3h9v11H3z',search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6'
+};
+type Glyph=keyof typeof icons;
+function Mark({k}:{k:Glyph}){return <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true"><path d={icons[k]}/></svg>}
+const compactId=(id:string)=>/^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(id)?id.slice(0,8):id;
+const laneOrder=['plan','build','verify','attention'] as const;
+const symbols:Record<FactoryItem['lane'],Glyph>={plan:'wait',build:'code',verify:'test',attention:'warn',end:'done'};
+const labelOf=(item:UnitCard)=>item.unitId||item.id;
+const show=(key:string,detail:object)=>window.dispatchEvent(new CustomEvent('devbaton:'+key,{detail}));
+const lanes=()=>[bi('待开始','Planned'),bi('开发中','Building'),bi('验证中','Verifying'),bi('异常与返修','Attention'),bi('已完成','Finished')];
+const asCard=(parent:FactoryItem):UnitCard=>({...parent,before:[],after:[],unmet:[]});
+interface Depth {id:string;column:number}
+function levels(cards:UnitCard[]){
+  const positions=new Map<string,number>();
+  const queue:Depth[]=cards.filter(c=>!c.before.length).map(c=>({id:identityOf(c),column:0}));
+  const byId=new Map(cards.map(c=>[identityOf(c),c]));
+  const deps=new Map(cards.map(c=>[identityOf(c),c.before.length]));
+  for(const {id,column} of queue){
+    positions.set(id,column);
+    for(const next of byId.get(id)?.after||[]){
+      deps.set(next,deps.get(next)!-1);
+      if(!deps.get(next))queue.push({id:next,column:column+1});
+    }
+  }
+  const tail=queue.reduce((m,p)=>Math.max(m,p.column),0);
+  return cards.map(c=>({c,column:!c.before.length&&!c.after.length?tail:positions.get(identityOf(c))||0}));
+}
+
+// Only draw a bounded dependency neighbourhood. All hidden siblings remain selectable
+// through the lane pages and the searchable task list.
+function Neighbourhood({cards,active,pick}:{cards:UnitCard[];active:UnitCard;pick:(c:UnitCard)=>void}){
+  const points=levels(cards);
+  const center=points.find(p=>p.c.key===active.key)||points[0];
+  if(!center)return null;
+  const span=Math.min(4,1+points.reduce((m,t)=>Math.max(m,t.column),0));
+  const max=points.reduce((m,t)=>Math.max(m,t.column),0);
+  const from=Math.max(0,Math.min(center.column-1,max+1-span));
+  const close=new Set([...active.before,...active.after]);
+  const list=Array.from({length:span},(_,i)=>{
+    const group=points.filter(p=>p.column===i+from).map(p=>p.c);
+    const priority=(c:UnitCard)=>c.key===active.key?0:close.has(identityOf(c))?1:c.lane==='attention'?2:c.lane==='build'?3:4;
+    const limit=span===1?4:2;
+    const picked=[...group].sort((a,b)=>priority(a)-priority(b)).slice(0,limit);
+    return group.filter(n=>picked.includes(n));
+  });
+  const drawn=list.flatMap((group,i)=>group.map((item,j)=>({item,
+    x:span===1?(j+.5)*100/group.length:(i+.5)*100/span,y:group.length===1||span===1?50:26+48*j})));
+  const byId=new Map(drawn.map(p=>[identityOf(p.item),p]));
+  const width=span===1?Math.min(31,82/drawn.length):Math.min(26,76/span);
+  return <div className="fb-net">
+    <svg className="fb-edges" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true">
+      {drawn.flatMap(to=>to.item.before.map(k=>{
+        const a=byId.get(k);
+        if(!a||a.x>=to.x)return null;
+        const x=10*a.x+width*5,y=2*a.y,u=10*to.x-width*5-5,v=2*to.y,mid=(x+u)/2;
+        const d=`M${x} ${y} C${mid} ${y} ${mid} ${v} ${u} ${v}`;
+        const moving=a.item.lane==='end'&&to.item.lane==='build';
+        return <g key={to.item.key+k} fill="none" stroke={moving?'var(--accent)':a.item.lane==='end'?'var(--good)':'var(--edge)'}>
+          <path d={d} strokeDasharray={a.item.lane==='end'?undefined:'4 4'} vectorEffect="non-scaling-stroke"/>
+          {moving&&<path className="fb-travel" d={d} strokeWidth="3" strokeDasharray="3 160" vectorEffect="non-scaling-stroke"/>}
+          <path d={`M${u-4} ${v-4}l4 4-4 4`} vectorEffect="non-scaling-stroke"/>
+        </g>;
+      }))}
+    </svg>
+    {drawn.map(({item,x,y})=><button key={item.key} type="button" className="fb-node" data-state={item.lane}
+      data-testid={'node.'+identityOf(item)} aria-pressed={item.key===active.key}
+      style={{top:y+'%',left:x+'%',width:width+'%'}} onClick={()=>pick(item)}>
+      <i><Mark k={symbols[item.lane]}/></i>
+      <span><strong>{item.title}</strong><small title={identityOf(item)}>{compactId(identityOf(item))} · <span data-testid={'node.'+identityOf(item)+'.state'}>{item.label}</span></small></span>
+    </button>)}
+  </div>;
+}
+
+function PhaseStrip({parent}:{parent:FactoryItem}){
+  const items=[bi('需求确认','Requirements'),bi('开发实现','Development'),bi('独立验证','Verification'),bi('合入与部署','Delivery'),bi('最终验收','Acceptance')];
+  const selected=parent.kind==='brief'||parent.kind==='draft'?0:
+    parent.run?.phase==='integrate'||parent.run?.phase==='test'||parent.run?.phase==='review'?2:parent.run?.phase==='publish'?3:parent.run?.mergeResult?.status==='merged'?4:
+    parent.lane==='build'?1:parent.lane==='verify'?2:-1;
+  return <div className="fb-net fb-phases">{items.map((s,i)=><React.Fragment key={s}>
+    {i>0&&<span className="fb-connector"/>}<div className="fb-phase" aria-current={selected===i?'step':undefined}>
+      <small>0{i+1}</small><strong>{s}</strong></div></React.Fragment>)}</div>;
+}
+type Theme='auto'|'light'|'dark';
+type FlowData={key:string;tasks:DraftTask[];units?:RunDetail['units'];loading?:boolean;error?:boolean};
+function useFlow(source:Source,flow:FactoryItem|undefined,key:string){
+  const [data,setData]=useState<FlowData>();
+  useEffect(()=>{
+    if(!flow)return;
+    let cancelled=false;
+    const run=flow.kind==='run',project=source.project.id;
+    const read=async()=>{
+      try{
+        const result=await source.wf.invoke(project,run?'run_status':'get_draft',run?{runId:flow.id}:{draftId:flow.id});
+        if(cancelled)return;
+        if(run?result?.id!==flow.id:result?.draftId!==flow.id||result?.draftVersion!==flow.version)throw Error('stale');
+        const tasks=(run?result.tasks:result.draft?.tasks)??[];
+        if(!Array.isArray(tasks))throw Error('tasks');
+        setData({key,tasks,units:run?result.units:undefined});
+      }catch{if(!cancelled)setData(prev=>({key,tasks:prev?.key===key?prev.tasks:[],units:prev?.key===key?prev.units:undefined,error:true}))}
+    };
+    void read();
+    return ()=>{cancelled=true};
+  },[key,flow]);
+  return data?.key===key?data:undefined;
+}
+
+
+export function FactoryStudio({source,projects,choose,close,startRunId}:PanelProps&{source:Source}){
+  const projectId=source.project.id;
+  const prefKey='devbaton.factory.v2.'+encodeURIComponent(projectId);
+  const [prefs,save]=useState(()=>{
+    const initial=factoryPreferences(prefKey);
+    if(startRunId){initial.flow='run-'+startRunId;initial.focus=initial.flow;initial.running=false}
+    return initial;
+  });
+  const [theme,setTheme]=useState<Theme>(()=>{
+    try{const val=localStorage.getItem('devbaton.factory.theme')||localStorage.getItem('devbaton.theme');
+      if(val==='light'||val==='dark'||val==='auto')return val;}catch{}
+    return 'dark';
+  });
+  const [snapshot,setSnapshot]=useState(source.initial);
+  const [refresh,bump]=useState(0), [offline,setOffline]=useState(false);
+  const [details,showDetails]=useState(false),[archive,showArchive]=useState(false);
+  const [query,search]=useState(''),[discussion,compose]=useState('');
+  const [capacity,resize]=useState(3);
+  const textInput=useRef<HTMLInputElement>(null),fileInput=useRef<HTMLInputElement>(null);
+  const shell=useRef<HTMLDivElement>(null);
+  const parents=useMemo(()=>factoryItems(snapshot),[snapshot]);
+  const flows=useMemo(()=>parents.filter(c=>c.kind==='draft'||c.kind==='run'),[parents]);
+  const parent=flows.find(c=>c.key===prefs.flow||c.follows?.includes(prefs.flow))||
+    flows.find(c=>c.lane==='build')||flows.find(c=>c.lane==='verify')||flows.find(c=>c.lane==='attention')||
+    flows.find(c=>c.lane!=='end')||flows[0];
+  const key=JSON.stringify([projectId,parent?.key,parent?.version,parent?.run?.round]);
+  const data=useFlow(source,parent,key);
+  const graph=useMemo(()=>parent&&data?unitCards(parent,data.tasks,data.units):[],[parent,data]);
+  // Replace a running job with its individual units. Keep the run itself while
+  // integration or QA is active, so active work never vanishes after the last unit.
+  const cards=useMemo(()=>{
+    const expands=graph.some(c=>c.lane!=='end')&&(!parent?.run||parent.run.phase==='develop');
+    const rest=parents.filter(c=>c!==parent||!expands).map(asCard);
+    return [...graph,...rest];
+  },[parents,parent,graph]);
+  const selected=cards.find(c=>c.key===prefs.focus||c.follows?.includes(prefs.focus));
+  const active=graph.find(c=>c.key===selected?.key)||graph.find(c=>c.lane==='attention')||
+    graph.find(c=>c.lane==='build')||graph.find(c=>c.lane!=='end')||graph.at(-1);
+  const running=cards.filter(c=>c.lane==='build');
+  const completed=cards.filter(c=>c.lane==='end');
+  const shown=useMemo(()=>cards.filter(c=>c.lane!=='end'&&(!prefs.running||c.lane==='build')&&
+    (!query||(identityOf(c)+' '+c.title+' '+c.label).toLowerCase().includes(query.toLowerCase().trim()))),[cards,prefs.running,query]);
+  const board=useFactoryMotion(cards,selected,false);
+  useLayoutEffect(()=>{
+    const host=shell.current!;
+    const under=Array.from(document.body.children).filter((n):n is HTMLElement=>n instanceof HTMLElement&&n!==host&&n.contains(document.querySelector('#planPage')));
+    const old=under.map(n=>n.inert);
+    under.forEach(n=>n.inert=true);
+    return ()=>under.forEach((n,i)=>n.inert=old[i]);
+  },[]);
+  useEffect(()=>{
+    const event=(e:Event)=>{const tk=(e as CustomEvent).detail;
+      if(['light','dark','auto'].includes(tk))setTheme(tk);};
+    window.addEventListener('devbaton:theme',event);
+    return ()=>window.removeEventListener('devbaton:theme',event);
+  },[]);
+  useEffect(()=>{
+    let cancelled=false,timer=0;
+    const poll=async()=>{
+      if(!document.hidden)try{
+        const next=await (source.refresh?.()||source.wf.snapshot(projectId));
+        if(!cancelled){setSnapshot({...next});setOffline(false)}
+      }catch{if(!cancelled)setOffline(true)}
+      if(!cancelled)timer=window.setTimeout(poll,4000);
+    };
+    void poll();
+    return ()=>{cancelled=true;clearTimeout(timer)};
+  },[projectId,refresh]);
+  useEffect(()=>{
+    if(!prefs.focus||prefs.focus===selected?.key)return;
+    if(!selected&&prefs.focus.includes('#')&&(!data||data.error))return;
+    save(prev=>({...prev,focus:selected?.key||''}));
+    if(!selected)showDetails(false);
+  },[prefs.focus,selected,data]);
+  useEffect(()=>{try{localStorage.setItem(prefKey,JSON.stringify(prefs))}catch{}},[prefKey,prefs]);
+  useLayoutEffect(()=>{
+    const el=board.current!;
+    const measure=()=>{
+      const height=el.clientHeight;
+      const target=height<320?80:94;
+      resize(Math.max(1,Math.min(8,Math.floor((height-66)/target))));
+    };
+    measure();
+    const observer=new ResizeObserver(measure);observer.observe(el);return ()=>observer.disconnect();
+  },[board]);
+  useEffect(()=>{
+    const keydown=(e:KeyboardEvent)=>{
+      if(e.defaultPrevented||e.isComposing||document.querySelector('dialog[open], [aria-modal="true"]:not(.fb-drawer)'))return;
+      if((details||archive)&&e.key==='Tab'){
+        const focusable=shell.current!.querySelectorAll<HTMLElement>('.fb-drawer :is(button,input,a,[tabindex]):not([disabled],[tabindex="-1"])');
+        const first=focusable[0],last=focusable[focusable.length-1];
+        if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}
+        if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}
+        return;
+      }
+      if(e.key==='Escape'){
+        if(details)showDetails(false);
+        else if(archive)showArchive(false);
+        else if(query)search('');
+        else return;
+        e.preventDefault();
+      }
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+        e.preventDefault();shell.current?.querySelector<HTMLInputElement>('.fb-find input')?.focus();
+      }
+    };
+    window.addEventListener('keydown',keydown);
+    return ()=>window.removeEventListener('keydown',keydown);
+  },[details,archive,query]);
+  function select(c:UnitCard){
+    const idx=shown.filter(item=>item.lane===c.lane).findIndex(item=>item.key===c.key);
+    save(p=>({...p,focus:c.key,flow:!c.unitId&&(c.kind==='run'||c.kind==='draft')?c.key:p.flow,pages:idx<0?p.pages:{...p.pages,[c.lane]:Math.floor(idx/capacity)}}));
+  }
+  function discussionEvent(files?:File[]){
+    show('discuss',{projectId,text:discussion,files});
+    compose('');
+  }
+  const captions=lanes();
+  const flowOptions=flows.map(c=>({label:c.title,value:c.key}));
+  const match=selected||active||(parents[0]?asCard(parents[0]):undefined);
+  const ticket=match?.ticket;
+  const [criteria,setCriteria]=useState<{id:string;value:string}>();
+  useEffect(()=>{
+    if(!ticket||!source.ticket)return;
+    let cancelled=false;
+    source.ticket(ticket.taskId).then(t=>{
+      if(!cancelled&&t.taskId===ticket.taskId&&t.version===ticket.version)setCriteria({id:t.taskId,value:t.expected||''});
+    }).catch(()=>{if(!cancelled)setCriteria(undefined)});
+    return ()=>{cancelled=true};
+  },[ticket?.taskId,ticket?.version,refresh]);
+  const isSingle=graph.length===1;
+  const projectOptions=(projects||[]).filter(p=>p.online).map(p=>({value:p.id,label:p.label}));
+  const completedUnits=graph.filter(c=>c.lane==='end').length;
+  const canPrepare=active&&!data?.error&&!offline&&!active.unmet.length&&!active.invalid&&active.lane==='plan';
+  return createPortal(<div className="ff-shell fb-root" ref={shell}
+      data-testid="factory.panel" data-appearance={theme} data-project={projectId} data-protected={!!(details||archive||discussion||query)}
+      aria-label={bi('软件工厂','Software factory')}>
+    <header className="fb-head">
+      <svg aria-label="DevBaton" width="32" height="32" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#18213a"/>
+        <g strokeLinecap="round" strokeWidth="6.2" fill="none"><path d="M8.5 21 16 28.5" stroke="#ffcb52"/><path d="M20 24.5 32 10.5" stroke="#fff"/><path d="M13 15 17.5 10" stroke="#ffcb52" strokeWidth="5"/></g></svg>
+      <strong className="fb-brand">DevBaton</strong><span className="fb-div"/>
+      <strong data-testid="workspace.view">{bi('软件工厂','Software Factory')}</strong>
+      {choose&&<StudioSelect label={bi('切换项目','Switch project')} testId="factory.projects.trigger" value={projectId}
+        items={[...projectOptions,{value:'',label:bi('全部项目…','All projects…')}]} onChange={choose}/>}
+      <span className="fb-spacer"/>
+      <button type="button" data-testid="factory.present" className="fb-line"><Mark k="screen"/>{bi('展示','Present')} <kbd>F</kbd></button>
+      <button type="button" data-testid="accept.open" onClick={()=>show('acceptance',{projectId,runId:selected?.run?.id||parent?.run?.id})}>
+        <Mark k="done"/>{bi('最终验收','Acceptance')}</button>
+      <button type="button" data-testid="settings.open" aria-label={bi('设置','Settings')} onClick={()=>show('settings',{projectId,theme})}><Mark k="gear"/></button>
+      {source.newTask&&<button type="button" data-testid="factory.task" className="fb-line" onClick={source.newTask}><Mark k="plus"/>{bi('新建任务','New task')}</button>}
+      {close&&<button type="button" aria-label={bi('退出工厂','Exit factory')} data-testid="factory.close" onClick={close}><Mark k="close"/></button>}
+    </header>
+    <div className="fb-work ff-zoom">
+      <div className="fb-flow">
+        <div className="fb-flowtop">
+          <Mark k="branch"/>
+          {flowOptions.length>1?<StudioSelect testId="flow.select" label={bi('选择流程','Choose flow')} value={parent!.key} items={flowOptions}
+            onChange={flow=>save(p=>({...p,flow,focus:'',pages:{}}))}/>:<strong>{parent?.title||selected?.title||source.project.label}</strong>}
+          {graph.length>0&&<small className="fb-tag">{completedUnits} / {graph.length} {bi('完成','done')}</small>}
+          <span className="fb-spacer"/>
+          <small data-testid="project.current">{projectId}</small>
+          <button type="button" data-testid="events.sync" aria-label={bi('同步工厂','Refresh factory')} onClick={()=>bump(i=>i+1)}><Mark k="refresh"/></button>
+        </div>
+        {active&&!isSingle?<Neighbourhood cards={graph} active={active} pick={select}/>:parents.length?<PhaseStrip parent={parent||parents[0]}/>:
+          <div className="fb-welcome"><strong>{bi('从一条需求开始','Start with a requirement')}</strong>
+            <button type="button" onClick={()=>discussionEvent()}><Mark k="plus"/>{bi('开始讨论','Start a discussion')}</button></div>}
+        <div className="fb-note" data-testid="factory.tracking" data-id={match?.id}>
+          {offline||data?.error?<span className="fb-danger">{bi('同步失败，保留上次结果','Sync failed · showing previous data')}</span>:
+          <><strong>{active&&<>{active.unitId} · </>}<span data-testid="task.state">{active?.label||match?.label||bi('等待需求','Waiting')}</span></strong>
+            {active&&!isSingle&&<><span className="fb-div"/><span>{bi('前置','Predecessors')} <b data-testid="deps.progress">{active.before.length-active.unmet.length}/{active.before.length}</b></span>
+              {active.unmet.length>0&&<span>{bi('等待','Waiting for')} <b data-testid="task.blocker">{active.unmet.join(' · ')}</b></span>}</>}
+            <small>{(ticket&&criteria?.id===ticket.taskId&&criteria.value)||active?.title||match?.title}</small></>}
+          <span className="fb-spacer"/>
+          {active&&!isSingle&&<button type="button" data-testid="task.run" disabled={!canPrepare} onClick={()=>source.open(active.kind,active.id)}>
+            {bi('任务编排','Schedule')}<Mark k="next"/></button>}
+          {match&&<button type="button" onClick={()=>{select(match);showDetails(true)}} data-testid="factory.detail">{bi('查看轨迹','Trace')}<Mark k="next"/></button>}
+        </div>
+      </div>
+      <div className="fb-toolbar">
+        <strong>{bi('任务看板','Work queue')}</strong><small>{shown.length}</small>
+        <label className="fb-find"><Mark k="search"/><input value={query} onChange={e=>search(e.target.value)} placeholder={bi('搜索任务或编号','Search tasks')} aria-label={bi('搜索任务或编号','Search tasks')}/></label>
+        <span className="fb-spacer"/>
+        <div className="fb-tabs">
+          <button type="button" data-testid="factory.all" aria-selected={!prefs.running} onClick={()=>save(p=>({...p,running:false,pages:{}}))}>{bi('全部任务','All')}</button>
+          <button type="button" data-testid="filter.running" aria-selected={prefs.running} onClick={()=>save(p=>({...p,running:true,pages:{}}))}>
+            {bi('运行中','Running')} <span data-testid="factory.running">{running.length}</span></button>
+        </div>
+        <button type="button" data-testid="archive.open" className="fb-line" onClick={()=>showArchive(true)}><Mark k="box"/>{bi('已完成','Finished')} {completed.length}</button>
+      </div>
+      <div className="fb-columns" ref={board}>{laneOrder.map((lane,i)=>{
+        const subset=shown.filter(c=>c.lane===lane);
+        const {rows,current,pages}=laneWindow(subset,prefs.pages[lane]||0,capacity);
+        const move=(page:number)=>save(p=>({...p,pages:{...p.pages,[lane]:page}}));
+        const suffix=i===0?'':'.'+lane;
+        return <div key={lane} data-lane={lane} className="fb-column">
+          <div className="fb-colhead"><Mark k={symbols[lane]}/><strong>{captions[i]}</strong><small>{subset.length}</small></div>
+          <div className="fb-stack" style={{gridTemplateRows:'repeat('+capacity+',minmax(0,1fr))'}}>
+            {rows.map((c,j)=>{
+              const id=identityOf(c);
+              return <button type="button" className="ff-card" key={c.key} aria-selected={selected?.key===c.key}
+                aria-pressed={selected?.key===c.key} data-testid={'task.'+id} data-card={c.key}
+                onClick={()=>{if(selected?.key===c.key)showDetails(true);else select(c)}}>
+                <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{compactId(id)}</span>{c.unitId&&<span>{parent?.title}</span>}</small>
+                <strong>{c.title}</strong>
+                <span><i/>{c.label}<span className="fb-spacer"/><small>{c.worker||''}</small></span>
+              </button>;
+            })}
+            {!rows.length&&<div className="fb-empty">{bi('暂无任务','No tasks')}</div>}
+          </div>
+          <div className="fb-pager">
+            <button type="button" data-testid={'lane.prev'+suffix} aria-label={captions[i]+bi('上一页',' previous')} disabled={!current} onClick={()=>move(current-1)}><Mark k="back"/></button>
+            <small data-testid={'lane.page'+suffix}>{current+1}/{pages}</small>
+            <button type="button" data-testid={'lane.next'+suffix} aria-label={captions[i]+bi('下一页',' next')} disabled={current>=pages-1} onClick={()=>move(current+1)}><Mark k="next"/></button>
+          </div>
+        </div>;
+      })}</div>
+    </div>
+    <div className="fb-input" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();if(e.dataTransfer.files.length)discussionEvent(Array.from(e.dataTransfer.files))}}>
+      <button type="button" aria-label={bi('添加附件','Attach files')} onClick={()=>fileInput.current?.click()}><Mark k="paper"/></button>
+      <input type="file" multiple hidden ref={fileInput} onChange={e=>{if(e.target.files?.length)discussionEvent(Array.from(e.target.files));e.target.value=''}}/>
+      <input data-testid="quick.input" ref={textInput} value={discussion} onChange={e=>compose(e.target.value)}
+        onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'){e.preventDefault();discussionEvent()}}}
+        onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();e.stopPropagation();discussionEvent(Array.from(e.clipboardData.files))}}}
+        placeholder={bi('按 / 开始讨论，或拖入图片和文件…','Press / to discuss, or drop files…')} aria-label={bi('新需求','New requirement')}/>
+      <button type="button" className="fb-send" aria-label={bi('开始讨论','Discuss')} onClick={()=>discussionEvent()}><Mark k="arrow"/></button>
+    </div>
+    <div className="fb-displaytools">
+      <button type="button" data-testid="display.fullscreen" aria-label={bi('系统全屏','System fullscreen')}><Mark k="expand"/></button>
+      <button type="button" data-testid="display.exit" aria-label={bi('退出展示','Exit presentation')}><Mark k="close"/></button>
+    </div>
+    <div className="fb-status" role="status">
+      <span data-testid="display.mode">{bi('日常','Workspace')}</span>
+      <span data-testid="layout.navigationHeight"/>
+      <span data-testid="motion.active">0</span>
+      <span data-testid="task.selected">{selected?labelOf(selected):bi('无','None')}</span>
+      <span data-testid="task.detail">{selected?.title||bi('已清空','Cleared')}</span>
+      <span data-testid="filter.active">{prefs.running?bi('运行中','Running'):bi('全部任务','All')}</span>
+      <span data-testid="project.count">{projectOptions.length||1}</span>
+    </div>
+
+    {(details||archive)&&<div className="fb-shade" onClick={e=>{if(e.target===e.currentTarget){showArchive(false);showDetails(false)}}}>
+      <div className="fb-drawer" role="dialog" aria-modal="true" aria-label={archive?bi('已完成','Finished'):selected?.title}>
+        <div className="fb-flowtop"><strong>{archive?bi('已完成','Finished'):selected?.title}</strong><span className="fb-spacer"/>
+          <button type="button" autoFocus onClick={()=>{showArchive(false);showDetails(false)}} aria-label={bi('关闭','Close')}><Mark k="close"/></button></div>
+        {archive?<div className="fb-list">{completed.map(c=><button type="button" key={c.key} onClick={()=>{select(c);showArchive(false);showDetails(true)}}>{c.title}<small>{labelOf(c)}</small></button>)}
+          {!completed.length&&<p>{bi('暂无已完成任务','No completed tasks')}</p>}</div>:selected&&<>
+          <FactoryMonitors card={selected} labels={captions} color="var(--accent)" source={{projectId,wf:source.wf,info:snapshot.info,ticket:source.ticket}}/>
+          <button type="button" className="fb-line" onClick={()=>source.open(selected.kind,selected.id)}>{bi('打开完整记录','Full record')}<Mark k="arrow"/></button>
+        </>}
+      </div>
+    </div>}
+  </div>,document.body);
+}

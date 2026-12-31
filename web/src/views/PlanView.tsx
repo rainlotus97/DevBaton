@@ -269,7 +269,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
     ? snap.runs.find(r=>r.id===factoryQuery.get('run'))?.id : undefined;
   const factoryPanel = (factory || directFactory) && pollEnabled && <FactoryPanel key={"factory:"+project.id}
     projects={deps.projects?.()} choose={id=>{setFactory(false);deps.go(id?'factory':'home',id);}}
-    startRunId={linkedRun} startOnBoard={directFactory && !!(snap.runs.length || snap.tickets.length || snap.briefs.length || snap.drafts.length)}
+    startRunId={linkedRun} startOnBoard={directFactory}
     close={()=>{setFactory(false);if(directFactory)deps.go('home',project.id);}}
     source={{project, initial:snap,
       newTask:()=>{setFactory(false);deps.go('task',project.id);},
