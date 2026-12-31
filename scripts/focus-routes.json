@@ -366,6 +366,10 @@
       [
         "tests/focus-acceptance.test.js",
         "blocked acceptance stays compact and readable in both themes, task search opens only for a verified build"
+      ],
+      [
+        "tests/focus-rework.test.js",
+        "C51 Codex 只核对本机账号及指定线程，不发送对话或建立会话"
       ]
     ],
     "C52": [
