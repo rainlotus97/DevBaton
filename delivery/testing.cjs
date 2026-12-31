@@ -215,7 +215,11 @@ async function httpContract(test, context, url, timeout, artifacts) {
     trace:artifacts.put('api/steps',[lastAssertion]),log:artifacts.put('test/log',contractLog(lastAssertion))};
 }
 
-async function webCases(spec, cases, context, artifacts) {
+async function webCases(spec, cases, context, artifacts, fixture) {
+  // Only the standalone isolated pilot supplies a fixture. No JSON plan or
+  // worker command can request setup hooks, and they never receive assertions.
+  if (fixture) requireThat(!context.tddBaseline && cases.length === 1 &&
+    spec.start?.[1] === 'delivery/examples/independent-pilot.cjs', 'Invalid pilot environment');
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
   requireThat(cases.length, 'No approved Web cases');
@@ -283,7 +287,15 @@ async function webCases(spec, cases, context, artifacts) {
       const trail = journal(test, context, artifacts, () => page.screenshot({ timeout: 5000, scale: 'css',
         mask: [page.locator('input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,[contenteditable=true]')] }));
       async function openClient(name, relaunch = false) {
-        if (!clients.has(name)) clients.set(name, await browser.newContext({ serviceWorkers: 'block' }));
+        if (!clients.has(name)) {
+          const client=await browser.newContext({serviceWorkers:'block',viewport:fixture?.viewport,reducedMotion:fixture?.reducedMotion});
+          clients.set(name,client);
+          if (fixture?.prepare && name==='main') {
+            const prior=await client.newPage();
+            prior.setDefaultTimeout(timeout);
+            try { await fixture.prepare(prior,origin.href); } finally { await prior.close(); }
+          }
+        }
         const client = clients.get(name);
         const current = client.pages()[0];
         if (current && !relaunch) return current;
@@ -344,6 +356,7 @@ async function webCases(spec, cases, context, artifacts) {
           const opening = !clients.has(name) || step.action === 'relaunch';
           page = await openClient(name, step.action === 'relaunch');
           if (opening) await navigate(page);
+          if (fixture?.advance && step.action==='click' && step.testId==='events.sync') await fixture.advance();
           const observation = step.action === 'relaunch' ? { observed: '应用已重启' }
             : await webStep(page, step, url, context.signal, timeout, context.tddBaseline);
           requireThat(new URL(page.url()).origin === origin.origin, '页面离开了受测站点');
