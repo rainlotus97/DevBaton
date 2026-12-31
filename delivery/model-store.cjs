@@ -18,6 +18,10 @@ function initialRoles(config){
     modes[role]=!agent?((role==='planner'||role==='qa')?'cli':'unbound'):require('./model-policy.cjs').providers.includes(agent.provider)?'cli':'custom';
     if(modes[role]==='cli' && agent){
       roles[role].provider=agent.provider;
+      if(['codex','claude'].includes(agent.provider)){
+        if(agent.model)roles[role].model=agent.model;
+        if(agent.effort)roles[role].effort=agent.effort;
+      }
       if(['agy-cli','dsh'].includes(agent.provider))Object.assign(roles[role],{model:agent.model||'',effort:agent.provider==='dsh'?'off':agent.effort||'medium'});
     }
   }

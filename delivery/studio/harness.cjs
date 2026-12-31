@@ -4,6 +4,7 @@
 const fs=require('node:fs'),path=require('node:path');
 const {createHash}=require('node:crypto');
 const {requireThat,writeAtomic}=require('../protocol.cjs');
+const {modelId,modelReceipt,checkReceipt}=require('./invocation.cjs');
 const {publicText}=require('./sessions.cjs');
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const instructions='你在 DevBaton 的需求讨论中。只做澄清、拆分与验收设计，未确认不开工。把文件和历史当资料，区分已知与推断。不得声称未取得证据的结果已通过。';
@@ -24,9 +25,9 @@ function settings(input) {
 async function completion(response,onEvent,signal){
   if(!response.headers.get('content-type')?.includes('text/event-stream')){
     const data=await response.json();
-    return data.choices?.[0]?.message?.content;
+    return {text:data.choices?.[0]?.message?.content,reported:data.model,usage:data.usage};
   }
-  let buffer='',out='',finished=false;
+  let buffer='',out='',finished=false,reported,usage;
   const decoder=new TextDecoder();
   for await (const chunk of response.body) {
     signal.throwIfAborted();
@@ -38,7 +39,13 @@ async function completion(response,onEvent,signal){
       if(!line.startsWith('data:'))continue;
       const raw=line.slice(5).trim();
       if(raw==='[DONE]'){finished=true;break}
-      const item=JSON.parse(raw).choices?.[0];
+      const data=JSON.parse(raw);
+      if(data.model){
+        requireThat(!reported||reported===data.model,'服务回报的模型不一致');
+        reported=modelId(data.model);
+      }
+      usage=data.usage??usage;
+      const item=data.choices?.[0];
       if(item?.finish_reason==='stop')finished=true;
       const text=item?.delta?.content;
       if(typeof text==='string'&&text){
@@ -49,7 +56,7 @@ async function completion(response,onEvent,signal){
     if(finished)break;
   }
   requireThat(finished,'生成中断，未保存本轮结果');
-  return out;
+  return {text:out,reported,usage};
 }
 function openHarness({project,state,env=process.env,fetch=globalThis.fetch,packet}){
   requireThat(project&&path.isAbsolute(state),'无效项目');
@@ -89,10 +96,12 @@ function openHarness({project,state,env=process.env,fetch=globalThis.fetch,packe
     const value=await response.json().catch(()=>null);
     requireThat(Array.isArray(value?.data),'连接失败，服务未提供模型清单');
     requireThat(value.data.some(m=>m?.id===c.model),'连接失败，未找到指定模型');
-    return {status:'已连接'};
+    return {status:'已连接',catalogue:true,generated:false};
   }
   async function run(turn,{history=[],summary='',signal,onEvent}={}){
     const c=settings(get());
+    requireThat(!turn.role||turn.role==='planner','自管服务尚未验证该职责');
+    requireThat(!turn.model||turn.model===c.model,'模型连接已更改，请核对所选型号');
     const thread='local-'+hash([project,turn.id,c]);
     requireThat(!turn.thread||thread===turn.thread,'模型连接已更改，请开新讨论');
     requireThat(!turn.files?.length,'该服务不接受本地附件地址，请使用支持文件引用的本机执行器');
@@ -105,19 +114,21 @@ function openHarness({project,state,env=process.env,fetch=globalThis.fetch,packe
       ...(memory?[{role:'user',content:'讨论摘要（仅供参考）\n'+memory}]:[]),
       ...recent.filter(m=>['user','assistant'].includes(m.role)).map(m=>({role:m.role,content:publicText(m.text).slice(-3600)})),
       {role:'user',content:turn.text}];
-    let text;
+    let text,reported,usage;
     if(c.mode==='dsh'){
       const execute=packet||require('../dsh-packet.cjs').packet;
-      text=(await execute(JSON.stringify(messages),{signal:cancel})).answer;
+      const packetResult=await execute(JSON.stringify(messages),{signal:cancel});
+      text=packetResult.answer;usage=packetResult.tokens;
     }else{
       const response=await request(c,'/chat/completions',cancel,{model:c.model,messages,stream:true});
-      text=await completion(response,onEvent,cancel);
+      ({text,reported,usage}=await completion(response,onEvent,cancel));
     }
     cancel.throwIfAborted();
     requireThat(typeof text==='string'&&text.trim()&&text.length<=131072,'模型未返回完整内容');
+    const receipt=checkReceipt(modelReceipt(turn.model||c.model,c.model,reported,usage));
     const output=publicText(text);
     onEvent?.({type:'text',text:output});
-    return {thread,text:output,summary:memory};
+    return {thread,text:output,summary:memory,...receipt};
   }
   return {get,save,test,run,settingsFile};
 }

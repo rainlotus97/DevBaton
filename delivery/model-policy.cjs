@@ -84,8 +84,9 @@ function resolveAgent(spec, role, roles) {
   if(provider==='pi')return role==='test-dev'?spec:{provider,model,role:spec.role,readOnly:role==='developer'?spec.readOnly:true,...(multiFile&&{multiFile:true})};
   // Never run provider-specific flags or a custom executable as another CLI.
   const result = { ...spec, provider };
+  // An empty role model means CLI default even when the named profile was pinned.
+  delete result.model;
   if (provider !== spec.provider) {
-    delete result.model;
     delete result.effort;
     delete result.command;
     delete result.resumeArgs;

@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {StudioSelect,StudioSwitch} from './StudioControls';
-import {studioCall} from './QuickDiscussion';
-import {defaultStudioRoles,type RoleMember,type RoleKey,type RoleSettings,type StudioRole,type StudioRoles} from '../lib/studioRoles';
+import {studioCall,ModelMenu} from './QuickDiscussion';
+import {defaultStudioRoles,preferredEngine,type RoleMember,type RoleKey,type RoleSettings,type StudioRole,type StudioRoles} from '../lib/studioRoles';
 import executors from '../../../delivery/core/executors.json';
 
 const keys=Object.keys(defaultStudioRoles) as RoleKey[];
@@ -14,7 +14,7 @@ function changes(before:StudioRoles,after:StudioRoles){
   const result:Partial<Record<RoleKey,object>>={};
   for(const key of keys){
     const row=after[key];
-    const fields=['name','description','model','provider','effort','enabled','members'] as const;
+    const fields=['name','description','model','provider','effort','enabled','members','budget'] as const;
     const changed=fields.filter(k=>JSON.stringify(row[k])!==JSON.stringify(before[key][k]));
     if(changed.length)result[key]=Object.fromEntries(changed.map(k=>[k,row[k]]));
   }
@@ -60,7 +60,9 @@ export function StudioRolesEditor({projectId}:{projectId:string}){
   function add(){
     let n=members.length+1;
     while(members.some(m=>m.name==='成员 '+n))n++;
-    edit({members:[...members,{name:'成员 '+n,description:'',provider:'codex',model:''}]});
+    const preferred=preferredEngine(row.provider);
+    const provider=preferred==='agy'?'agy-cli':preferred==='harness'?'codex':preferred;
+    edit({members:[...members,{name:'成员 '+n,description:'',provider,model:''}]});
     expand(members.length);
   }
   function remove(i:number){
@@ -89,6 +91,8 @@ export function StudioRolesEditor({projectId}:{projectId:string}){
     </div>
     <div ref={details} className="ss-content sr-content">
       <section>
+        <div className="sr-purpose"><strong>{selected==='planner'?'主会话':selected==='review'?'独立代码评审':row.name}</strong>
+          <span>{selected==='planner'?'负责澄清需求、整理分歧，确认后才拆分任务。':selected==='review'?'读取代码与测试证据。统计复核单独设置，不能代替代码审查。':row.description}</span></div>
         <div className="sr-grid">
           <label>显示名称<input data-testid="roles.name" value={row.name} maxLength={20} disabled={disabled}
             onChange={e=>edit({name:e.target.value})}/></label>
@@ -107,6 +111,8 @@ export function StudioRolesEditor({projectId}:{projectId:string}){
           <strong>{row.provider==='rule'?'规则执行':[title(row.provider),row.model].filter(Boolean).join(' · ')||'未配置模型'}</strong>
           <p>{row.reason}</p>
         </div>}
+        {row.editable&&<ModelMenu key={selected+row.provider} projectId={projectId} engine={row.provider} model={row.model}
+          disabled={disabled} select={model=>edit({model})}/>}
       </section>
       {row.editable&&<section className="ss-divider">
         <div className="ss-line">
@@ -114,13 +120,19 @@ export function StudioRolesEditor({projectId}:{projectId:string}){
             <p>{!collaboration?'备选成员不自动运行，使用时请切换为主模型。':selected==='planner'?
               '每位成员只收到本轮文字的前 6000 字，不发送附件或历史消息。':
               '每位成员只读核对需求、改动、项目规则、测试证据和争议，须全部通过。'}</p>
-            {collaboration&&<p>{unavailable?(selected==='planner'?'请选择明确的 Codex 或 Claude 模型。其他执行器仅可备选。':'请指定模型，DSH 仅可备选。'):
+            {collaboration&&<p>{unavailable?(selected==='planner'?'顾问需明确的 Codex 或 Claude 型号。AGY 无法限制读取文件，可作主会话。':'请指定模型，DSH 仅可备选。'):
               !members.length?'添加成员后可开启，默认关闭。':'开启后将额外调用所选模型，可能产生费用。'}</p>}
           </div>
           {collaboration&&<StudioSwitch label={heading} testId="roles.enabled" checked={!!row.enabled}
             disabled={!editable||(!row.enabled&&(unavailable||!members.length))} onChange={enabled=>edit({enabled})}/>}
           <button type="button" className="sr-add" data-testid="roles.add" disabled={!editable||members.length>=6} onClick={add}>＋ 成员</button>
         </div>
+        {collaboration&&row.enabled&&<div className="ss-line sr-budget">
+          <small>{selected==='review'?'全部成员须通过，预算需覆盖名单。':'每轮按成员顺序调用，达到上限即停止。'}</small>
+          <StudioSelect label="每轮附加调用上限" value={String(row.budget??6)}
+            items={Array.from({length:6},(_,i)=>({value:String(i+1),label:'最多 '+(i+1)+' 次',disabled:selected==='review'&&i+1<members.length}))}
+            disabled={disabled} onChange={value=>edit({budget:Number(value)})}/>
+        </div>}
         {members.map((m,i)=><div className="sr-member" key={i} data-member-open={expanded===i}>
           <button type="button" className="sr-summary" aria-expanded={expanded===i} onClick={()=>expand(expanded===i?-1:i)}>
             <strong>{m.name||'未命名'}</strong><span>{title(m.provider)} · {m.model||'待填写模型'}</span>
@@ -138,6 +150,8 @@ export function StudioRolesEditor({projectId}:{projectId:string}){
                 maxLength={128} disabled={!editable||m.provider==='dsh'} onChange={e=>member(i,{model:e.target.value})}/></label>
             </div>
             <div className="ss-line">
+              <ModelMenu key={m.provider} projectId={projectId} engine={m.provider} model={m.model}
+                disabled={!editable} select={model=>member(i,{model})}/>
               <button type="button" data-testid={'roles.remove.'+i} disabled={!editable} onClick={()=>remove(i)}>移除成员</button>
               <button type="button" disabled={!editable||!m.model.trim()} onClick={()=>{
                 const next=members.filter((_,index)=>i!==index);

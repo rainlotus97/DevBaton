@@ -326,3 +326,98 @@ test('desktop token reports are single-use and never double count cache reads', 
   assert.throws(()=>record('PASS',usage),/桌面实报/);
   assert.equal(runner.tools.list_runs.call({}).runs[0].tokens.total,1250);
 });
+
+test('mixed tasks lock overlapping paths and reject duplicate or stale handoffs',async t=>{
+  const {MixedRun}=require('../delivery/studio/task-routing.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mixed-'));
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
+  const opts={root,directory:path.join(root,'copies')},run=new MixedRun(opts);
+  assert.throws(()=>run.add({text:'no implicit CLI',engine:'codex'}));
+  const a=run.add({text:'first',paths:['a.txt']}),b=run.add({text:'second',paths:['A.txt']});
+  const lease=run.claim(a.id);
+  assert.throws(()=>run.claim(a.id));
+  assert.throws(()=>run.claim(b.id));
+  await run.drain();
+  const recovered=new MixedRun({...opts,items:JSON.parse(fs.readFileSync(path.join(opts.directory,'queue.json')))});
+  assert.equal(recovered.get(a.id).state,'paused');
+  recovered.retry(a.id);
+  const current=recovered.claim(a.id);
+  assert.throws(()=>recovered.finish(a.id,lease.key,{}));
+  recovered.finish(a.id,current.key,{message:'ok'});
+  assert.throws(()=>recovered.finish(a.id,current.key,{}));
+  assert.throws(()=>run.add({text:'reject',paths:['../bad']}));
+});
+
+test('two-file handoff fails closed and recovers from storage errors',t=>{
+  const {MixedRun}=require('../delivery/studio/task-routing.cjs');
+  const {integrate}=require('../delivery/studio/local-result.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'handoff-'));
+  t.after(()=>fs.rmSync(dir,{force:true,recursive:true}));
+  const root=fs.realpathSync(dir),directory=path.join(root,'copies');
+  fs.writeFileSync(path.join(root,'a.txt'),'before');
+  let full=false;
+  const q=new MixedRun({root,directory,save(){if(full)throw Error('disk full')}});
+  const task=q.add({text:'update files',paths:['a.txt','b.txt']});
+  full=true;
+  assert.throws(()=>q.claim(task.id),/disk full/);
+  assert.equal(task.state,'queued');assert.equal(task.round,0);
+  assert.deepEqual(fs.readdirSync(directory),[]);
+  full=false;
+  const lease=q.claim(task.id);
+  const changes=task.paths.map((file,i)=>({file,before:i?null:'before',after:'new'}));
+  for(const c of changes)fs.writeFileSync(path.join(lease.dir,c.file),c.after);
+  full=true;assert.throws(()=>q.finish(task.id,lease.key,{}));assert.equal(task.state,'running');
+  full=false;q.finish(task.id,lease.key,{});
+  const project={id:'project',directory:root};
+  assert.throws(()=>integrate(project,task,changes.slice(0,1)));
+  assert.throws(()=>integrate(project,task,[changes[0],changes[0]]));
+  assert.throws(()=>integrate(project,task,changes,()=>{throw Error('disk full')}),/disk full/);
+  assert.equal(fs.readFileSync(path.join(root,'a.txt'),'utf8'),'before');
+  assert(!fs.existsSync(path.join(root,'b.txt')));
+  assert(!fs.existsSync(path.join(directory,lease.key+'.result.json')));
+  let persisted;
+  integrate(project,task,changes,()=>{persisted=JSON.parse(JSON.stringify(task))});
+  assert.equal(persisted.result.tree,task.result.tree);
+  assert.equal(persisted.result.publication,'local');
+  assert.equal(fs.readFileSync(path.join(root,'b.txt'),'utf8'),'new');
+  assert.throws(()=>integrate(project,task,changes));
+});
+
+test('a stopped CLI retains its seat and paths until the process exits',async t=>{
+  const {MixedRun}=require('../delivery/studio/task-routing.cjs');
+  const worker=require('../delivery/worker.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'exit-'));
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
+  const q=new MixedRun({root,directory:path.join(root,'runs'),mode:'mixed',limit:1});
+  let release;
+  t.mock.method(worker,'invokeAgent',()=>new Promise(resolve=>{release=resolve}));
+  const first=q.add({text:'run',engine:'codex'});
+  const second=q.add({text:'next'});
+  const execution=q.execute(first.id);
+  q.stop(first.id);
+  assert.throws(()=>q.claim(second.id),/席位/);
+  q.retry(first.id);
+  assert.throws(()=>q.claim(first.id,'codex'),/退出/);
+  release({code:0,message:'late'});
+  await execution;
+  assert.equal(first.state,'queued');
+  assert.equal(q.claim(second.id).round,1);
+});
+
+test('closing a mixed queue cannot pick up a second job during termination',async t=>{
+  const {MixedRun}=require('../delivery/studio/task-routing.cjs');
+  const worker=require('../delivery/worker.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'shutdown-'));
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
+  const q=new MixedRun({root,directory:path.join(root,'runs'),mode:'mixed',limit:1});
+  let release;
+  const invoke=t.mock.method(worker,'invokeAgent',()=>new Promise(resolve=>{release=resolve}));
+  const one=q.add({text:'run',engine:'codex'}),two=q.add({text:'next',engine:'agy'});
+  const running=q.drain();
+  q.stop(one.id);q.close();q.close();
+  release({code:0,message:'late'});
+  await running;
+  assert.equal(invoke.mock.callCount(),1);
+  assert.equal(two.state,'queued');
+  assert.equal(q.controllers.size,0);
+});

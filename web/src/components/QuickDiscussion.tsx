@@ -1,14 +1,14 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {StudioSelect} from './StudioControls';
 import '../styles/discussion.css';
-import {useStudioRoles} from '../lib/studioRoles';
+import {useStudioRoles,preferredEngine,modelSummary,type Invocation} from '../lib/studioRoles';
 
 type RefFile={id:string;mime:string;size:number;name:string};
-type Msg={seq:number;role:string;text:string;files:RefFile[]};
-type Talk={updatedAt?:number;seq?:number;id:string;title:string;version:number;draft:string;engine:string;thread?:string;
+type Msg={seq:number;invocation?:Invocation;role:string;text:string;files:RefFile[]};
+type Talk={model?:string;updatedAt?:number;seq?:number;id:string;title:string;version:number;draft:string;engine:string;thread?:string;
   files:RefFile[];messages:Msg[];progress?:string[];status:string;error?:string};
 export type Opening={projectId:string;projectLabel?:string;history?:boolean;text?:string;files?:File[];session?:string};
-export const engines=[{label:'Codex',value:'codex'},{label:'agy',value:'agy'},
+export const engines=[{label:'Codex',value:'codex'},{label:'AGY',value:'agy'},
   {label:'Claude Code',value:'claude'},{label:'自管模型',value:'harness'}];
 export async function studioCall<T>(projectId:string,action:string,args:object={}):Promise<T>{
   const response=await fetch('/studio/project',{method:'POST',headers:{'X-UIForge-Inbox':'1','Content-Type':'application/json'},
@@ -53,6 +53,30 @@ function FileChip({projectId,id,file,remove,reuse,recent}:{projectId:string;id:s
   </span>;
 }
 
+// Discover only when the user asks. A catalogue is never a paid connection test.
+export function ModelMenu({projectId,engine,model,select,disabled=false,compact=false}:{
+  projectId:string;engine:string;model:string;select:(value:string)=>void;disabled?:boolean;compact?:boolean}){
+  const [models,set]=useState<string[]>(),[loading,wait]=useState(false);
+  const request=useRef(0);
+  useEffect(()=>{request.current++;set(undefined);wait(false)},[engine,projectId]);
+  if(!['codex','agy','agy-cli'].includes(engine))return null;
+  const load=async()=>{
+    const id=++request.current;
+    wait(true);
+    try{
+      const list=await studioCall<string[]>(projectId,'native.models',{engine});
+      if(id===request.current)set(Array.isArray(list)?list:[]);
+    }catch{if(id===request.current)set([])}
+    finally{if(id===request.current)wait(false)}
+  };
+  return <div className="sr-catalogue">
+    {models?.length?<StudioSelect label="本机型号清单" value={model} disabled={disabled}
+      items={[{value:'',label:'默认型号'},...models.map(value=>({value,label:value}))]} onChange={select}/>:
+    <button type="button" title="只读取本机型号清单" data-testid="models.catalogue" disabled={disabled||loading} onClick={load}>
+      {loading?'读取中…':models?'重新读取':compact?model||'选择型号':'查看清单'}</button>}
+  </div>;
+}
+
 const scratch='~new';
 function hasContent(s:Talk){
   return !!(s.thread||s.files.length||s.draft.trim()||s.status==='running'||s.messages?.length||s.seq||s.error);
@@ -79,6 +103,8 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
   const {projectId}=opening;
   const {planner}=useStudioRoles(projectId);
   const [solo,onlyLead]=useState(false);
+  const [override,selectModel]=useState<string>();
+  const role=useRef(planner);role.current=planner;
   const consult=!!planner.enabled&&!!planner.members?.length;
   const activeKey='db.openTalk.'+projectId,widthKey='db.wide.'+projectId,draftKey='db.talkDraft.'+projectId+'.';
   const follow=useRef(true),blocks=useRef(0),generation=useRef(0);
@@ -123,7 +149,7 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     if(!s)throw Error('会话不可用');
     if(s.id===scratch){
       if(!requireSession&&!latest.current.trim())return s;
-      const saved=await call<Talk>('talk.create',{engine:s.engine});
+      const saved=await call<Talk>('talk.create',{engine:s.engine,model:s.model});
       if(!mounted.current)return saved;
       sessionStorage.setItem(activeKey,saved.id);
       update(saved);sessionStorage.removeItem(draftKey+scratch);
@@ -134,14 +160,14 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
   }
   async function choose(id?:string,engine?:string){
     if(current.current)await flush();
-    const fresh:Talk={id:scratch,engine:engine||current.current?.engine||sessionStorage.getItem(activeKey+'.engine')||'codex',
+    const fresh:Talk={id:scratch,engine:preferredEngine(engine,current.current?.engine,sessionStorage.getItem(activeKey+'.engine'),role.current.provider),
       version:0,status:'idle',messages:[],title:'新讨论',draft:'',files:[]};
     const s=id&&id!==scratch?await call<Talk>('talk.get',{id}):fresh;
     if(!mounted.current)return;
     sessionStorage.setItem(activeKey,s.id);
     sessionStorage.setItem(activeKey+'.engine',s.engine);
     if(mobileHistory()&&current.current)showSide(false);
-    setSent(0);
+    setSent(0);selectModel(undefined);
     if(!id)setCreated(1);
     const patch=readDraft(draftKey,s);
     // A previous reply may already be long. Reopening via Space should still land
@@ -204,10 +230,15 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
   }
   function toggle(manual=true){
     const rect=surface.current?.getBoundingClientRect();
+    if(!manual)follow.current=true;
     keepSmall.current=expanded;
     if(!expanded)showSide(!mobileHistory());
     expand(!expanded);
-    requestAnimationFrame(()=>{void morph(false,rect);if(manual)input.current?.focus({preventScroll:true})});
+    requestAnimationFrame(()=>{
+      void morph(false,rect);
+      if(manual)input.current?.focus({preventScroll:true});
+      else if(log.current)log.current.scrollTop=log.current.scrollHeight;
+    });
   }
   useEffect(()=>{
     mounted.current=true;
@@ -253,7 +284,15 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
   },[running,row?.id]);
   useLayoutEffect(()=>{
     if(!closing.current)sessionStorage.setItem(widthKey,expanded?'1':'0');
-    if(follow.current)end.current?.scrollIntoView({block:'nearest'});
+    const container=log.current;
+    if(!container)return;
+    const pin=()=>{if(follow.current)container.scrollTop=container.scrollHeight};
+    pin();
+    // The history column and wrapped lines settle after an expanded layout.
+    const resize=new ResizeObserver(pin);
+    resize.observe(container);
+    for(const message of container.children)resize.observe(message);
+    return ()=>resize.disconnect();
   },[expanded,row?.id,row?.messages.length,row?.progress?.length,running]);
   useLayoutEffect(()=>{
     if(!row||expanded||keepSmall.current||closing.current||composing||!input.current||!log.current)return;
@@ -279,9 +318,11 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     window.addEventListener('keydown',fallback);
     return ()=>window.removeEventListener('keydown',fallback);
   });
+  const roleModel=(row?.engine==='agy'?'agy-cli':row?.engine)===planner.provider?planner.model:'';
+  const chosenModel=override??row?.model??roleModel;
   function send(){
     if(!row||running||pending||(!draft.trim()&&!row.files.length))return;
-    enqueue(async()=>{const s=await flush();update(await call<Talk>('talk.send',{id:s.id,version:s.version,...(solo||!consult?{solo:true}:{consultants:planner.members})}),true);setSent(n=>n+1)});
+    enqueue(async()=>{const s=await flush();update(await call<Talk>('talk.send',{id:s.id,version:s.version,...(!s.thread&&chosenModel&&{model:chosenModel}),...(solo||!consult?{solo:true}:{consultants:planner.members})}),true);setSent(n=>n+1)});
   }
   const draftCount=list.filter(s=>(s.id===row?.id?draft:s.draft)||s.files.length).length;
   const lastFileMessage=React.useMemo(()=>row?.messages.slice().reverse().find(m=>m.role==='user'&&m.files.length),[row?.messages]);
@@ -352,6 +393,7 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
           {row?.messages.map(m=><article key={m.seq} data-role={m.role}>
             <small>{m.role==='user'?'你':engines.find(e=>e.value===row.engine)?.label}</small>
             <div>{m.text}</div>
+            {m.invocation&&<small className="qd-proof" data-testid="talk.receipt">{modelSummary(m.invocation)}</small>}
             {lastFileMessage===m&&<small><span data-testid="request.fileMode">文件引用</span> · <span data-testid="message.attachmentCount">{m.files.length}</span></small>}
             {m.files.map(f=><FileChip key={f.id} id={row.id} file={f} projectId={projectId} recent={lastFileMessage===m&&m.files[0]===f}
               reuse={pending||running||row.files.some(x=>x.id===f.id)?undefined:()=>reuse(f.id)}/>)}</article>)}
@@ -385,6 +427,8 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
                 const old=await flush();if(old.files.length)throw Error('已有附件，请先移除或另开讨论');
                 await choose(undefined,value);if(!old.thread&&old.draft){text(old.draft);await flush()}
               })}}/>}
+            {row&&!row.thread&&<ModelMenu key={row.engine} projectId={projectId} engine={row.engine} model={chosenModel}
+              select={selectModel} disabled={pending||running} compact/>}
             <span className="qd-push"/>
             {draft.trim()&&!running&&row&&<small>{row.draft===draft?'草稿已保存':pending?'保存中…':''}</small>}
             {running?<button data-testid="talk.cancel" className="qd-send" aria-label="停止" onClick={()=>enqueue(async()=>{update(await call<Talk>('talk.cancel',{id:row.id,version:row.version}),true)})}><Glyph name="stop"/></button>:

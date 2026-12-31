@@ -4,12 +4,14 @@ import {bi} from '../lib/i18n';
 import type {DraftTask,RunDetail} from '../types';
 import {FactoryPanel,type PanelProps,type Source} from './FactoryPanel';
 import {StudioTask} from './StudioTask';
-import {studioCall} from './QuickDiscussion';
+import {studioCall,ModelMenu} from './QuickDiscussion';
 import {stages,shelved as idlePlanChange,waitingForMerge,buildLabel,stageOf,activeWork,holdText,factoryItems,factoryPreferences,identityOf,laneWindow,unitCards,type FactoryItem,type UnitCard} from '../lib/factory';
 import {StudioSelect} from './StudioControls';
 import '../styles/flow-picker.css';
+import '../styles/acceptance.css';
 import {useFactoryMotion} from './useFactoryMotion';
-import {useStudioRoles} from '../lib/studioRoles';
+import {useStudioRoles,modelSummary,type Invocation} from '../lib/studioRoles';
+import {DeliveryResume} from './DeliveryResume';
 import {FactoryMonitors} from './FactoryMonitors';
 
 const icons={
@@ -198,6 +200,61 @@ function Receipts({data,open}:{data:Chain;open:(id:string)=>void}){
       {round.commit&&<code title={round.commit}>{round.commit.slice(0,8)}</code>}
       {round.checks?.map((c,i)=><small key={i}>{c.check} · {c.status}</small>)}
     </div>}
+  </section>;
+}
+
+type Assignment={engine:string;resolved:string;model:string;revision:string;state:string;round:number;
+  folder?:string;paths:string[];reason?:string;receipt?:Invocation;message?:string};
+const methods=[{label:'跟随项目',value:'project'},{label:'当前会话',value:'session'},
+  {label:'Codex',value:'codex'},{label:'AGY',value:'agy'}];
+function TaskAssignment({projectId,card}:{projectId:string;card:UnitCard}){
+  const [record,set]=useState<Assignment>(),[engine,pick]=useState('project'),[model,select]=useState('');
+  const [busy,lock]=useState(false),[issue,fail]=useState('');
+  const mounted=useRef(false);
+  async function request(action:string){
+    if(busy)return;
+    lock(true);fail('');
+    try{
+      const next=await studioCall<Assignment>(projectId,'assignment.'+action,{draftId:card.id,
+        version:card.version,taskId:card.unitId,revision:record?.revision,
+        ...(action==='save'&&{engine,model}),...(action==='start'&&{confirmed:true})});
+      if(!mounted.current)return;
+      set(next);pick(next.engine);select(next.model);
+    }catch(e){if(mounted.current)fail(e instanceof Error?e.message:'无法读取分工')}
+    finally{if(mounted.current)lock(false)}
+  }
+  useEffect(()=>{mounted.current=true;void request('get');return ()=>{mounted.current=false}},[]);
+  useEffect(()=>{
+    if(!busy&&record?.state==='running'&&record.resolved!=='session'&&!issue){
+      const id=setTimeout(()=>void request('get'),1800);return ()=>clearTimeout(id);
+    }
+  },[record,busy,issue]);
+  if(!record)return <p role="status">{issue||'正在读取任务分工…'}</p>;
+  const editable=['draft','queued'].includes(record.state);
+  const modified=record.state==='draft'||engine!==record.engine||model!==record.model;
+  const display=methods.find(m=>m.value===record.resolved)?.label;
+  return <section className="fb-assignment" data-testid="task.assignment">
+    <strong>副本分工 · {card.unitId}</strong>
+    <small>只在本地副本运行。正式计划、项目文件和发布权限保持不变。</small>
+    {editable?<div className="fb-routing">
+      <StudioSelect testId="assignment.engine" label="此任务的执行方式" value={engine} items={methods}
+        disabled={busy} onChange={e=>{pick(e);select('')}}/>
+      {['agy','codex'].includes(engine)&&<ModelMenu key={engine} projectId={projectId} engine={engine} model={model}
+        select={select} disabled={busy} compact/>}
+      {!modified&&<small>{display} · {record.model||'沿用默认'}</small>}
+      {(modified||!card.unmet.length)&&<button type="button" disabled={busy} data-testid="assignment.confirm"
+        onClick={()=>void request(modified?'save':'start')}>{modified?'保存分工':record.resolved==='session'?'领取副本':'确认调用模型'}</button>}
+    </div>:<div className="fb-routing">
+      <span>{display} · 第 {record.round} 轮 · {record.state==='running'?'进行中':record.state==='returned'?'已交回':record.state==='done'?'已收起':'已暂停'}</span>
+      {record.state==='running'&&<button disabled={busy} onClick={()=>void request('stop')}>停止</button>}
+      {(record.state==='returned'||record.state==='running'&&record.resolved==='session')&&
+        <button disabled={busy} onClick={()=>void request('collect')}>收回副本</button>}
+    </div>}
+    {editable&&<small>{card.unmet.length?'存在前序依赖，请按正式计划运行。':'范围 · '+(record.paths?.join('、')||'仅分析')}</small>}
+    {record.folder&&<code>{record.folder}</code>}
+    {record.receipt&&<small>{modelSummary(record.receipt)}</small>}
+    {record.message&&<p>{record.message}</p>}
+    {(issue||record.reason)&&<small role="alert">{issue||record.reason}</small>}
   </section>;
 }
 
@@ -401,6 +458,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
     return parent&&shelved(parent)?rest:[...graph,...rest];
   },[parents,parent,graph]);
   const selected=cards.find(c=>c.key===prefs.focus||c.follows?.includes(prefs.focus))||graph.find(c=>c.key===prefs.focus);
+  const deliveryRun=parent?.run||selected?.run;
   const chain=useReceipts(projectId,selected,refresh);
   const latest=chain?.data?.rounds.findLast(r=>r.runId===selected?.run?.id);
   const active=graph.find(c=>c.key===selected?.key)||graph.find(c=>c.lane==='attention')||
@@ -417,6 +475,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   const pauses=flows.filter(c=>c.run?.paused&&c.run.phase!=='complete'&&!c.run.mergePending);
   const tucked=pauses.filter(c=>shelved(c)&&hiddenPauses.has(pauseKey(c)));
   const pausedRuns=pauses.filter(c=>!tucked.includes(c));
+  const actionable=pausedRuns.filter(c=>!shelved(c)&&!c.run?.active?.length);
+  const pauseOrder=[...actionable,...pausedRuns.filter(c=>!actionable.includes(c))];
   function tuck(c:FactoryItem,hide:boolean){
     if(!shelved(c))return;
     const next=new Set(hiddenPauses);
@@ -435,7 +495,18 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   // list_runs is newest first. Browsing an older graph must not redirect the
   // global action to an earlier build. Its own card remains accessible.
   const pending=pendingBuilds[0];
-  const openBuild=(card:UnitCard)=>show('acceptance',{projectId,runId:card.id});
+  const [buildMenu,menu]=useState(false);
+  const buildList=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(!buildMenu)return;
+    const outside=(event:PointerEvent)=>{if(!buildList.current?.contains(event.target as Node))menu(false)};
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();menu(false);buildList.current?.querySelector('button')?.focus()}};
+    document.addEventListener('pointerdown',outside);
+    document.addEventListener('keydown',escape);
+    return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)};
+  },[buildMenu]);
+  useEffect(()=>menu(false),[projectId,offline]);
+  const openBuild=(card:UnitCard)=>{menu(false);show('acceptance',{projectId,runId:card.id})};
   const acceptHint=offline?bi('请先刷新看板，重新连接项目','Refresh the board to reconnect'):
     pending?bi('验收已合入的变更 · ','Try merged changes · ')+pending.title:
     bi('暂无待验收的交付，合入后可在这里体验','No deliveries to accept. Merged builds will appear here.');
@@ -539,8 +610,10 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   }
   function pauseRow(c:FactoryItem,hidden:boolean){
     const draft=snapshot.drafts.find(d=>d.id===c.run?.draftId);
-    return <div className="fb-pause-row" key={c.key}>
-      <div><strong>{c.title}</strong><small>{flowVersion(c)}</small></div>
+    const stage=stageOf(asCard(c));
+    const label=lanes()[stages.indexOf(stage as typeof stages[number])]||bi('已暂停','Paused');
+    return <div data-current={actionable.includes(c)} className="fb-pause-row" key={c.key}>
+      <div><strong>{c.title}</strong><small>{label} · {flowVersion(c)}</small></div>
       <p><b>{holdText(c.run)||bi('已暂停','Paused')}</b> · {pauseHelp(c)}</p>
       <div>
         <button type="button" onClick={()=>{select(asCard(c));showArchive(false);showDetails(true)}}>{bi('查看轨迹','Trace')}</button>
@@ -570,7 +643,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   const blocked=parent?.lane==='attention'&&parent?.run?.paused;
   const canPrepare=active&&!data?.error&&!offline&&!active.unmet.length&&!active.invalid&&active.lane==='plan';
   return createPortal(<div className="ff-shell fb-root" ref={shell}
-      data-testid="factory.panel" data-layout={prefs.lanes?"lanes":"overview"} data-appearance={theme} data-project={projectId} data-protected={!!(details||archive||discussion||query||newTask)}
+      data-testid="factory.panel" data-layout={prefs.lanes?"lanes":"overview"} data-appearance={theme} data-project={projectId} data-protected={!!(details||archive||discussion||query||newTask||buildMenu)}
       onDragOver={e=>{if(!newTask&&e.dataTransfer.types.includes('Files'))e.preventDefault()}}
       onDrop={e=>{if(!newTask&&e.dataTransfer.files.length){e.preventDefault();discussionEvent(Array.from(e.dataTransfer.files))}}}
       aria-label="DevBaton">
@@ -590,9 +663,19 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
       <span className="fb-spacer"/>
       <button type="button" data-testid="demo.play" title={bi('用模拟数据体验任务流转','Watch the simulated workflow')} onClick={()=>preview(true)}><Mark k="play"/>{bi('动效演示','Demo')}</button>
       <button type="button" data-testid="factory.present" className="fb-line"><Mark k="screen"/>{bi('展示','Present')} <kbd>F</kbd></button>
-      <button type="button" data-testid="accept.open" title={acceptHint} disabled={offline||!pending}
-        onClick={()=>pending&&openBuild(pending)}>
-        <Mark k="done"/>{bi('最终验收','Acceptance')}{pending&&<span className="fb-ready-count">{pendingBuilds.length}</span>}</button>
+      <div className="fb-builds" ref={buildList}>
+        <button type="button" data-testid="accept.open" title={acceptHint} disabled={offline||!pending}
+          aria-expanded={pendingBuilds.length>1?buildMenu:undefined}
+          onClick={()=>pendingBuilds.length>1?menu(!buildMenu):pending&&openBuild(pending)}>
+          <Mark k="done"/>{bi('最终验收','Acceptance')}{pending&&<span className="fb-ready-count">{pendingBuilds.length}</span>}</button>
+        {buildMenu&&pendingBuilds.length>1&&<div className="fb-pick-menu" role="group" aria-label={bi('选择构建','Choose build')}>
+          <small>{bi('选择待验收的构建','Choose a build to try')}</small>
+          {pendingBuilds.map((c,i)=><button type="button" key={c.id} disabled={offline} title={c.title}
+            data-testid={i===0?'accept.buildCurrent':'accept.build.'+c.id} onClick={()=>openBuild(c)}>
+            <strong>{c.title}</strong><small>{c.run?.pr?.number?'PR #'+c.run.pr.number:c.id.slice(-8)} · {buildLabel(c)}</small>
+          </button>)}
+        </div>}
+      </div>
       <SettingsMenu projectId={projectId} theme={theme} runId={selected?.run?.id||parent?.run?.id}/>
       {source.newTask&&<button type="button" data-testid="factory.task" className="fb-create" onClick={()=>creating(true)}><Mark k="plus"/>{bi('新建任务','New task')}</button>}
       {close&&<button type="button" aria-label={bi('返回工作台','Back to workspace')} data-testid="factory.close" onClick={close}><Mark k="close"/></button>}
@@ -607,6 +690,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
           {graph.length>0&&<small className="fb-tag">{completedUnits} / {graph.length} {bi('已实现','implemented')}</small>}
           {blocked&&<button className="fb-blocked" onClick={()=>{if(parent){select(asCard(parent));showDetails(true)}}}><Mark k="warn"/>{bi('交付已暂停','Paused')}</button>}
           <span className="fb-spacer"/>
+          {deliveryRun&&(deliveryRun.candidateSha||deliveryRun.pr?.number||deliveryRun.phase==='complete')&&
+            <DeliveryResume key={projectId+':'+deliveryRun.id} projectId={projectId} run={deliveryRun} offline={offline} refresh={()=>bump(i=>i+1)}/>}
           <small data-testid="factory.source">{offline?bi('离线快照','Offline snapshot'):bi('真实项目','Live project')}</small>
           <small data-testid="project.current">{projectId}</small>
           <button type="button" data-testid="events.sync" aria-label={bi('刷新看板','Refresh board')} onClick={()=>bump(i=>i+1)}><Mark k="refresh"/></button>
@@ -625,6 +710,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
               {active.unmet.length>0&&<span>{bi('等待','Waiting for')} <b data-testid="task.blocker">{active.unmet.join(' · ')}</b></span>}</>}
             <small>{(ticket&&criteria?.id===ticket.taskId&&criteria.value)||active?.title||match?.title}</small></>}
           <span className="fb-spacer"/>
+          {active?.unitId&&active.kind==='draft'&&!source.project.preview&&!snapshot.info?.readOnly&&
+            <button type="button" disabled={offline} onClick={()=>{select(active);showDetails(true)}}>分工<Mark k="next"/></button>}
           {active&&!isSingle&&active.lane!=='end'&&<button type="button" data-testid="task.run" disabled={!canPrepare} onClick={()=>{if(active.kind==='draft')source.open('draft',active.id);else{select(active);showDetails(true)}}}>
             {bi('任务详情','Task details')}<Mark k="next"/></button>}
           {chain?.data&&latest&&<span data-testid="build.state">{latest.verifiedSource&&latest.build?bi('已验证','Verified'):bi('未验证','Unverified')}</span>}
@@ -646,7 +733,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
           <button type="button" data-testid="filter.running" aria-selected={prefs.running} onClick={()=>save(p=>({...p,running:true,pages:{}}))}>
             {bi('运行中','Running')} <span data-testid="factory.running">{running.length}</span></button>
         </div>
-        {!!pausedRuns.length&&<button type="button" data-testid="paused.open" className="fb-line" onClick={()=>showArchive('paused')}>
+        {!!pausedRuns.length&&<button type="button" data-testid="paused.open" data-current={actionable.length>0}
+          title={actionable.length?actionable[0].title+' · '+pauseHelp(actionable[0]):undefined} className="fb-line" onClick={()=>showArchive('paused')}>
           {bi('已暂停','Paused')} {pausedRuns.length}</button>}
         <button type="button" data-testid="archive.open" className="fb-line" onClick={()=>showArchive(true)}><Mark k="box"/>{bi('归档','History')} {completed.length}</button>
       </div>
@@ -733,7 +821,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         {storageError&&archive&&<p role="alert">{bi('无法存储偏好，记录位置未变。','Could not save preference. Record unchanged.')}</p>}
         {archive==='paused'?<div className="fb-shelved">
           <p>{bi('仅可收起已停止执行的旧计划。收起后可在「归档」中找回，运行状态与证据保持不变。','Only idle outdated plans can be tucked away. Find them in History. Run status and evidence are preserved.')}</p>
-          {pausedRuns.map(c=>pauseRow(c,false))}
+          {!!actionable.length&&<strong data-testid="pause.current">{bi('当前阻塞','Needs attention')} {actionable.length}</strong>}
+          {pauseOrder.map(c=>pauseRow(c,false))}
           {!pausedRuns.length&&<p>{bi('暂无待处理的暂停记录','No pauses to address')}</p>}
           {!!tucked.length&&<button type="button" onClick={()=>showArchive(true)}>{bi('查看已收起的记录','View tucked records')} · {tucked.length}<Mark k="next"/></button>}
         </div>:archive?<>{!!tucked.length&&<div className="fb-shelved">
@@ -742,6 +831,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         </div>}
         <div className="fb-list"><p>{bi('这里保留已结束的任务和运行。构建的体验与归档决定可在最终验收中查看。','Finished work. Build decisions are available in Acceptance.')}</p>{completed.map(c=><button type="button" key={c.key} onClick={()=>{select(c);showArchive(false);showDetails(true)}}>{c.title}<small>{labelOf(c)}</small></button>)}
           {!completed.length&&<p>{bi('暂无已完成任务','No completed tasks')}</p>}</div></>:selected&&<>
+          {selected.kind==='draft'&&selected.unitId&&!offline&&!source.project.preview&&!snapshot.info?.readOnly&&
+            <TaskAssignment key={projectId+':'+selected.key+':'+selected.version} projectId={projectId} card={selected}/>}
           <FactoryMonitors trace card={selected} labels={captions} color="var(--accent)" source={{projectId,wf:source.wf,info:snapshot.info,ticket:source.ticket,
             preview:offline||source.project.preview||source.project.profile!=='delivery'}}>
           {selected.unitId&&selected.run&&(!chain?<p role="status">{bi('正在读取构建…','Loading builds…')}</p>:
