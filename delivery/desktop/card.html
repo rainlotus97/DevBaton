@@ -311,16 +311,19 @@ footer{justify-content:space-between;flex-wrap:wrap}
   <div class="project-glyph" aria-hidden="true"><svg viewBox="0 0 44 40" width="44" height="40" fill="none"><path fill="#edaf20" d="M3 9a4 4 0 0 1 4-4h10l5 5h15a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><rect x="7" y="11" width="30" height="18" rx="2" fill="#fff"/><path fill="#ffc54b" d="M2 18a3 3 0 0 1 3-3h34a3 3 0 0 1 3 3l-2 14a4 4 0 0 1-4 3H8a4 4 0 0 1-4-3Z"/></svg></div>
   <h1 data-i18n="project.pickTitle">选择工作项目</h1>
   <p data-i18n="project.pickHint">项目选择仅在当前页面生效，可随时切换。</p>
+  <button id="firstFactory" class="subtle" data-testid="factory.preview" data-i18n="home.factoryPreview">预览 DevBaton</button>
   <div id="pickerPanel">
     <div class="row"><input type="search" id="searchProjects" data-i18n-placeholder="project.search" placeholder="搜索项目" aria-label="搜索项目"><button id="refreshProjects" class="subtle" type="button">刷新项目</button></div>
     <ul id="projectList" aria-label="项目清单"></ul><p id="emptyResults" data-i18n="project.emptySearch" hidden>没有匹配的项目</p>
     <button id="createLocal" aria-haspopup="dialog" class="primary" data-i18n="project.new">＋ 新建项目</button>
   </div>
 </div>
+<div id="factoryPreview" hidden></div>
 <div id="projectHome" data-testid="workspace.home" hidden>
   <div class="pageTitle" id="homeTitle">
     <div class="row"><h1 data-i18n="home.title">交付工作台</h1><span id="homeScopeBadge" class="badge" hidden></span></div>
     <div class="row">
+      <button id="homeFactory" class="subtle" data-testid="home.factory" data-i18n="home.factory">DevBaton</button>
       <button id="homeConnectRepo" class="subtle" hidden data-i18n="home.connectRepo">接入本地仓库</button>
       <details id="newAction"><summary class="primary" data-i18n="home.new">＋ 新建</summary>
         <div><button id="startTask" data-i18n="home.newTask">新建任务</button><button id="startBrief" data-i18n="home.newBrief">从需求开始</button></div>
@@ -589,7 +592,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <button type="button" id="newBinding" class="subtle"></button>
     <button type="button" id="newWorkflow" class="subtle"></button>
   </div>
-  <form id="bindingForm" hidden>
+  <form id="bindingForm" novalidate hidden>
     <small id="bindingHint"></small>
     <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
     <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
@@ -598,7 +601,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <div id="migrationSource" hidden><label for="sourceProject">迁移临时项目（保留原件）</label><select id="sourceProject"></select></div>
     <p id="migrationPreview" role="status" hidden></p>
     <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
-    <footer><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
+    <footer><button type="button" class="subtle" id="checkRepo" data-testid="bindings.choose">检查目录</button><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
   </form>
   <span id="bindingStatus" data-testid="bindings.status" role="status"></span>
 </dialog>
