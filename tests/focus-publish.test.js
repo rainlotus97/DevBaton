@@ -146,3 +146,20 @@ test('C46 unknown, missing and mixed diffs cannot borrow a service exemption',as
     assert.equal(read().eligible,false);
   }
 });
+
+test('reconcile the deployment SHA only from a verified merged GitHub PR',async t=>{
+  const {hub,publish,merge}=await fixture(t);
+  publish();
+  hub.pr.merged=true;
+  for(const sha of [undefined,'not-a-commit','f'.repeat(40)]) {
+    hub.pr.merge_commit_sha=sha;
+    const state=await merge();
+    assert.equal(state.status,'already-merged');
+    assert.equal(state.sha,sha?.length===40?sha:undefined);
+  }
+  hub.pr.head.sha='e'.repeat(40);
+  const state=await merge();
+  assert.equal(state.code,'PR_CHANGED');
+  assert.equal(state.sha,undefined);
+  assert.equal(hub.writes.length,0);
+});

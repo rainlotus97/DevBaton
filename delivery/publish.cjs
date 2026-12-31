@@ -359,7 +359,10 @@ function validPolicyDecision(config, run) {
 async function autoMergeAfterPublish(config, run, artifacts, signal, current = () => true) {
   const guard = () => validPolicyDecision(config,run) && current() === true;
   if (!guard()) return {status:'authorization-required'};
-  if (['merged','already-merged'].includes(run.mergeResult?.status)) return {status:'already-merged'};
+  if (['merged','already-merged'].includes(run.mergeResult?.status)) {
+    const {sha} = run.mergeResult;
+    return {status:'already-merged', ...(SHA.test(sha) && {sha})};
+  }
   policyEvidence(config,run,artifacts);
   const approval = {confirm:true, runId:run.id, number:run.pr.number, acceptanceKey:run.decision.acceptanceKey,
     target:run.target, repository:run.repository, sha:run.candidateSha, baseSha:run.baseline.baseSha, guard};
@@ -407,15 +410,18 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
       return item;
     }
     function state(item) {
-      if (item.merged === true) return 'already-merged';
-      if (item.state !== 'open' || item.draft !== false) return 'waiting';
-      if (item.mergeable === false) return 'return-to-developer';
-      if (item.base.sha !== approval.baseSha) return 'base-changed';
-      if (item.mergeable !== true || item.mergeable_state !== 'clean') return 'waiting';
+      if (item.merged === true) {
+        const sha = item.merge_commit_sha;
+        return {status:'already-merged', ...(typeof sha === 'string' && SHA.test(sha) && !/^0+$/.test(sha) && {sha})};
+      }
+      if (item.state !== 'open' || item.draft !== false) return {status:'waiting'};
+      if (item.mergeable === false) return {status:'return-to-developer'};
+      if (item.base.sha !== approval.baseSha) return {status:'base-changed'};
+      if (item.mergeable !== true || item.mergeable_state !== 'clean') return {status:'waiting'};
     }
     const first = await current();
     const hold = state(first);
-    if (hold) return {status:hold};
+    if (hold) return hold;
     const commits = '/commits/' + candidateSha;
     const [reviews, runs, statuses] = await Promise.all([
       call(route + '/reviews?per_page=100'),
@@ -439,7 +445,7 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
       draft:false,open:true,approved,checks:pass?'PASS':'BLOCKED',mergeable:true},approval);
     if (status !== 'ready') return {status};
     const changed = state(await current());
-    if (changed) return {status:changed};
+    if (changed) return changed;
     if (approval.guard) {
       if (!approval.guard()) return {status:'authorization-required'};
       policyEvidence(config,run,artifacts);
@@ -450,8 +456,9 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
       if (result.merged === true && SHA.test(result.sha)) return {status:'merged',sha:result.sha};
     } catch (error) {
       if (signal.aborted) throw error;
-      if (!(await current()).merged) throw error;
-      return {status:'already-merged'};
+      const reconciled = state(await current());
+      if (reconciled?.status !== 'already-merged') throw error;
+      return reconciled;
     }
     return {status:'waiting'};
   } finally { merging.delete(key); }
