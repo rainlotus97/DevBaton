@@ -1,3 +1,4 @@
+import {StudioSwitch} from '../components/StudioControls';
 import {CoverageView,SourceDetails,type SourceCard} from '../components/DeliveryContext';
 import {PlanDocuments} from '../components/PlanDocuments';
 import {useRoleModels} from '../lib/roleModels';
@@ -108,7 +109,14 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
   const [rawJson, setRawJson] = useState('');
   const [dirty, setDirty] = useState(creating);
   const [validated, setValidated] = useState<any>(null);
-  const modelLabel=useRoleModels(project.id,deps,info,()=>setValidated(null));
+  const validationRequest=React.useRef(0);
+  const invalidate=()=>{
+    validationRequest.current++;
+    setValidated(null);
+  };
+  const modelLabel=useRoleModels(project.id,deps,info,invalidate);
+  const knownVersion=draftsMeta.find(d=>d.id===draftId)?.version;
+  const loadedProject=React.useRef(project.id);
   const [showHistory, setShowHistory] = useState(false);
   const [flowFallback, setFlowFallback] = useState<any>(null);
   const [statusLine, setStatusLine] = useState('');
@@ -119,13 +127,20 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
   const [editorModal, setEditorModal] = useState<'form' | 'json' | null>(creating ? 'form' : null);
 
   useEffect(() => {
+    invalidate();
+    // A background version update may revoke approval, never discard local edits.
+    if (!creating && dirty && loadedId===draftId && loadedProject.current===project.id) {
+      setStatusLine(bi('草案已有新版本，已保留当前编辑。', 'Newer draft available. Local edits kept.'));
+      return;
+    }
+    loadedProject.current=project.id;
+    setBusy(false);
     if (creating) {
       const blank = blankDraftSkeleton(info);
       setResolvedId('');
       setDraftVersion(0);
       setRawJson(JSON.stringify(blank, null, 2));
       setDirty(true);
-      setValidated(null);
       setFlowFallback(null);
       setStatusLine('');
       setLoadedId('__new__');
@@ -137,7 +152,6 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
     let cancelled = false;
     // Stale-while-revalidate: keep current draft on screen while loading next draft
     setLoading(true);
-    setValidated(null);
     setStatusLine('');
     setShowHistory(false);
     setInspectTaskId(null);
@@ -200,7 +214,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
     })();
 
     return () => { cancelled = true; };
-  }, [project.id, draftId, creating]);
+  }, [project.id, draftId, creating, knownVersion]);
 
   const draft: DraftDoc = useMemo(() => {
     try {
@@ -251,7 +265,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       mutator(next);
       setRawJson(JSON.stringify(next, null, 2));
       setDirty(true);
-      setValidated(null);
+      invalidate();
     } catch {
       // Ignore if raw JSON invalid
     }
@@ -270,7 +284,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       setDraftVersion(res.draftVersion);
       setRawJson(JSON.stringify(res.draft, null, 2));
       setDirty(false);
-      setValidated(null);
+      invalidate();
       setEditorModal(null);
       deps.store.state.planSelection = { kind: 'draft', id: res.draftId };
       onReload();
@@ -299,15 +313,23 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       setStatusLine(bi('请先保存草案修改。', 'Save draft changes first.'));
       return;
     }
+    invalidate();
+    const request=validationRequest.current;
     setBusy(true);
     setStatusLine(bi('正在校验…', 'Validating…'));
     try {
       const stored = await deps.wf.invoke(project.id, 'get_draft', { draftId: resolvedId });
+      if(request!==validationRequest.current)return;
+      if(stored.draftId!==resolvedId || stored.draftVersion!==draftVersion){
+        throw Error(bi('草案版本已变化，请刷新后重新校验。','Draft changed. Refresh and validate again.'));
+      }
       const res = await deps.wf.invoke(project.id, 'validate_draft', { draft: stored.draft });
-      setValidated({ ...res, draftId: stored.draftId, version: stored.draftVersion });
+      if(request!==validationRequest.current)return;
+      // Consent belongs only to this validation, never to a draft, profile or model setting.
+      setValidated({ ...res, projectId: project.id, draftId: stored.draftId, version: stored.draftVersion, mergeConsent:false });
       setStatusLine(`${bi('校验通过：', 'Validated: ')}${waves.map(w=>w.map(t=>t.id).join(' + ')).join(' → ')} · ${(res.requiredChecks || []).map((c: string) => labelCheck(c, info)).join('、')}`);
     } catch (e) {
-      setStatusLine(e instanceof Error ? e.message : 'Validation failed');
+      if(request===validationRequest.current)setStatusLine(e instanceof Error ? e.message : 'Validation failed');
     } finally {
       setBusy(false);
     }
@@ -319,6 +341,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
       return;
     }
     setBusy(true);
+    invalidate();
     setStatusLine(bi('正在启动会话运行…', 'Starting session run…'));
     try {
       const run = await deps.wf.invoke(project.id, 'start_session_run', { draftId: resolvedId, version: draftVersion });
@@ -330,15 +353,25 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
     }
   };
 
+  const currentPlan = validated && !dirty && !loading && !lockedRun && !editorModal &&
+    validated.projectId===project.id && resolvedId===draftId && validated.draftId===resolvedId &&
+    validated.version===draftVersion && (knownVersion===undefined || knownVersion===draftVersion) &&
+    typeof validated.planHash==='string' && !!validated.planHash.trim() && !!validated.revision;
+  const allowMerge = currentPlan && !project.preview && info?.execution!=='desktop' &&
+    project.profile==='delivery' && validated.profile==='delivery' && validated.mergeVerification===true &&
+    [validated.repository,validated.target].every(v=>typeof v==='string' && v.trim());
   const handleStartCli = async () => {
-    if (!validated) return;
+    if (!currentPlan || busy || info?.execution==='desktop') return;
+    const authorize=allowMerge && validated.mergeConsent===true;
+    invalidate();
     setBusy(true);
     try {
       const run = await deps.wf.invoke(project.id, 'approve_and_start', {
         draftId: validated.draftId,
         version: validated.version,
         approval: validated.revision,
-        planHash: validated.planHash
+        planHash: validated.planHash,
+        ...(authorize ? {autoMerge: validated.planHash} : {})
       });
       deps.store.state.planSelection = { kind: 'run', id: run.id };
       onReload();
@@ -374,7 +407,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
         <small className="wb-sub db-clamp-2">
           任务 <span data-testid="plan.taskCount">{draft.tasks?.length??0}</span>
           {' · 并行 ' }<span data-testid="plan.parallel">{waves.filter(w=>w.length>1).map(w=>w.map(t=>t.id).join('、')).join(' / ')||'无'}</span>
-          {' · 活跃运行 '}<span data-testid="plan.active">{runs.filter(r=>r.draftId===draftId && r.draftVersion===draftVersion && !['complete','cancelled','failed','archived'].includes(r.phase)).length}</span>
+          {' · 活跃运行 '}<span data-testid="plan.active">{relatedRuns.filter(r=>!r.simulation && r.draftVersion===draftVersion && !['complete','cancelled','failed','archived'].includes(r.phase)).length}</span>
           {' · UI 指导 '}<span data-testid="skills.ui">{draft.behaviors?.some(b=>b.ui?.kind&&b.ui.kind!=='none')?'已启用':'不适用'}</span>
         </small>
         {briefMeta && (
@@ -412,7 +445,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
                     cases: []
                   }, null, 2));
                   setDirty(false);
-                  setValidated(null);
+                  invalidate();
                 } finally {
                   setBusy(false);
                 }
@@ -426,10 +459,10 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
               {bi('保存草案', 'Save Draft')}
             </button>
           )}
-          <button type="button" className="subtle" onClick={() => setEditorModal('form')}>
+          <button type="button" className="subtle" disabled={busy} onClick={() => {invalidate();setEditorModal('form')}}>
             {bi('编辑需求与任务', 'Edit Tasks & Cases')}
           </button>
-          <button type="button" className="subtle" onClick={() => setEditorModal('json')}>
+          <button type="button" className="subtle" disabled={busy} onClick={() => {invalidate();setEditorModal('json')}}>
             {bi('高级 JSON', 'Raw JSON')}
           </button>
           {!creating && (
@@ -445,8 +478,14 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
                   {sessionAvailable && <button type="button" className="primary" disabled={busy||dirty} onClick={handleStartSession}>
                     {bi('启动当前会话执行', 'Start Session Run')}
                   </button>}
-                  {info?.execution!=='desktop' && <button type="button" className={sessionAvailable?'':'primary'} disabled={busy || dirty || !validated} data-testid="draft.startCli" onClick={handleStartCli}>
-                    {bi('后台 CLI 开工', 'Start CLI Run')}
+                  {allowMerge && <div style={{display:'flex',alignItems:'center',gap:8,minWidth:0,flexWrap:'wrap'}}>
+                    <StudioSwitch testId="draft.autoMerge" label={bi('授权本次 CLI 自动合入 PR','Authorize automatic PR merge for this CLI run')}
+                      checked={validated.mergeConsent} disabled={busy}
+                      onChange={mergeConsent=>setValidated({...validated,mergeConsent})}/>
+                    <span>{bi('本次 CLI 自动合入 PR','Auto-merge this CLI run')}</span>
+                  </div>}
+                  {info?.execution!=='desktop' && <button type="button" className={sessionAvailable?'':'primary'} disabled={busy || !currentPlan} data-testid="draft.startCli" onClick={handleStartCli}>
+                    {allowMerge&&validated.mergeConsent?bi('授权并启动 CLI','Authorize and start CLI'):bi('后台 CLI 开工', 'Start CLI Run')}
                   </button>}
                   {!sessionAvailable&&info?.workflowVersion===3&&info.execution!=='cli'&&<small className="wb-sub">多任务计划需独立派发。桌面会话请先选择单项。</small>}
                 </div>
@@ -458,6 +497,12 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
           )}
         </div>
 
+        {allowMerge&&<div className="wb-sub" aria-live="polite" style={{overflowWrap:'anywhere'}}>
+          <strong data-testid="draft.mergeTarget">{validated.repository} → {validated.target}</strong>
+          {' · '}{validated.mergeConsent
+            ?bi('仅本次 CLI 运行在全部适用检查通过后可自动合入。会话执行不继承授权。','Only this CLI run may merge after all applicable checks pass. Session runs receive no authorization.')
+            :bi('未授权自动合入。','Automatic merge is off.')}
+        </div>}
         {statusLine && <div className="wb-sub" role="status">{statusLine}</div>}
       </div>
 
@@ -727,7 +772,7 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
             onChange={(e) => {
               setRawJson(e.target.value);
               setDirty(true);
-              setValidated(null);
+              invalidate();
             }}
           />
         ) : (
