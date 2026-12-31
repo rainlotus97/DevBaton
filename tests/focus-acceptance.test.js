@@ -1,0 +1,246 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {createAcceptance}=require('../delivery/studio/acceptance.cjs');
+const {revisionFor,VERSION}=require('../delivery/protocol.cjs');
+function fixture(t){
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'trial-'));
+ t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+ const run={id:'run1',draftId:'d',units:{T02:{}},project:'demo',round:1,revision:'a'.repeat(64),candidateSha:'b'.repeat(40),
+    caseExpectations:[{id:'C1',expected:'可选择'}],mergeResult:{sha:'d'.repeat(40)},pr:{number:86}};
+ const env={project:'demo',runId:run.id,round:1,build:'441',pr:86,sourceSha:run.candidateSha,commit:run.mergeResult.sha,
+   environment:'test',digest:'a'.repeat(64),verified:true,smoke:'通过',url:'http://127.0.0.1:10001/'};
+ const machine={trial:false,returns:0,env,run,state};
+ const setup=()=>createAcceptance({state,repo:state,project:'demo',getRun:async()=>run,
+   deployment:async()=>({...env,receipt:revisionFor(env)}),verifyTrial:async()=>machine.trial,
+   rework:async(action,args)=>{machine.note=args.note;machine.returns++;return {count:1,round:2,feedback:'已保留'}}});
+ machine.call=(action,row={},note)=>setup()('accept.'+action,{runId:run.id,taskId:'T02',receipt:row.receipt,version:row.version,note},{actor:'local',canRun:true});
+ return machine;
+}
+test('C54/C58 exit has no effect, archive requires an observed trial on this exact build',async t=>{
+ const s=fixture(t),row=await s.call('open');
+ assert.equal((await s.call('open')).status,'待体验');
+ await assert.rejects(s.call('trial',row),/体验/);
+ await assert.rejects(s.call('confirm',row),/体验/);
+ s.trial=true; const trial=await s.call('trial',row);
+ assert.equal(trial.status,'已体验');
+ const done=await s.call('confirm',trial);
+ assert.equal(done.status,'已归档');assert.equal(done.archive.build,'441');
+ s.env.verified=false;
+ const {archive}=await s.call('archive');
+ assert.equal(archive.evidence.digest,s.env.digest);assert.equal(archive.actor,'local');
+ assert.equal(archive.cases[0].id,'C1');assert.equal(s.returns,0);
+ const history=await s.call('history');assert.equal(history[0].receipt,row.receipt);assert.equal(history[0].taskId,'T02');
+});
+test('C55 one decision wins across independent clients',async t=>{
+ const s=fixture(t);s.trial=true;
+ const row=await s.call('trial',await s.call('open'));
+ const other=await s.call('open');
+ await s.call('confirm',row);
+ await assert.rejects(s.call('return',other,'仍有问题'),/决定冲突/);
+ assert.equal(s.returns,0);
+});
+test('C56/C57/C69 early feedback survives a rebuild but signed experience cannot transfer',async t=>{
+ const s=fixture(t),row=await s.call('open');
+ const sent=await s.call('return',row,'环境白屏');
+ assert.equal(sent.repair.count,1);
+ assert.equal(s.note,'环境白屏');
+ assert.equal(row.trial,false);
+ assert.deepEqual(await s.call('history'),[]);
+ await s.call('return',row,'环境白屏');assert.equal(s.returns,1);
+ s.env.build='443';s.env.round=s.run.round=2;
+ const fresh=await s.call('open');
+ assert.equal(fresh.previous,'环境白屏');assert.equal(fresh.trial,false);
+ await assert.rejects(s.call('confirm',row),/版本/);
+ s.trial=true;
+ const done=await s.call('confirm',await s.call('trial',fresh));
+ assert.equal(done.archive.rounds,2);assert.equal(done.archive.originalPr,86);
+});
+test('same run and round cannot promote a swapped build',async t=>{
+ const s=fixture(t);await s.call('open');
+ s.env.build='442';
+ await assert.rejects(s.call('open'),/版本冲突/);
+});
+
+test('localhost acceptance provider must confirm a completed exercise for the observed artifact',async t=>{
+ const {once}=require('node:events');
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'trial-web-'));
+ const run={id:'r',project:'p',round:1,draftId:'one',units:{T02:{}},candidateSha:'a'.repeat(40),
+  mergeResult:{status:'merged',sha:'b'.repeat(40)},pr:{number:9,candidateSha:'a'.repeat(40)}};
+ const data={build:'342',sourceSha:run.candidateSha,project:'p',runId:'r',round:1,
+   pr:9,commit:run.mergeResult.sha,environment:'preview',digest:require('node:crypto').createHash('sha256').update('build').digest('hex')};
+ let completed=false;
+ const server=require('node:http').createServer((req,res)=>{
+   if(req.url==='/artifact')return res.end('build');
+   if(req.url.startsWith('/trial?'))return res.end(JSON.stringify({build:data.build,receipt:revisionFor(data),completed}));
+   res.end(JSON.stringify({...data,healthy:true}));
+ });
+ server.listen(0,'127.0.0.1');await once(server,'listening');
+ t.after(()=>{server.close();fs.rmSync(state,{recursive:true,force:true})});
+ const base={state,repo:state,project:'p',getRun:async()=>run,
+   environment:{name:'preview',origin:'http://127.0.0.1:'+server.address().port}};
+ const deployment=require('../delivery/studio/deployment.cjs').createDeployment(base);
+ const call=createAcceptance({...base,deployment});
+ const access={actor:'local',canRun:true};
+ const open=await call('accept.open',{runId:'r'},access);
+ await assert.rejects(call('accept.trial',open,access),/体验/);
+ completed=true;
+ const trial=await call('accept.trial',open,access);
+ assert.equal((await call('accept.open',{runId:'r'},{...access,actor:'guest'})).trial,false);
+ const done=await call('accept.confirm',trial,access);
+ assert.equal(done.archive.build,'342');
+});
+
+function manyTasks(t){
+ const s=fixture(t);
+ const tasks=Array.from({length:19},(_,i)=>({id:'T'+String(i+1).padStart(2,'0'),title:i===10?'面板管理深浅视觉基准':'交付任务 '+(i+1)}));
+ Object.assign(s.run,{tasks,title:'项目工作台与交付验收',phase:'review',paused:true,hold:{message:'评审缺少回归记录'},
+   units:Object.fromEntries(tasks.map((task,i)=>[task.id,{state:i<17?'PASS':'RUNNING'}])),
+   caseExpectations:[{id:'C34',owner:'T11',check:'functional',expected:'确认后重新打开能看到基准图'}],
+   evidence:[{version:VERSION,check:'functional',status:'PASS',candidateSha:s.run.candidateSha,platform:'web',revision:s.run.revision,
+     cases:[{id:'C34',status:'PASS',trace:{sha256:'c'.repeat(64)}}]},{check:'review',status:'PASS',candidateSha:'e'.repeat(40)}],platform:'web'});
+ const options={state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run,
+   deployment:async()=>({...s.env,receipt:revisionFor(s.env)})};
+ return {...s,read:args=>createAcceptance(options)('accept.open',{runId:s.run.id,...args},{actor:'local',canRun:true})};
+}
+test('the readiness view lists current proof before task choice and never exposes stale passes',async t=>{
+ const s=manyTasks(t);
+ s.env.verified=false;s.env.status='未配置验收环境';
+ const before=fs.readdirSync(s.state);
+ const overview=await s.read();
+ assert.equal(overview.verified,false);
+ assert.equal(overview.tasks,undefined);
+ assert.equal(overview.status,'未配置验收环境');
+ assert.equal(overview.summary.total,19);
+ assert.equal(overview.summary.done,17);
+ assert.equal(overview.summary.blocker,s.run.hold.message);
+ assert.deepEqual(overview.summary.cases,[{id:'C34',expected:'确认后重新打开能看到基准图',status:'PASS'}]);
+ assert.equal(overview.summary.checks.find(c=>c.name==='review').status,'STALE');
+ assert.equal((await s.read({taskId:'T11'})).summary.title,'面板管理深浅视觉基准');
+ const evidence=s.run.evidence[0];
+ delete evidence.cases[0].trace;
+ const missingTrace=(await s.read()).summary;
+ assert.equal(missingTrace.checks.find(c=>c.name==='functional').status,'INVALID');
+ assert.equal(missingTrace.cases[0].status,'INVALID');
+ s.run.evidence.push(evidence);
+ assert.equal((await s.read()).summary.cases[0].status,'CONFLICT');
+ s.run.evidence.pop();evidence.cases[0].trace={sha256:'c'.repeat(64)};
+
+ assert.deepEqual(fs.readdirSync(s.state),before);
+ await assert.rejects(s.read({taskId:'T20'}),/未知任务/);
+ s.env.verified=true;s.env.status='已部署';
+ const prepared=await s.read();
+ assert.equal(prepared.tasks.length,19);
+ assert.equal(prepared.receipt,undefined);
+ assert.equal((await s.read({taskId:'T11'})).taskId,'T11');
+});
+
+test('an empty archive never presents a task list and a lone archive opens directly',async t=>{
+ const s=fixture(t);
+ s.run.units.T01={};
+ const read=()=>createAcceptance({state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run})('accept.archive',{runId:'run1'});
+ const absent=await read();
+ assert.equal(absent.status,'暂无归档');
+ assert.equal(absent.tasks,undefined);
+ const row=await s.call('open');
+ s.trial=true;
+ await s.call('confirm',await s.call('trial',row));
+ const result=await read();
+ assert.equal(result.taskId,'T02');
+ assert.equal(result.archive.build,'441');
+ assert.equal(result.tasks,undefined);
+});
+
+test('blocked acceptance stays compact and readable in both themes, task search opens only for a verified build', async t=>{
+ const s=manyTasks(t);
+ s.env.status='未配置验收环境';s.env.verified=false;
+ const {launchBrowser}=require('../packages/verifier/playwright-collector');
+ const browser=await launchBrowser(require('playwright-core').chromium);
+ t.after(()=>browser.close());
+ const assets=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:path.resolve(__dirname,'..'),contents:`
+   import React from 'react';import {createRoot} from 'react-dom/client';
+   import {EnvironmentAcceptance} from './web/src/components/EnvironmentAcceptance';
+   import './web/src/styles/tokens.css';
+   const root=createRoot(document.getElementById('app'));
+   window.display=()=>root.render(<EnvironmentAcceptance projectId="demo" runId="run1" close={()=>root.render(null)}/>);
+   display();`},write:false,bundle:true,outfile:'preview.js',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles;
+ const page=await browser.newPage({viewport:{width:1280,height:720}});
+ const errors=[];page.on('pageerror',error=>errors.push(error.message));
+ const calls=[];
+ let repair,attempts=0;
+ await page.route('**/*',async route=>{
+   const req=route.request();
+   if(req.url()==='http://localhost/studio/project'){
+     const {args,action}=req.postDataJSON();
+     calls.push([action,args.taskId]);
+     if(repair){
+       if(action==='accept.open')return route.fulfill({json:{verified:true,runId:'run1',taskId:'T11',
+         receipt:'receipt',version:3,status:'已打回',decisionId:'D3',repair:{count:1,status:'待准备'}}});
+       assert.deepEqual(args,{runId:'run1',taskId:'T11',decisionId:'D3'});
+       if(action==='repair.resume'){
+         attempts++;
+         repair={...repair,status:'已恢复',reason:undefined};
+         return route.fulfill({json:{...repair,status:'恢复中'}});
+       }else assert.equal(action,'repair.get');
+       return route.fulfill({json:repair});
+     }
+     return route.fulfill({json:await s.read(args)});
+   }
+   if(req.url()==='http://localhost/'){
+     return route.fulfill({contentType:'text/html;charset=UTF-8',body:'<!doctype html><html lang="zh"><style>body{margin:0;background:#172236}header{height:38px}#deck{padding:40px;color:white;font:22px system-ui}</style><body><header>DevBaton</header><div id="deck">交付看板</div><div id="app"></div></body></html>'});
+   }
+   return route.abort();
+ });
+ page.setDefaultTimeout(12000);
+ const node=id=>page.getByTestId(id);
+ const loadApp=async(theme='dark')=>{
+   await page.goto('http://localhost/');
+   await page.evaluate(key=>localStorage.setItem('devbaton.factory.theme',key),theme);
+   for(const file of assets)if(file.path.endsWith('.css'))await page.addStyleTag({content:file.text});
+   await page.addScriptTag({content:assets.find(a=>a.path.endsWith('.js')).text});
+ };
+ for(const [theme,width,height] of [['light',1280,720],['dark',1040,620]]){
+   await page.setViewportSize({width,height});
+   await loadApp(theme);
+   await node('accept.overview').waitFor();
+   await page.getByText('评审缺少回归记录',{exact:false}).first().waitFor();
+   assert.match(await node('accept.progress').textContent(),/17\s*\/\s*19/);
+   assert.equal(await page.locator('iframe').count(),0);
+   assert.equal(await page.locator('.ea-root').getAttribute('data-appearance'),theme);
+   assert.equal(await page.locator('header').isVisible(),true);
+   assert.equal(await node('accept.taskFilter').count(),0);
+   assert.equal(await node('accept.confirm').count(),0);
+   assert.equal(await page.getByText('已过期',{exact:true}).count(),1);
+   await node('accept.cases').click();
+   await page.getByText('确认后重新打开能看到基准图').waitFor();
+   const size=await node('accept.overview').boundingBox();
+   assert.ok(size.height<height-35&&size.width<width-80,JSON.stringify(size));
+   assert.equal(await page.evaluate(()=>document.body.scrollHeight>innerHeight),false);
+   await page.keyboard.press('Escape');
+   await node('accept.overview').waitFor({state:'detached'});
+ }
+ assert.ok(calls.every(([action,id])=>action==='accept.open'&&!id));
+ s.env.verified=true;s.env.status='已部署';
+ await page.evaluate(()=>window.display());
+ await node('accept.taskFilter').fill('深浅');
+ assert.equal(await page.getByText('面板管理深浅视觉基准').count(),1);
+ await page.getByText('面板管理深浅视觉基准').click();
+ await node('trial.frame').waitFor();
+ assert.equal(await page.locator('header').isVisible(),false);
+ await node('accept.evidence').click();
+ await page.getByText('确认后重新打开能看到基准图',{exact:false}).waitFor();
+ await node('accept.trial').click();
+ assert.equal(await node('accept.confirm').isDisabled(),true);
+ assert.deepEqual(calls.at(-1),['accept.open','T11']);
+ repair={count:1,status:'恢复失败',reason:'请登录原开发账号',feedback:'已保留',canResume:true};
+ await loadApp();
+ await page.getByText('请登录原开发账号',{exact:true}).waitFor();
+ assert.equal(attempts,0);
+ await node('repair.resume').evaluate(button=>{button.click();button.click()});
+ await page.getByText('已恢复',{exact:true}).waitFor();
+ assert.equal(attempts,1);
+ await loadApp();
+ await page.getByText('已恢复',{exact:true}).waitFor();
+ assert.equal(await node('repair.resume').count(),0);
+ assert.equal(attempts,1);
+ assert.deepEqual(errors,[]);
+});
