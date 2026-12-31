@@ -1,0 +1,476 @@
+{
+  "revision": "757cd95a290c12e4f59cb5d1d61ab675a3d1a1d9f8141bdf64f6cf13774ae6b9",
+  "browser": [
+    "C01",
+    "C02",
+    "C04",
+    "C06",
+    "C10",
+    "C11",
+    "C12",
+    "C13",
+    "C23",
+    "C25",
+    "C34",
+    "C35",
+    "C36",
+    "C37",
+    "C38",
+    "C62",
+    "C63",
+    "C64",
+    "C65",
+    "C66",
+    "C67"
+  ],
+  "routes": {
+    "C03": [
+      [
+        "tests/focus-platform.test.js",
+        "C03 repeated directory entry reuses one registered workspace across clients"
+      ]
+    ],
+    "C05": [
+      [
+        "tests/focus-platform.test.js",
+        "C05 unavailable directory cannot create or replace a workspace"
+      ]
+    ],
+    "C07": [
+      [
+        "tests/focus-discussion.test.js",
+        "C07 reload and switch projects preserve the draft and attachment only in the originating discussion"
+      ],
+      [
+        "tests/focus-sessions.test.js",
+        "C07 草稿重开、项目隔离、版本冲突和迟到回复"
+      ]
+    ],
+    "C08": [
+      [
+        "tests/focus-discussion.test.js",
+        "C08 历史文件已撤销，重新关联即拒绝，不再次调用执行器"
+      ],
+      [
+        "tests/focus-sessions.test.js",
+        "C08 原始目录、软链越界，发送前文件替换均拒绝"
+      ],
+      [
+        "tests/focus-sessions.test.js",
+        "C08 重新关联时立即拦截失效、越界的曾授权文件，不泄露路径"
+      ]
+    ],
+    "C09": [
+      [
+        "tests/focus-discussion.test.js",
+        "C07、C23、C25 在防抖期立即刷新恢复原文，预览退出不关闭会话"
+      ],
+      [
+        "tests/focus-sessions.test.js",
+        "C09 图片只在首次写入，发送文件引用并可复用，预览按当前会话隔离"
+      ]
+    ],
+    "C14": [
+      [
+        "tests/focus-display.test.js",
+        "C14 foreground deadline, idle setting disabled, focus suspended and resumed"
+      ]
+    ],
+    "C15": [
+      [
+        "tests/focus-display.test.js",
+        "C15 non-empty quick entry survives even when blurred"
+      ]
+    ],
+    "C16": [
+      [
+        "tests/focus-display.test.js",
+        "C16 running conversation prevents idle entry until it finishes, without pausing factory"
+      ]
+    ],
+    "C17": [
+      [
+        "tests/focus-display.test.js",
+        "C17 dependency completion moves A to development immediately in reduced motion"
+      ]
+    ],
+    "C18": [
+      [
+        "tests/focus-discussion.test.js",
+        "C18 C20 after 50 turns a disconnected isolated CLI resumes S28 with one new input and no duplicate messages"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C18 codex 只传新一轮输入，执行器恢复原线程且只读"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C18 claude 只传新一轮输入，执行器恢复原线程且只读"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C18 agy 只传新一轮输入，执行器恢复原线程且只读"
+      ]
+    ],
+    "C19": [
+      [
+        "tests/focus-discussion.test.js",
+        "C19 C21 C22 settings refuse a logged-out client and persist a standalone provider only on explicit save"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C19 未登录、无续接能力、非法执行器均不得执行"
+      ]
+    ],
+    "C20": [
+      [
+        "tests/focus-discussion.test.js",
+        "C18 C20 after 50 turns a disconnected isolated CLI resumes S28 with one new input and no duplicate messages"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C20 续接失败、错线程、缺终态不能伪造成功，手动重试恢复原会话"
+      ],
+      [
+        "tests/focus-native.test.js",
+        "C20 错线程的工具进度不能进入当前会话，已核实的进度正常显示"
+      ]
+    ],
+    "C21": [
+      [
+        "tests/focus-discussion.test.js",
+        "C19 C21 C22 settings refuse a logged-out client and persist a standalone provider only on explicit save"
+      ],
+      [
+        "tests/focus-harness.test.js",
+        "C21 reopen isolated endpoint and keep provider keys and Pi out of the conversation"
+      ]
+    ],
+    "C22": [
+      [
+        "tests/focus-discussion.test.js",
+        "C19 C21 C22 settings refuse a logged-out client and persist a standalone provider only on explicit save"
+      ],
+      [
+        "tests/focus-harness.test.js",
+        "C22 transient failure and successful retry do not change saved endpoint"
+      ]
+    ],
+    "C24": [
+      [
+        "tests/focus-discussion.test.js",
+        "C24 stop an active turn from the discussion, retain its file and reject late completion without dispatch"
+      ],
+      [
+        "tests/focus-discussion.test.js",
+        "取消后立即重试不被旧进程阻塞，运行轮询不重复发送历史"
+      ]
+    ],
+    "C26": [
+      [
+        "tests/focus-requirements.test.js",
+        "C26 C27 C28 two independent clients adopt a versioned four-task DAG only after open questions are resolved"
+      ]
+    ],
+    "C27": [
+      [
+        "tests/focus-requirements.test.js",
+        "C26 C27 C28 two independent clients adopt a versioned four-task DAG only after open questions are resolved"
+      ],
+      [
+        "tests/delivery-planning.test.js",
+        "concurrent handoff of the same discussion revision creates one brief, title edits are version locked"
+      ]
+    ],
+    "C28": [
+      [
+        "tests/focus-requirements.test.js",
+        "C26 C27 C28 two independent clients adopt a versioned four-task DAG only after open questions are resolved"
+      ]
+    ],
+    "C29": [
+      [
+        "tests/focus-scope.test.js",
+        "C29 service-only impact needs real contract coverage and retains TDD"
+      ]
+    ],
+    "C30": [
+      [
+        "tests/focus-scope.test.js",
+        "C30 C32 replay old and new traces, reject infrastructure failures or changed assertion"
+      ],
+      [
+        "tests/merge-checks.test.js",
+        "an infrastructure failure, missing attachment or failed operation cannot supply red"
+      ]
+    ],
+    "C31": [
+      [
+        "tests/focus-scope.test.js",
+        "C31 native claims require native evidence, device claims require a physical device"
+      ]
+    ],
+    "C32": [
+      [
+        "tests/focus-scope.test.js",
+        "C30 C32 replay old and new traces, reject infrastructure failures or changed assertion"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C33": [
+      [
+        "tests/focus-scope.test.js",
+        "C33 actual impact may only add requirements and unknown changes cannot exempt visual checks"
+      ],
+      [
+        "tests/focus-baselines.test.js",
+        "C34 C37 approved pairs survive a restart and rollback keeps both receipts"
+      ],
+      [
+        "tests/focus-baselines.test.js",
+        "C34–C38 browser confirms, reopens and restores a real pair without overwriting a valid baseline"
+      ]
+    ],
+    "C39": [
+      [
+        "tests/focus-review.test.js",
+        "C39 关闭时零出站，授权后跨实例持久化并对同一轮只投递一次"
+      ]
+    ],
+    "C40": [
+      [
+        "tests/focus-review.test.js",
+        "C40 拒绝旧候选回执和伪造的页面证据"
+      ]
+    ],
+    "C41": [
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ],
+      [
+        "tests/focus-publish.test.js",
+        "C41 scoped ready PR merges once without product acceptance"
+      ]
+    ],
+    "C42": [
+      [
+        "tests/focus-publish.test.js",
+        "C42 light diff blocks automatic release and identifies the responsible task"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C42 light-only visual regression enters developer repair before any PR"
+      ]
+    ],
+    "C43": [
+      [
+        "tests/focus-publish.test.js",
+        "C43 revoked at any point before PUT and stale plan cannot authorize writes"
+      ],
+      [
+        "tests/focus-publish.test.js",
+        "automatic merge reports verified head drift, missing reviews, failing CI and revoked policy separately"
+      ]
+    ],
+    "C44": [
+      [
+        "tests/focus-publish.test.js",
+        "C44 stale CI or stale PR head cannot release the previous candidate"
+      ],
+      [
+        "tests/focus-publish.test.js",
+        "automatic merge reports verified head drift, missing reviews, failing CI and revoked policy separately"
+      ]
+    ],
+    "C45": [
+      [
+        "tests/focus-publish.test.js",
+        "C45 repository and independent review rules cannot be bypassed"
+      ],
+      [
+        "tests/focus-publish.test.js",
+        "automatic merge reports verified head drift, missing reviews, failing CI and revoked policy separately"
+      ]
+    ],
+    "C46": [
+      [
+        "tests/focus-publish.test.js",
+        "C46 unknown, missing and mixed diffs cannot borrow a service exemption"
+      ],
+      [
+        "tests/focus-scope.test.js",
+        "C46 explicit service-only contract: real GET with typed red/green, no page, replay against approved scope"
+      ],
+      [
+        "tests/focus-publish.test.js",
+        "C46 scoped service has contract proof and no visual claim"
+      ]
+    ],
+    "C47": [
+      [
+        "tests/focus-deployment.test.js",
+        "C47 squash mapping requires both build digest and observed health"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C48": [
+      [
+        "tests/focus-deployment.test.js",
+        "C48 drift and rollback fail closed, no client provided release address"
+      ]
+    ],
+    "C49": [
+      [
+        "tests/focus-deployment.test.js",
+        "C49 retries only the deployment with a stable idempotency key"
+      ]
+    ],
+    "C50": [
+      [
+        "tests/focus-rework.test.js",
+        "C50 C52 同一决定并发、重启、部署切换后重放仅记一次，保留原 PR 与反馈"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C51": [
+      [
+        "tests/focus-rework.test.js",
+        "C51 断线后手动恢复同一账号与线程，不以新线程替代"
+      ]
+    ],
+    "C52": [
+      [
+        "tests/focus-rework.test.js",
+        "C50 C52 同一决定并发、重启、部署切换后重放仅记一次，保留原 PR 与反馈"
+      ]
+    ],
+    "C53": [
+      [
+        "tests/focus-rework.test.js",
+        "C53 dev 回退时不创建工作树或分支，保留反馈待修复"
+      ]
+    ],
+    "C54": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C54/C58 exit has no effect, archive requires an observed trial on this exact build"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C55": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C55 one decision wins across independent clients"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C56": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C56/C57/C69 early feedback survives a rebuild but signed experience cannot transfer"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C57": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C56/C57/C69 early feedback survives a rebuild but signed experience cannot transfer"
+      ]
+    ],
+    "C58": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C54/C58 exit has no effect, archive requires an observed trial on this exact build"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C59": [
+      [
+        "tests/focus-platform.test.js",
+        "C59 MCP and directory reopen the same persisted discussion in DevBaton"
+      ]
+    ],
+    "C60": [
+      [
+        "tests/focus-platform.test.js",
+        "C60 desktop MCP access follows both project and workflow permissions"
+      ],
+      [
+        "tests/focus-platform.test.js",
+        "C60 switching projects disables MCP commands in a read-only workspace"
+      ]
+    ],
+    "C61": [
+      [
+        "tests/focus-platform.test.js",
+        "C61 reconnecting a failed MCP identity check keeps a single original project"
+      ]
+    ],
+    "C68": [
+      [
+        "tests/focus-platform.test.js",
+        "C68 macOS alone cannot release a candidate with missing or mismatched Windows evidence"
+      ],
+      [
+        "tests/focus-integration.test.js",
+        "C68 no browser parameter can replace a missing operating system receipt"
+      ],
+      [
+        "tests/desktop-workflows.test.js",
+        "C68 actual absent platform receipts and an isolated inconsistent single-platform fixture both block completion"
+      ]
+    ],
+    "C69": [
+      [
+        "tests/focus-acceptance.test.js",
+        "C56/C57/C69 early feedback survives a rebuild but signed experience cannot transfer"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ],
+    "C70": [
+      [
+        "tests/focus-review.test.js",
+        "C70 verification crossing a candidate change reports conflict and reloads only the unverified new candidate"
+      ],
+      [
+        "tests/focus-scope.test.js",
+        "C70 late receipt for A cannot write over B or its revision"
+      ],
+      [
+        "tests/focus-pilot.test.js",
+        "C69 C70 real browser red/green, two local Git merges, trial, repair, stale write and archive"
+      ]
+    ]
+  },
+  "supplemental": [
+    [
+      "tests/focus-factory.test.js",
+      "Live five-lane board remembers the project view, keeps history reachable, and exposes settings"
+    ]
+  ]
+}

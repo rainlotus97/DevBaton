@@ -100,9 +100,11 @@ test('C15 non-empty quick entry survives even when blurred',async t=>{
 test('C16 running conversation prevents idle entry until it finishes, without pausing factory',async t=>{
   const {p,mode,event,q}=await fixture(t,{clock:true});
   await event('busy',true);
+  await p.evaluate(()=>{window.tickets[0].title='后台任务已更新'});
   await p.clock.fastForward(121000);
   assert.equal(await mode(),'日常');
   assert.equal(await q('factory.running').textContent(),'1');
+  await q('task.K').filter({hasText:'后台任务已更新'}).waitFor();
   await event('busy',false);
   await p.clock.fastForward(120000);
   assert.equal(await mode(),'展示');

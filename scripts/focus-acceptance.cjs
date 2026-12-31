@@ -42,7 +42,7 @@ function factoryInputs(scene,context){
  }
  return inputs;
 }
-async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
+async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs,selection}){
  check(['red','candidate'].includes(mode),'Choose red or candidate');
  check([1,2,3,4].includes(workers),'Invalid concurrency');
  check(Number.isSafeInteger(stepTimeoutMs)&&stepTimeoutMs>=1000&&stepTimeoutMs<=30000,'Invalid step timeout');
@@ -56,13 +56,17 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
  check(!fs.existsSync(output),'Choose a new evidence directory');
  fs.mkdirSync(output,{recursive:true});
  const plan=revisionFor(draft);
+ // A partial replay stays attached to the full original revision. It can
+ // never stand in for a complete project run.
+ const selected=selection?draft.cases.filter(c=>selection.includes(c.id)):draft.cases;
+ check(selected.length>0&&(!selection||selection.length===selected.length),'Invalid case selection');
  const themed=c=>pairs&&/^C3[4-8]$/.test(c.id);
  const scene=c=>mode==='candidate'&&['C01','C02','C10','C11','C12','C13','C17','C62','C63','C65','C66'].includes(c.id);
  // Discussion state lives on the host, independently of browser profiles.
  // A sent message, cancelled turn or draft may not bleed into the next case.
  const discussion=c=>/^C(0[789]|1[689]|2[0-5])$/.test(c.id);
- const batches=split(draft.cases.filter(c=>!themed(c)&&!scene(c)&&!discussion(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
- for(const c of draft.cases.filter(c=>themed(c)||scene(c)||discussion(c)))batches.push([c]);
+ const batches=split(selected.filter(c=>!themed(c)&&!scene(c)&&!discussion(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
+ for(const c of selected.filter(c=>themed(c)||scene(c)||discussion(c)))batches.push([c]);
  check(!pairs||JSON.parse(fs.readFileSync(pairs[0]+'-themes.json')).sourceSha===draft.baseSha,'Reference revision mismatch');
  const jobs=batches.map((cases,i)=>({cases,i}));
  const results=new Map();
@@ -101,7 +105,7 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
  }
  await Promise.all(Array.from({length:workers},worker));
  assertClean();
- const cases=draft.cases.map(c=>{
+ const cases=selected.map(c=>{
   const r=results.get(c.id);
   const verified=r.status==='PASS'&&r.traceVerified;
   return {id:c.id,owner:c.owner,title:c.title||c.expected,precondition:c.precondition,batch:r.batch,
@@ -109,7 +113,7 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
     reason:r.summary||r.traceError,category:r.category};
  });
  const passed=cases.filter(r=>r.status==='PASS').length;
- const summary={mode,sha,baseSha:draft.baseSha,plan,passed,total:cases.length,cases};
+ const summary={mode,sha,baseSha:draft.baseSha,plan,passed,total:cases.length,...(selection?{partial:true,selection}:{}),cases};
  fs.writeFileSync(path.join(output,'report.json'),JSON.stringify(summary,null,2));
  return summary;
 }
