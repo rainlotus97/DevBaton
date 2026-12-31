@@ -1,0 +1,7 @@
+{
+  "planner": {"name":"规划","description":"澄清需求，拆分任务、依赖和验收用例。"},
+  "developer": {"name":"开发","description":"按任务实现改动，依据测试结果修复问题。"},
+  "qa": {"name":"测试","description":"核对功能断言、回归结果与环境证据。"},
+  "review": {"name":"评审","description":"独立审阅改动与测试证据，标明阻塞问题。"},
+  "delivery": {"name":"交付","description":"执行发布策略，核对分支、审批与持续集成状态。"}
+}

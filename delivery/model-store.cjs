@@ -49,7 +49,10 @@ function piLead(config){
   const policy=file&&read(file);
   return policy?.needsLeadChoice?{needsChoice:true}:policy?.piLead;
 }
-function save(file,version,roles,piLead,piDeveloper,piChecks,piMulti){
+function studioProfile(file){
+  return file&&fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')).studio:undefined;
+}
+function save(file,version,roles,{piLead,piDeveloper,piChecks,piMulti,studio}={}){
   requireThat(file,'当前项目未开启模型管理');
   const normalized=validateRoles(roles);
   const latest=read(file);
@@ -62,7 +65,20 @@ function save(file,version,roles,piLead,piDeveloper,piChecks,piMulti){
   requireThat(piMulti===undefined||typeof piMulti==='boolean','请确认多文件范围');
   const usePi=piDeveloper??latest.piDeveloper;
   const data={version:randomUUID(),roles:normalized,...(lead&&{piLead:lead}),...(lead&&usePi&&{piDeveloper:true,...((piMulti??latest.piMulti)&&{piMulti:true})}),...(lead&&(piChecks??latest.piChecks)&&{piChecks:true})};
-  writeAtomic(file,JSON.stringify(data,null,2)+'\n');
+  // Both settings screens share the same compare-and-swap version. Keep
+  // names and optional collaborators out of the frozen execution payload.
+  const profile=studio??studioProfile(file);
+  // The legacy editor changes only the primary models. Validate its proposed
+  // values against the retained roster under the same version check and write.
+  for(const [key,primary] of Object.entries(normalized)){
+    const role=profile?.roles?.[key];
+    if(!role?.members?.length)continue;
+    const model=primary.provider==='dsh'?'deepseek-flash':primary.model.toLowerCase();
+    const duplicate=role.members.some(member=>
+      member.provider===primary.provider&&member.model.trim().toLowerCase()===model);
+    requireThat(!duplicate,role.name+'的主模型已在成员列表中，请先从成员列表中移除该模型。');
+  }
+  writeAtomic(file,JSON.stringify(profile?{...data,studio:profile}:data,null,2)+'\n');
   return data;
 }
 let cached;
@@ -106,8 +122,8 @@ async function modelCenter(registry,input){
   const project=await registry.resolve(projectId);
   const file=project.info.modelPolicyFile;
   // Single desktop writer. Compare-and-swap synchronously before yielding.
-  const data=roles!==undefined||version!==undefined?save(file,version,roles,input.piLead,input.piDeveloper,input.piChecks,input.piMulti):read(file,project.info.modelDefaults);
+  const data=roles!==undefined||version!==undefined?save(file,version,roles,input):read(file,project.info.modelDefaults);
   const modes=project.info.modelDefaults?.modes||{};
   return {...data,editable:!!file,providers:await installed(),modes};
 }
-module.exports={effective,piLead,initialRoles,read,snapshot,policyPath,modelCenter};
+module.exports={effective,piLead,initialRoles,read,snapshot,policyPath,modelCenter,studioProfile,save};

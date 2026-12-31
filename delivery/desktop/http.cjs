@@ -137,13 +137,15 @@ function projectService(context,extend){
   const {client,preview,config}=context;
   const canRun=canRunProject(preview,config,client);
   const access=Object.freeze({actor:'local',canManage:canRun,canRun});
-  const talk=require('../studio/conversation.cjs').discussion(context);
+  const talk=require('../studio/conversation.cjs').discussion({...context,access});
   const baseline=require('../verify/theme-baselines.cjs').createBaselines(context);
   const getRun=runId=>client.call('run_status',{runId});
   const review=require('../studio/independent-review.cjs').createReview({...context,getRun});
   const recovery=canRun?require('../studio/worker-recovery.cjs').createWorkerRecovery({...context,getRun}):{privateOwner:true};
   const extra=extend?.({...context,...recovery,access,getRun,talk});
   return {...talk,async call(name,args={}){
+    if(name==='roles.get'||name==='roles.save')
+      return require('../studio/roles.cjs').roleSettings({...context,access},name,args);
     if(name.startsWith('baseline.')){
       if(!['baseline.list','baseline.preview','baseline.verify','baseline.confirm','baseline.restore'].includes(name))
         throw Error('不允许从面板写入采集结果');
