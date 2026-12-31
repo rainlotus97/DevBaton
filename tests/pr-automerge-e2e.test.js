@@ -18,7 +18,9 @@ const { receipt } = require('./delivery-agent-fixture.cjs');
 const { testing } = require('../delivery/testing.cjs');
 const { encodePng } = require('../packages/verifier/png-diff.js');
 
-for (const automatic of [false,true])test(automatic?'full delivery workflow: start consent, real red, green, paired render and unattended local PR':'full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
+// Reusable loopback remote and real Runner. A caller can provide a local
+// application, independent audit worker and a bare-repository merge strategy.
+async function createPrFixture(t, automatic, options={}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-pr-e2e-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -49,6 +51,7 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
     for(let y=8;y<16;y++) buf.fill(Buffer.from([255,128,63,255]),(120*y+8)*4,(120*y+48)*4);
     fs.writeFileSync(path.join(repoDir, name+'.png'), encodePng(120,80,buf));
   }
+  await options.seed?.(repoDir);
   await git(repoDir, ['add', '.']);
   await git(repoDir, ['commit', '-m', 'chore(init): seed dev']);
   await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/dev']);
@@ -56,7 +59,8 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
 
   // Mock GitHub REST API supporting PR #10 (conflicting) and PR #11 (clean & mergeable)
   const pulls = new Map();
-  let nextNumber = automatic ? 11 : 10;
+  let nextNumber = options.firstNumber ?? (automatic ? 11 : 10);
+  const tip=ref=>require('node:child_process').execFileSync('git',['rev-parse','--verify',ref],{cwd:remoteDir,encoding:'utf8'}).trim();
   let mergedCount = 0;
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -81,12 +85,12 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
           state: 'open',
           draft: automatic ? body.draft : true,
           merged: false,
-          mergeable: num === 11,
-          mergeable_state: num === 11 ? 'clean' : 'dirty',
+          mergeable: automatic || num === 11,
+          mergeable_state: automatic || num === 11 ? 'clean' : 'dirty',
           user: { id: 1 },
           html_url: 'https://github.com/acme/devbaton/pull/' + num,
           head: { sha, ref: body.head, repo: { full_name: 'acme/devbaton' } },
-          base: { sha: baseSha, ref: body.base, repo: { full_name: 'acme/devbaton' } }
+          base: { sha: tip('refs/heads/'+body.base), ref: body.base, repo: { full_name: 'acme/devbaton' } }
         };
         pulls.set(num, pr);
         return res.end(JSON.stringify(pr));
@@ -102,10 +106,12 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
       const revMatch = /^\/repos\/acme\/devbaton\/pulls\/(\d+)\/reviews$/.exec(u);
       if (revMatch) {
         const pr = pulls.get(Number(revMatch[1]));
+        if(options.audit && !options.audit(pr.head.sha,'review'))return res.end('[]');
         return res.end(JSON.stringify([{ user: { id: 2 }, state: 'APPROVED', commit_id: pr.head.sha }]));
       }
       if (u.endsWith('/check-runs')) {
         const sha = u.split('/commits/')[1].split('/')[0];
+        if(options.audit && !options.audit(sha,'ci'))return res.end(JSON.stringify({total_count:0,check_runs:[]}));
         return res.end(JSON.stringify({ total_count: 1, check_runs: [{ head_sha: sha, status: 'completed', conclusion: 'success' }] }));
       }
       if (u.endsWith('/status')) {
@@ -115,9 +121,16 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
       const mergeMatch = /^\/repos\/acme\/devbaton\/pulls\/(\d+)\/merge$/.exec(u);
       if (mergeMatch && req.method === 'PUT') {
         const pr = pulls.get(Number(mergeMatch[1]));
+        const expected=JSON.parse(raw).sha;
+        if (pr.merged || expected !== pr.head.sha || expected !== tip('refs/heads/'+pr.head.ref) ||
+          pr.base.sha !== tip('refs/heads/'+pr.base.ref)) {
+          res.statusCode=409;
+          return res.end('{}');
+        }
+        pr.merge_commit_sha = options.merge ? options.merge(remoteDir,pr) : pr.head.sha;
         pr.merged = true;
         mergedCount++;
-        return res.end(JSON.stringify({ merged: true, sha: pr.head.sha }));
+        return res.end(JSON.stringify({ merged: true, sha: pr.merge_commit_sha }));
       }
       res.statusCode = 404;
       res.end('{}');
@@ -248,6 +261,14 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
 
   const runner = createRunner(db, config, store, clients);
 
+  return {root,repoDir,remoteDir,stateDir,runner,clients,store,draft,baseSha,config,pulls,runChecks,
+    get candidate1(){return candidate1},get candidate2(){return candidate2},get mergedCount(){return mergedCount}};
+}
+module.exports={createPrFixture};
+
+if(require.main===module) for (const automatic of [false,true])test(automatic?'full delivery workflow: start consent, real red, green, paired render and unattended local PR':'full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
+  const fixture=await createPrFixture(t,automatic);
+  const {runner,draft,baseSha,stateDir}=fixture;
   // Verify main branch auto-merge is rejected via configure_git_pr
   await assert.rejects(runner.tools.configure_git_pr.call({
     provider: 'github', repository: 'acme/devbaton', target: 'main', autoMerge: true, apply: false
@@ -265,12 +286,12 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
     assert.equal(row.phase,'complete',JSON.stringify([row.hold,row.mergeChecks]));
     assert.equal(row.decision.policyMerge,true);
     assert.equal(row.mergeResult?.status,'merged',JSON.stringify(row.mergeResult));
-    assert.equal(row.mergeResult.sha,candidate1);
+    assert.equal(row.mergeResult.sha,fixture.candidate1);
     assert.equal(row.pr.number,11);
     assert.deepEqual(row.mergeChecks.tdd.redIds,['C01']);
     assert.deepEqual(row.mergeChecks.visual.comparisons.map(v=>[v.theme,v.diffPercent]),[['light',0],['dark',0]]);
     assert.equal(row.decisions.length,1);
-    assert.equal(mergedCount,1);
+    assert.equal(fixture.mergedCount,1);
     await runner.close();
     return;
   }
@@ -282,10 +303,10 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
   assert.equal(r1.mergeChecks.visual.status, 'PASS', JSON.stringify(r1.mergeChecks));
   assert.deepEqual(r1.mergeChecks.visual.comparisons.map(v=>[v.theme,v.diffPercent]),[['light',0],['dark',0]]);
   assert.equal(r1.mergeChecks.eligible, true, JSON.stringify(r1.mergeChecks));
-  assert.equal(r1.candidateSha, candidate1);
+  assert.equal(r1.candidateSha, fixture.candidate1);
 
   await runner.tools.accept_candidate.call({
-    runId: run.id, candidateSha: candidate1, acceptanceKey: r1.acceptance.acceptanceKey,
+    runId: run.id, candidateSha: fixture.candidate1, acceptanceKey: r1.acceptance.acceptanceKey,
     action: 'draft_pr', repository: 'acme/devbaton', target: 'dev'
   });
   for (let i = 0; i < 4; i++) await runner.tick();
@@ -296,7 +317,7 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
   // Attempt merge_pr on PR #10 -> conflict -> return-to-developer!
   const merge1 = await runner.tools.merge_pr.call({
     runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 10,
-    sha: candidate1, baseSha, acceptanceKey: afterPub1.decision.acceptanceKey, confirm: true
+    sha: fixture.candidate1, baseSha, acceptanceKey: afterPub1.decision.acceptanceKey, confirm: true
   });
   assert.equal(merge1.status, 'return-to-developer');
 
@@ -308,10 +329,10 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
   for (let i = 0; i < 8; i++) await runner.tick();
   const r2 = await runner.tools.run_status.call({ runId: run.id });
   assert.equal(r2.phase, 'awaiting_acceptance');
-  assert.equal(r2.candidateSha, candidate2);
+  assert.equal(r2.candidateSha, fixture.candidate2);
 
   await runner.tools.accept_candidate.call({
-    runId: run.id, candidateSha: candidate2, acceptanceKey: r2.acceptance.acceptanceKey,
+    runId: run.id, candidateSha: fixture.candidate2, acceptanceKey: r2.acceptance.acceptanceKey,
     action: 'draft_pr', repository: 'acme/devbaton', target: 'dev'
   });
   for (let i = 0; i < 4; i++) await runner.tick();
@@ -321,11 +342,11 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
   assert.match(afterPub2.pr.branch, /-repair-2$/);
 
   assert.equal(afterPub2.mergeChecks.round, 2);
-  assert.equal(afterPub2.mergeChecks.candidateSha, candidate2);
+  assert.equal(afterPub2.mergeChecks.candidateSha, fixture.candidate2);
   assert.equal(afterPub2.mergeBase, baseSha);
   // Stored labels cannot authorize either API. Simulate loss after approval.
   const args = { runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 11,
-    sha: candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true };
+    sha: fixture.candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true };
   for (const [tool, ref] of [
     ['merge_pr', afterPub2.stageAttempts.find(a => a.stage === 'tdd-red').result.checks[0].cases[0].trace],
     ['github_merge', afterPub2.evidence.find(e => e.check === 'visual').images.diff]
@@ -337,16 +358,16 @@ for (const automatic of [false,true])test(automatic?'full delivery workflow: sta
     assert.equal(status.mergeChecks.eligible,false);
     assert.equal(status.mergeBase,undefined);
     await assert.rejects(runner.tools[tool].call(args), /视觉差异与 TDD/);
-    assert.equal(mergedCount, 0);
+    assert.equal(fixture.mergedCount, 0);
     fs.writeFileSync(file, bytes);
   }
   const merge2 = await runner.tools.merge_pr.call({
     runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 11,
-    sha: candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true
+    sha: fixture.candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true
   });
   assert.equal(merge2.status, 'merged');
-  assert.equal(merge2.sha, candidate2);
-  assert.equal(mergedCount, 1);
+  assert.equal(merge2.sha, fixture.candidate2);
+  assert.equal(fixture.mergedCount, 1);
   const final = await runner.tools.run_status.call({runId:run.id});
   assert.equal(final.mergeBase, undefined);
   assert.equal((await runner.tools.list_runs.call({})).runs[0].mergePending,false);
