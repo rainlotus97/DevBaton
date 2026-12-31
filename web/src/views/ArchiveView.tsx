@@ -1,3 +1,4 @@
+import {studioCall} from '../components/QuickDiscussion';
 import {requestJson} from '../lib/api';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { BadgeTone, Project, RunDetail, RunSummary, TaskRecord, WorkbenchViewDeps } from '../types';
@@ -366,12 +367,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
                 {(runDetail.pr?.url || runDetail.decision) && (
                   <p className="wb-sub">
                     {runDetail.pr?.number
-                      ? `${bi('已创建草稿 PR #', 'Draft PR #')}${runDetail.pr.number}`
+                      ? 'PR #'+runDetail.pr.number
                       : runDetail.decision?.action === 'closed'
                         ? bi('已终止归档', 'Closed without release')
                         : bi('已验收并保留本地提交', 'Accepted locally')}
                   </p>
                 )}
+                {['merged','already-merged'].includes(runDetail.mergeResult?.status||'')&&
+                  <ArchiveProof key={project.id+runDetail.id} projectId={project.id} runId={runDetail.id}/>}
                 {runDetail.tokenSummary?.total?.hasUsage && (
                   <small className="wb-sub">
                     {`${bi('Token 消耗：', 'Tokens: ')}${fmtTokens(runDetail.tokenSummary.total.total)} (${fmtTokens(runDetail.tokenSummary.total.input)} in / ${fmtTokens(runDetail.tokenSummary.total.output)} out)`}
@@ -470,3 +473,30 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({ project, deps, renderN
     </div>
   );
 };
+
+
+type Proof={taskId:string;receipt:string;actor:string;at:string;round:number;commit:string;digest:string;build:string};
+function ArchiveProof({projectId,runId}:{projectId:string;runId:string}){
+  const [items,show]=useState<Proof[]>([]);
+  const [status,report]=useState('');
+  const [selected,pick]=useState<Proof>();
+  const [expanded,open]=useState(false);
+  useEffect(()=>{
+    let current=true;
+    studioCall<Proof[]>(projectId,'accept.history',{runId}).then(rows=>{
+      if(current){show(rows);report(rows.length?'':'尚无人工终验记录')}
+    }).catch(()=>{if(current)report('终验服务未连接')});
+    return ()=>{current=false};
+  },[projectId,runId]);
+  return <div className="wb-col">
+    {status&&<small>{status}</small>}
+    {items.map(item=><button key={item.receipt+item.taskId} data-testid={items.length===1?'archive.open':'archive.open.'+item.taskId}
+      onClick={()=>{pick(item);open(true)}}>{item.taskId} · 第 {item.round} 轮 · 构建 {item.build}</button>)}
+    {expanded&&selected&&<section style={{overflowWrap:'anywhere'}}>
+      <strong data-testid="archive.state">已归档</strong> · 构建 <span data-testid="archive.build">{selected.build}</span>
+      <p>{selected.actor} · {formatDate(selected.at)}</p>
+      <p>合入提交 {selected.commit}</p><p>制品 SHA-256 {selected.digest}</p>
+      <button onClick={()=>open(false)}>收起</button>
+    </section>}
+  </div>;
+}

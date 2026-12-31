@@ -29,6 +29,7 @@ test('C54/C58 exit has no effect, archive requires an observed trial on this exa
  const {archive}=await s.call('archive');
  assert.equal(archive.evidence.digest,s.env.digest);assert.equal(archive.actor,'local');
  assert.equal(archive.cases[0].id,'C1');assert.equal(s.returns,0);
+ const history=await s.call('history');assert.equal(history[0].receipt,row.receipt);assert.equal(history[0].taskId,'T02');
 });
 test('C55 one decision wins across independent clients',async t=>{
  const s=fixture(t);s.trial=true;

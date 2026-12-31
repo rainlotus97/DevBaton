@@ -44,12 +44,16 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     return view(saved);
   }
   return async(action,args,access={})=>{
-    requireThat(['accept.open','accept.trial','accept.confirm','accept.return','accept.archive'].includes(action),'未知验收操作');
-    const read=['accept.open','accept.archive'].includes(action);
+    requireThat(['accept.open','accept.trial','accept.confirm','accept.return','accept.archive','accept.history'].includes(action),'未知验收操作');
+    const read=['accept.open','accept.archive','accept.history'].includes(action);
     requireThat(read||access.canRun===true&&access.actor,'无验收权限');
     const runId=id(args.runId),run=await getRun(runId);
     requireThat(run?.id===runId&&run.project===project,'验收项目不符');
     const tasks=Object.keys(run.units||{}).map(id=>({id,title:run.tasks?.find(t=>t.id===id)?.title||id}));
+    if(action==='accept.history')return local(db=>tasks.flatMap(({id:task})=>
+      rows(db,revisionFor([project,run.draftId||runId,task])).filter(r=>r.runId===runId&&r.archive)
+        .map(r=>({taskId:task,receipt:r.receipt,build:r.archive.build,at:r.archive.at,round:r.round,
+          actor:r.archive.actor,digest:r.evidence.digest,commit:r.evidence.commit,pr:r.evidence.pr}))));
     const taskId=args.taskId||(tasks.length===1&&tasks[0].id);
     if(!taskId&&read)return {verified:false,status:'请选择任务',tasks};
     requireThat(Object.hasOwn(run.units||{},taskId),'未知任务');
