@@ -30,8 +30,8 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
   }
   function view(row){
     const {runId,taskId,status,evidence,receipt,version,trial,previous,round,archive,repair,decisionId}=row;
-    return {runId,taskId,status,receipt,version,trial,previous,round,archive,repair,decisionId,
-      verified:true,evidence,build:evidence.build};
+    return {runId,taskId,status,receipt,version,trial,previous,archive,repair,decisionId,
+      verified:true,evidence,round:row.trialRound??row.round,build:evidence.build};
   }
   const rows=(db,scope)=>db.prepare('SELECT body FROM trials WHERE scope=? ORDER BY rowid').all(scope).map(r=>JSON.parse(r.body));
   const persist=(db,row)=>db.prepare('UPDATE trials SET body=? WHERE receipt=? AND task=?').run(JSON.stringify(row),row.receipt,row.taskId);
@@ -52,7 +52,7 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     const tasks=Object.keys(run.units||{}).map(id=>({id,title:run.tasks?.find(t=>t.id===id)?.title||id}));
     if(action==='accept.history')return local(db=>tasks.flatMap(({id:task})=>
       rows(db,revisionFor([project,run.draftId||runId,task])).filter(r=>r.runId===runId&&r.archive)
-        .map(r=>({taskId:task,receipt:r.receipt,build:r.archive.build,at:r.archive.at,round:r.round,
+        .map(r=>({taskId:task,receipt:r.receipt,build:r.archive.build,at:r.archive.at,round:r.trialRound??r.round,
           actor:r.archive.actor,digest:r.evidence.digest,commit:r.evidence.commit,pr:r.evidence.pr}))));
     const taskId=args.taskId||(tasks.length===1&&tasks[0].id);
     if(!taskId&&read)return {verified:false,status:'请选择任务',tasks};
@@ -76,7 +76,7 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
       if(!row){
         requireThat(action==='accept.open'&&!history.some(r=>r.runId===runId&&r.round>=round),'版本冲突');
         row={receipt,taskId,runId,version:1,round,evidence,trial:false,status:'待体验',
-          previous:history.filter(r=>r.note).at(-1)?.note};
+          trialRound:history.length+1,previous:history.filter(r=>r.note).at(-1)?.note};
         db.prepare('INSERT INTO trials VALUES (?,?,?,?)').run(receipt,taskId,scope,JSON.stringify(row));
       }
       if(read){
