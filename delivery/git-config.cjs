@@ -124,7 +124,7 @@ async function inspectGit(config, signal) {
     prMode: config.release?.prMode || config.github?.prMode || 'draft_pr',
     mergeMethod: config.release?.mergeMethod || config.github?.mergeMethod || 'merge',
     branchTemplate: config.release?.branchTemplate || config.github?.branchTemplate || 'codex/{runId}',
-    autoMerge: config.release?.autoMerge === true || config.github?.autoMerge === true,
+    autoMerge: (config.release?.autoMerge ?? config.github?.autoMerge) === true,
     commit: config.release?.commit || config.github?.commit,
     cherryPick: config.release?.cherryPick?.targets || config.github?.cherryPick?.targets || []
   };
