@@ -187,6 +187,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     run.jobs[key] = { stage, unit, state: 'QUEUED', request: {
       ...common(run), ...args, ...(run.modelRoles && {modelRoles:selection?.policy || run.modelRoles}), jobKey: key, serviceContract: run.contracts?.[stage]
     } };
+    if(stage==='review'&&run.reviewPanel)require('./review-panel.cjs').issue(config,run.reviewPanel,run.jobs[key].request);
     return key;
   }
   function expectedChecks(run) {
@@ -412,6 +413,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
       ...(compiled.pool && { pool:compiled.pool }),
       ...(compiled.modelRoles && { modelRoles:compiled.modelRoles,modelModes:require('./model-store.cjs').initialRoles(config).modes }),
+      ...(compiled.reviewPanel&&{reviewPanel:compiled.reviewPanel}),
       ...(compiled.mergeVerification && {mergeVerification:true}),
       ...(grant&&{mergeAuthorization:grant}),
       planHash, settings, policy, ...(config.v3 && {workflowSnapshot: structuredClone(config.v3)}), coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
@@ -1129,6 +1131,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         reviewAgent: run.reviewAgent ?? config.reviewAgent,
         ...(run.requiredChecks.includes('qa') ? { qaAgent: run.qaAgent ?? config.qaAgent } : {}),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, decision: run.decision, round: run.round,
+        ...(run.reviewPanel&&{reviewPanelId:require('./protocol.cjs').revisionFor(run.reviewPanel)}),
         serviceContract: run.contracts.publish, title: run.baseline.title };
       queue(run, 'publish', null, { ...request, grant: grantFor(secret, request) });
     }
@@ -1447,6 +1450,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         return display(run);
       }),
     list_runs: tool('List resumable delivery runs.', object(), () => {
+      const decisions=require('./studio/board-decisions.cjs').decisionsFor(config);
       const timestamps = new Map(db.prepare('SELECT run, min(at) AS createdAt, max(at) AS updatedAt FROM events GROUP BY run')
         .all().map(row => [row.run, row]));
       return { runs: db.prepare('SELECT data FROM runs ORDER BY rowid DESC').all().map(row => {
@@ -1456,6 +1460,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         return { id: run.id, ...(run.manual?.localOnly && {localCheckStatus:run.manual.checkStatus}), sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
           ...(run.mergeVerification && run.pr?.number && {pr:{number:run.pr.number}, mergeResult:run.mergeResult,
+            buildDecisions:decisions(run),
             mergePending:!['merged','already-merged'].includes(run.mergeResult?.status),
             dualPassed:run.mergeChecks?.eligible === true && run.mergeChecks?.candidateSha===run.candidateSha && run.mergeChecks?.round===run.round}),
           ...(Object.values(run.jobs).some(j=>j.request?.operation==='tdd-red') && {testingBase:true}),

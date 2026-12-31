@@ -15,7 +15,12 @@ async function observed(env){
       {cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
     if(!response.ok)return false;
     const record=await response.json();
-    return record.receipt===env.receipt&&record.build===env.build&&record.completed===true;
+    if(record.receipt!==env.receipt||record.build!==env.build||record.completed!==true)return false;
+    if(!env.desktopPlatform)return true;
+    // The configured loopback provider must attest an actual app session.
+    return record.kind==='desktop'&&record.desktopPlatform===env.desktopPlatform&&
+      record.commit===env.commit&&record.digest===env.digest&&
+      typeof record.sessionId==='string'&&/^[a-zA-Z0-9._-]{1,128}$/.test(record.sessionId);
   }catch{return false}
 }
 
@@ -54,7 +59,7 @@ function overview(run,tasks,taskId,preview){
     checks,cases:cases.slice(0,80),caseCount:cases.length};
 }
 
-function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTrial=observed,preview}){
+function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTrial=observed,preview,config}){
   const directory=path.join(state,'studio',revisionFor([project,fs.realpathSync(repo)]));
   function local(fn){
     const db=database(directory,'acceptance');
@@ -113,9 +118,34 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     const {receipt,round,build,commit,sourceSha,digest,smoke,pr,environment}=env;
     requireThat(HASH.test(receipt)&&env.project===project&&env.runId===runId&&round===run.round&&
       run.candidateSha===sourceSha&&commit===run.mergeResult?.sha&&pr===run.pr?.number&&smoke==='通过','构建版本不符');
-    if(!taskId&&read)return tasks.length?{...unavailable('构建已就绪'),tasks,build}:unavailable('暂无任务');
+    const prefs=config?.acceptanceEnvironment;
+    const guide=prefs&&(!prefs.trialCommit||prefs.trialCommit===commit)?prefs:undefined;
+    const progressFor=()=>local(db=>{
+        const entries=db.prepare('SELECT task,body FROM trials WHERE receipt=?').all(receipt);
+        const states=new Map(entries.map(({task,body})=>{
+          const row=JSON.parse(body);
+          return [task,{status:row.trial&&!row.decisionId&&row.actor!==access.actor?'待体验':row.status,
+            experienced:!!row.trial&&row.actor===access.actor}];
+        }));
+        return tasks.map(task=>({...task,status:'待体验',...states.get(task.id)}));
+      });
+    const progressInfo=()=>{
+      const items=progressFor();
+      const idx=items.findIndex(t=>t.id===taskId);
+      const remaining=items.filter(t=>['待体验','已体验'].includes(t.status));
+      const next=[...items.slice(idx+1),...items.slice(0,idx)].find(t=>remaining.includes(t));
+      return {total:items.length,remaining:remaining.length,nextTaskId:next?.id,
+        experienced:items.some(t=>t.experienced)};
+    };
+    if(!taskId&&read){
+      if(!tasks.length)return unavailable('暂无任务');
+      const progress=progressFor().map(({id,title,status})=>({id,title,status}));
+      const suggestedTask=progress.find(t=>t.id===guide?.trialTaskId&&['待体验','已体验'].includes(t.status))?.id;
+      return {...unavailable('构建已就绪'),tasks:progress,build,...(suggestedTask&&{suggestedTask})};
+    }
     requireThat(read||receipt===args.receipt,'版本冲突');
-    const evidence={build,commit,sourceSha,digest,smoke,pr,environment};
+    const evidence={build,commit,sourceSha,digest,smoke,pr,environment,
+      ...(env.desktopPlatform&&{desktopPlatform:env.desktopPlatform})};
     if(action==='accept.trial')requireThat(await verifyTrial(env)===true,'未收到当前构建的实际体验记录');
     const next=local(db=>{
       const history=rows(db,scope);
@@ -162,13 +192,21 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     if(next.status==='反馈待同步'&&action==='accept.return'){
       const key=next.decisionId;
       if(!pending.has(key))pending.set(key,deliver(next,access).finally(()=>pending.delete(key)));
-      return pending.get(key);
+      return {...await pending.get(key),progress:progressInfo()};
     }
     const result=view(next);
     if(next.trial&&!next.decisionId&&next.actor!==access.actor){
       result.trial=false;result.status='待体验';
     }
-    return {...result,url:env.url,...(summary&&{summary})};
+    // Presentation is a local project preference. It cannot choose an origin or attest a trial.
+    if(env.desktopPlatform||prefs?.presentation==='external'){
+      result.presentation=env.desktopPlatform?'desktop':'external';
+      if(env.desktopPlatform)result.desktopPlatform=env.desktopPlatform;
+      if(typeof guide?.trialHint==='string'&&(!guide.trialTaskId||guide.trialTaskId===taskId)){
+        result.trialHint=publicText(guide.trialHint).slice(0,360);
+      }
+    }
+    return {...result,url:env.url,progress:progressInfo(),...(summary&&{summary})};
   };
 }
 module.exports={createAcceptance};

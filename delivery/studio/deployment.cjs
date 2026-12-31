@@ -11,13 +11,16 @@ function createDeployment({project,getRun,environment,fetch=globalThis.fetch}){
   requireThat(['test','staging','preview'].includes(environment.name)&&url.protocol==='http:'&&
     url.hostname==='127.0.0.1'&&url.port&&url.pathname==='/'&&!url.search&&!url.hash&&!url.username&&!url.password,
     '需要独立的本地验收环境');
+  const desktop=environment.presentation==='desktop';
+  if(desktop)requireThat(['darwin','win32','linux'].includes(environment.desktopPlatform),'请指定桌面应用的目标平台');
   const identity=run=>{
     requireThat(run?.project===project&&['merged','already-merged'].includes(run.mergeResult?.status)&&
       SHA.test(run.mergeResult.sha)&&Number.isSafeInteger(run.pr?.number)&&run.pr.number>0&&
       run.pr.candidateSha===run.candidateSha&&SHA.test(run.candidateSha)&&Number.isSafeInteger(run.round)&&run.round>0,
       '缺少可追溯的合入记录');
     return {project,runId:run.id,round:run.round,pr:run.pr.number,sourceSha:run.candidateSha,
-      commit:run.mergeResult.sha,environment:environment.name};
+      commit:run.mergeResult.sha,environment:environment.name,
+      ...(desktop&&{desktopPlatform:environment.desktopPlatform})};
   };
   const match=(row,expected)=>Object.entries(expected).every(([k,v])=>row?.[k]===v);
   const pending=new Map();
