@@ -24,6 +24,27 @@ function check(condition, code, message, status = 'NOT_RUN') {
   if (!condition) throw Object.assign(new Error(message), { verdict: { code, message, status } });
 }
 
+function requiredFor(config, scope, evidence) {
+  const changedPaths = evidence?.find(row => row.check === 'functional')?.changedPaths;
+  return require('./applicability.cjs').applicable(config, scope, config.requiredChecks, changedPaths ?? []);
+}
+
+// A ready PR needs its own pre-approved, plan-bound policy. A request for a
+// draft or a one-off manual merge never establishes this permission.
+function authorized(config, authorization, {repository, target, planHash, baseSha}, at) {
+  if (authorization?.autoMerge !== true || !HASH.test(planHash) || !SHA.test(baseSha) ||
+    authorization.planHash !== planHash || authorization.baseSha !== baseSha ||
+    authorization.target !== target || authorization.repository !== repository ||
+    !(Date.parse(authorization.at) <= Date.parse(at)) || Date.parse(at) > Date.now()) return false;
+  const settings = {...config.github,...config.release};
+  try {
+    const policy = policyFor(config);
+    return config.profile === 'delivery' && policy.autoMerge && policy.provider === 'github' &&
+      policy.prMode === 'ready_pr' && !isProtectedBranch(target) && !isProtectedBranch(target,policy.protectedBranches) &&
+      settings.target === target && (!config.target || config.target === target) && settings.repository === repository;
+  } catch { return false; }
+}
+
 function authorize(config, request) {
   const { decision, runId, candidateSha, target, round, evidence } = request;
   const settings = { ...(config.github || {}), ...(config.release || {}) };
@@ -32,7 +53,7 @@ function authorize(config, request) {
     (!config.target || target === config.target) && (!config.profile || config.profile === 'delivery') &&
     typeof repository === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repository) && !repository.split('/').some(part => ['.', '..'].includes(part)),
     'INVALID_DESTINATION', '请核对项目、平台、仓库及目标分支');
-  const required = require('./applicability.cjs').applicable(config,request.scope,config.requiredChecks);
+  const required = requiredFor(config, request.scope, request.evidence);
   check(Array.isArray(required) && required.includes('review') && required.some(key => !['review', 'qa'].includes(key)),
     'MISSING_POLICY', '发布需要配置测试和独立评审');
   const secret = require('./github-auth.cjs').signingKey(config,'publish');
@@ -43,7 +64,11 @@ function authorize(config, request) {
     Number.isSafeInteger(round) && round >= 1 && round === decision.round && SHA.test(request.baseSha) &&
     decision.acceptanceKey === acceptanceKey({ id: runId, planHash: decision.planHash, candidateSha, evidence, round }),
     'ACCEPTANCE_REQUIRED', '需要对当前候选、证据和发布目标明确确认创建 Draft PR');
-  if (decision.automatic) {
+  if (decision.policyMerge) {
+    check(decision.automatic === true && request.scope && required.includes('functional') && required.includes('qa') &&
+      authorized(config, decision.authorization, {...decision, baseSha:request.baseSha}, decision.at),
+      'AUTO_PR_NOT_AUTHORIZED','本轮没有有效的自动提审与合入授权');
+  } else if (decision.automatic) {
     const consent = decision.authorization;
     check(settings.autoDraftPR === true && consent?.planHash === decision.planHash &&
       consent.repository === repository && consent.target === target && Number.isFinite(Date.parse(consent.at)) &&
@@ -96,11 +121,11 @@ function description(request, required) {
   });
   return [
     '## 交付验收', '',
-    '第 ' + round + ' 轮候选' + (decision.automatic ? '已通过自动检查，待人工复核' : '已通过人工验收') + '，目标平台为 ' + platform + '。', '',
+    '第 ' + round + ' 轮候选' + (decision.policyMerge ? '已通过自动检查，等待仓库审批与 CI' : decision.automatic ? '已通过自动检查，待人工复核' : '已通过人工验收') + '，目标平台为 ' + platform + '。', '',
     '| 必验项 | 结果 | 用例数 | 本地工件摘要 |', '| --- | --- | ---: | --- |', ...rows, '',
     ...gates.blocks(request).map(row=>'- 终验豁免，补测前禁止合入 · '+id(row.id)+' · '+row.category+' · '+row.blockProof.sha256.slice(0,12)),
     '### 复核记录', '', '- 运行 ' + runId, '- 基线 ' + baseSha, '- 候选 ' + candidateSha,
-    ...(decision.automatic ? ['- 开工时授权自动创建草稿 PR ' + decision.authorization.at] : []),
+    ...(decision.automatic ? [(decision.policyMerge ? '- 开工时授权自动提审与合入 ' : '- 开工时授权自动创建草稿 PR ') + decision.authorization.at] : []),
     (decision.automatic ? '- 自动检查通过时间 ' : '- 验收时间 ') + new Date(decision.at).toISOString(), '- 需求 ' + revision, '- 计划 ' + decision.planHash, '- 验收 ' + decision.acceptanceKey
   ].join('\n');
 }
@@ -183,7 +208,7 @@ function gitHubPublisher(config) {
       let policy;
       try { policy = policyFor(config); }
       catch (error) { check(false, 'INVALID_POLICY', error.message, 'REVIEW'); }
-      const body = description(request, require('./applicability.cjs').applicable(config,request.scope,config.requiredChecks));
+      const body = description(request, requiredFor(config, request.scope, request.evidence));
       check(branch !== target && target && !target.startsWith('-'), 'INVALID_TARGET', '发布分支不能等于目标分支');
       await runGit('check-ref-format', 'refs/heads/' + target);
       await commitExists(config.repo, candidateSha, signal);
@@ -192,6 +217,11 @@ function gitHubPublisher(config) {
         runGit('merge-base', baseSha, candidateSha)
       ]);
       check(ancestor === baseSha && candidateTree !== baseTree, 'INVALID_CANDIDATE', '候选必须基于获批基线且包含实际改动', 'REVIEW');
+      if (request.decision.policyMerge) {
+        const paths = await require('./verification-scope.cjs').changedFiles(config.repo, baseSha, candidateSha, signal);
+        const tested = request.evidence.find(row => row.check === 'functional').changedPaths;
+        check(paths.length && json(paths) === json(tested), 'SCOPE_CHANGED', '候选改动超出本轮验证范围');
+      }
       const invalid = await subjects(config.repo, baseSha, candidateSha, policy.commit, signal);
       check(!invalid.length, 'INVALID_SUBJECT', '提交格式不符合规则 · ' + invalid.join(', '), 'REVIEW');
       if (policy.prMode === 'local_branch') {
@@ -279,7 +309,7 @@ function gitHubPublisher(config) {
 }
 
 // This endpoint is deliberately separate from draft creation. Every call is bound to
-// the previously published branch, its unchanged destination and an explicit user choice.
+// the published branch, unchanged destination and a scoped authorization.
 const merging = new Set();
 function requireMergeChecks(config, run, artifacts) {
   const result = require('./merge-checks.cjs').evaluate(config, run, artifacts);
@@ -288,7 +318,58 @@ function requireMergeChecks(config, run, artifacts) {
     return rows.length===1 && rows[0].status==='PASS' && !verifyGate(run,rows,[name]).length;
   });
   check(result.eligible && complete, 'MERGE_CHECKS_REQUIRED',
-    '自动合入须同时通过视觉差异与 TDD 验收 · ' + (result.tdd.reason || result.visual.reason || '请重新验证本次提交'));
+    '自动合入须同时通过视觉差异与 TDD 验收 · ' + (result.tdd.reason || result.contract?.reason || result.visual.reason || '请重新验证本次提交'));
+}
+
+function policyEvidence(config, run, artifacts) {
+  const required = requiredFor(config, run.baseline, run.evidence);
+  check(required?.includes('functional') && required.includes('qa') && required.includes('review') &&
+    required.every(name => run.requiredChecks.includes(name)) &&
+    !independentGaps(config,required,run.evidence,run,run.agentRoles).length &&
+    ['qa','review'].every(role => artifacts.get(run.evidence.find(row => row.check === role).log).length),
+    'INDEPENDENT_CHECKS_REQUIRED','需要独立的 QA、评审与完整的项目检查');
+  check(gates.mergeAllowed(run), 'BLOCK_PENDING','阻塞项和豁免不允许自动合入');
+  requireMergeChecks(config,run,artifacts);
+}
+
+function automaticDecision(config, run, artifacts) {
+  const at = new Date().toISOString();
+  if (run.profile !== 'delivery' || run.testOnly || run.paused || run.project !== config.project ||
+    run.platform !== config.platform || !authorized(config,run.mergeAuthorization,
+      {...run,baseSha:run.baseline?.baseSha},at)) return null;
+  policyEvidence(config,run,artifacts);
+  return { at, planHash:run.planHash, candidateSha:run.candidateSha, acceptanceKey:acceptanceKey(run),
+    repository:run.repository, target:run.target, round:run.round, action:'draft_pr', automatic:true, policyMerge:true,
+    ...(run.prHistory?.length && {repairRound:run.round}), authorization:structuredClone(run.mergeAuthorization) };
+}
+
+function validPolicyDecision(config, run) {
+  const d = run.decision;
+  return d?.automatic === true && d.policyMerge === true && d.action === 'draft_pr' &&
+    run.profile === 'delivery' && run.phase === 'complete' && !run.testOnly && !run.paused &&
+    run.project === config.project && run.platform === config.platform &&
+    run.round === d.round && run.planHash === d.planHash && run.candidateSha === d.candidateSha &&
+    run.target === d.target && run.repository === d.repository && run.pr?.number &&
+    authorized(config,run.mergeAuthorization,{...d,baseSha:run.baseline.baseSha},d.at) &&
+    json(d.authorization) === json(run.mergeAuthorization) && d.acceptanceKey === acceptanceKey(run);
+}
+
+// The runner can additionally supply a synchronous, live settings/run guard.
+// Call again after all asynchronous GitHub reads and immediately before PUT.
+async function autoMergeAfterPublish(config, run, artifacts, signal, current = () => true) {
+  const guard = () => validPolicyDecision(config,run) && current() === true;
+  if (!guard()) return {status:'authorization-required'};
+  if (['merged','already-merged'].includes(run.mergeResult?.status)) return {status:'already-merged'};
+  policyEvidence(config,run,artifacts);
+  const approval = {confirm:true, runId:run.id, number:run.pr.number, acceptanceKey:run.decision.acceptanceKey,
+    target:run.target, repository:run.repository, sha:run.candidateSha, baseSha:run.baseline.baseSha, guard};
+  try {
+    return await mergeGitHub(config,run,approval,signal,artifacts);
+  } catch (error) {
+    const code = error.verdict?.code;
+    if (['PR_CHANGED','MERGE_IN_PROGRESS'].includes(code)) return {status:'waiting',code};
+    throw error;
+  }
 }
 
 async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(25000), artifacts) {
@@ -359,7 +440,10 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
     if (status !== 'ready') return {status};
     const changed = state(await current());
     if (changed) return {status:changed};
-    requireMergeChecks(config, run, artifacts);
+    if (approval.guard) {
+      if (!approval.guard()) return {status:'authorization-required'};
+      policyEvidence(config,run,artifacts);
+    } else requireMergeChecks(config, run, artifacts);
     try {
       const mergeMethod = ['merge', 'squash', 'rebase'].includes(settings.mergeMethod) ? settings.mergeMethod : 'merge';
       const result = await call(route + '/merge',{method:'PUT',body:JSON.stringify({sha:candidateSha,merge_method:mergeMethod})});
@@ -407,4 +491,4 @@ async function mergePullRequest(config, run, approval, signal = AbortSignal.time
   return res.merged ? { status: 'merged', sha: res.sha } : { status: 'waiting' };
 }
 
-module.exports = { publicationBranch, grantFor, gitHubPublisher, mergeGitHub, mergePullRequest };
+module.exports = { automaticDecision, autoMergeAfterPublish, publicationBranch, grantFor, gitHubPublisher, mergeGitHub, mergePullRequest };

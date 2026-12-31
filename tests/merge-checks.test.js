@@ -6,9 +6,9 @@ const { proof, evaluate } = require('../delivery/merge-checks.cjs');
 const { encodePng } = require('../packages/verifier/png-diff.js');
 const { installEvidence } = require('./merge-evidence-fixture.cjs');
 
-function fixture(t) {
+function fixture(t, options) {
   const run = { id: 'merge-test', baseline: { baseSha: 'a'.repeat(40) }, candidateSha: 'b'.repeat(40) };
-  const { checks, store, requests } = installEvidence(t, run);
+  const { checks, store, requests } = installEvidence(t, run, options);
   const config = { checks };
   const read = () => evaluate(config, run, store);
   assert.equal(read().eligible, true);
@@ -81,7 +81,7 @@ test('an attested PASS with changed pixels or a false summary fails re-compariso
 });
 
 test('external comparisons must identify the requested theme and state', t => {
-  const { run, config, update, read, store } = fixture(t);
+  const { run, config, update, read, store } = fixture(t, {state:'open'});
   const visual = run.stageAttempts[1].result.checks[1];
   Object.assign(config.checks.visual, { verifier: 'external.cjs', state: 'open' });
   function report(metadata) {

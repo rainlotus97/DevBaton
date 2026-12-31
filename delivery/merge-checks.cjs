@@ -2,6 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { VERSION, SHA, HASH, requireThat, artifactRef, hash, json, revisionFor } = require('./protocol.cjs');
+const { verificationScope } = require('./verification-scope.cjs');
 const { checkedTrace, isBlackbox } = require('./blackbox.cjs');
 const { runBuiltinVisualGate } = require('./verify/visual-gate.cjs');
 
@@ -135,15 +136,42 @@ function evaluate(config, run, store) {
     return { status: 'PASS', redIds, cases: run.baseline.cases.filter(c => c.check === 'functional').length };
   };
   result.tdd = tddCheck();
-  if (!visuals.length) result.visual = fail('未配置视觉基准检查');
-  else if (!green) result.visual = pending;
-  else {
-    try {
-      const comparisons = visuals.map(name => visual(run, green, store, name, config.checks[name]));
-      result.visual = { status: 'PASS', comparisons };
-    } catch { result.visual = fail('视觉差异未通过或证据不完整'); }
+  const changedPaths = green?.result?.checks?.find(row => row.check === 'functional')?.changedPaths;
+  const scope = verificationScope({ draft:run.baseline, platform:run.platform, config:{...config, requiredChecks:required},
+    changedPaths:green ? changedPaths ?? [] : undefined });
+  const measured = Array.isArray(changedPaths) && changedPaths.length > 0;
+  if (scope.contract === 'REQUIRED') {
+    result.contract = !scope.contractCases.length ? fail('缺少接口契约的实际响应断言')
+      : !green ? pending : result.tdd.status === 'PASS' ? {status:'PASS', cases:scope.contractCases.length}
+      : fail('接口契约未通过复验');
   }
-  result.eligible = result.tdd.status === 'PASS' && result.visual.status === 'PASS' &&
+  if (scope.impact === 'service' && measured && result.tdd.status === 'PASS') {
+    result.visual = {status:'NOT_APPLICABLE', reason:scope.reason};
+  } else if (scope.impact === 'unknown') result.visual = fail(scope.reason);
+  else if (scope.impact === 'service') result.visual = pending;
+  else if (scope.blockers.some(reason => reason.includes('视觉'))) {
+    result.visual = fail(scope.blockers.find(reason => reason.includes('视觉')));
+  } else if (!green) result.visual = pending;
+  else {
+    const comparisons = [];
+    for (const name of visuals) {
+      const spec = config.checks[name];
+      try { comparisons.push(visual(run, green, store, name, spec)); }
+      catch (error) {
+        const theme = run.platform !== 'web' ? '' : spec.theme === 'dark' ? '深色' : '浅色';
+        const failed = green.result?.checks?.find(row => row.check === name);
+        const exceeded = error.message === '视觉差异超出阈值' ||
+          (failed?.status === 'FAIL' && failed.metrics?.diffPercent > failed.metrics?.maxDiffPercent);
+        result.visual = { ...fail(theme + (exceeded ? '差异超限' : '视觉差异未通过或证据不完整')),
+          check:name, owner:run.baseline.cases.find(c => c.check === name)?.owner };
+        break;
+      }
+    }
+    result.visual ??= { status:'PASS', comparisons };
+  }
+  if (green && !measured) result.tdd = fail('缺少候选提交的完整改动清单');
+  result.eligible = !scope.blockers.length && result.tdd.status === 'PASS' &&
+    ['PASS','NOT_APPLICABLE'].includes(result.visual.status) && (!result.contract || result.contract.status === 'PASS') &&
     SHA.test(candidateSha) && candidateSha !== baseSha && green?.status === 'PASS' && green.result?.status === 'PASS';
   return result;
 }
