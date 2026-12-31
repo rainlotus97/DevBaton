@@ -54,7 +54,7 @@ async function fetchModelList(baseUrl, headers, fetchImpl) {
 
 function probe(command, args, onLine, timeout = 6500) {
   return new Promise(resolve => {
-    const child = spawn(command, args, opts);
+    const child = spawn(command, args, { ...opts, env: require('./jobs.cjs').filteredEnvironment() });
     let done = false, bytes = 0, outText = '', errText = '';
     const timer = setTimeout(() => finish(undefined), timeout);
     function finish(code) {
@@ -395,4 +395,4 @@ function catalog(provider) {
   if (!pending.has(provider)) pending.set(provider,discover({},provider).finally(()=>pending.delete(provider)));
   return pending.get(provider);
 }
-module.exports = { catalog, discoverAgy, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };
+module.exports = { probe, catalog, discoverAgy, discover, parseClaudeEnv, parseCodexConfig, modelEndpointCandidates };
