@@ -10,6 +10,10 @@ export function StudioSelect({label,value,items,onChange,testId,disabled}:Select
   const current=items.findIndex(i=>i.value===value);
   const enabled=items.flatMap((i,n)=>i.disabled?[]:[n]);
   const open=cursor>=0&&!disabled&&!!items[cursor];
+  // For a pair of projects the one alternative is unambiguous. Keep the
+  // ordinary combobox and its All projects entry accessible at every width.
+  const projects=testId==='factory.projects.trigger'?items.filter(i=>i.value&&!i.disabled):[];
+  const peer=projects.length===2&&projects.some(i=>i.value===value)?projects.find(i=>i.value!==value):undefined;
   const close=()=>setCursor(-1);
   const begin=()=>{
     if(!enabled.length||disabled)return;
@@ -55,13 +59,20 @@ export function StudioSelect({label,value,items,onChange,testId,disabled}:Select
     }
     e.preventDefault();e.stopPropagation();
   };
-  return <div ref={root} className="studio-picker" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))close()}}>
+  return <div ref={root} className="studio-picker" data-pair={peer?true:undefined} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))close()}}>
     <button ref={button} type="button" className="studio-choice" role="combobox" aria-label={label} data-testid={testId}
       aria-expanded={open} aria-controls={open?list:undefined} aria-activedescendant={open?list+'-'+cursor:undefined}
       disabled={disabled||!enabled.length} onClick={()=>open?close():begin()} onKeyDown={onKey}>
       <span>{items[current]?.label||value||'—'}</span>
       <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" fill="none" strokeWidth="1.5"/></svg>
     </button>
+    {peer&&<button type="button" className="studio-peer" title={label+' · '+peer.label}
+      aria-label={label+' · '+peer.label} disabled={disabled}
+      data-testid={!open?'project.'+peer.value:undefined} onClick={()=>choose(items.indexOf(peer))}>
+      <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35">
+        <path d="M2 5h11l-3-3m4 9H3l3 3" strokeLinecap="round" strokeLinejoin="round"/>
+      </svg><span>{peer.label}</span>
+    </button>}
     {open&&<div role="listbox" id={list} aria-label={label} className={'studio-options'+(above?' above':'')}>
       {items.map((item,n)=><div role="option" key={item.value} id={list+'-'+n} data-value={item.value}
         data-testid={testId==='factory.projects.trigger'?'project.'+item.value:undefined}

@@ -17,3 +17,11 @@ button.studio-switch[aria-checked=true] span{background:var(--db-focus-on,#fff);
 .db-settings summary{list-style:none}.db-settings summary::-webkit-details-marker{display:none}
 .db-settings summary::after{content:'›';display:inline-block;margin-left:9px;transition:transform .12s}.db-settings details[open]>summary::after{transform:rotate(90deg)}
 .db-settings .db-import{position:relative;cursor:pointer}.db-import input{position:absolute;width:1px;height:1px;opacity:0}.db-import:focus-within{outline:2px solid var(--db-focus-accent)}
+
+.studio-picker[data-pair]{display:flex;align-items:center;gap:4px}
+.studio-picker[data-pair] .studio-choice{min-width:0;width:auto;flex:1 1 auto}
+.studio-picker[data-pair] .studio-peer{display:flex;align-items:center;gap:5px;min-width:32px;max-width:46%;height:34px;padding:0 7px;border-radius:8px;color:inherit;font:inherit}
+.studio-peer span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.studio-peer:focus-visible{outline:2px solid var(--db-focus-accent,#597edf)}
+@media(max-width:1120px){.studio-peer span{display:none}}
+@media(max-width:900px){.studio-picker[data-pair] .studio-peer{display:none}}
