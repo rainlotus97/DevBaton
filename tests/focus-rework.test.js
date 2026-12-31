@@ -16,13 +16,14 @@ async function fixture(t){
   }
   const prior=await commit('before'),merged=await commit('merged'),latest=await commit('latest');
   const developer={thread:'S28',engine:'codex',account:'account-1',cwd:repo};
-  const run={id:'r1',project:'demo',round:1,units:{T02:{developer}},target:'dev',
+  const run={id:'r1',project:'demo',round:1,units:{T02:{developer:{...developer,thread:'spoofed'}}},target:'dev',
     mergeResult:{status:'merged',sha:merged},pr:{number:86,candidateSha:prior},candidateSha:prior};
   const deployed={verified:true,project:'demo',runId:'r1',round:1,build:'441',pr:86,sourceSha:prior,
     commit:merged,environment:'test',digest:'a'.repeat(64),receipt:'b'.repeat(64),smoke:'通过'};
   const input={runId:'r1',taskId:'T02',decisionId:'D1',receipt:deployed.receipt,note:'未保留筛选'};
   const attempts=[],runs={r1:run};
   const options={project:'demo',repo,state,getRun:async id=>runs[id],deployment:async()=>deployed,
+    resolveOwner:async({run,taskId})=>run.id&&taskId==='T02'?developer:null,
     refreshDev:async()=>git(repo,['rev-parse','refs/heads/dev']),
     resumeOwner:async args=>{attempts.push(args);return args}};
   const access={canRun:true};
@@ -90,4 +91,20 @@ test('新 PR 必须绑定本轮基线、回归红灯及候选绿灯，旧 PR 或
   runs.r2.mergeChecks.eligible=true;
   const done=await verify();assert.equal(done.checks,'通过');assert.equal(done.newPr,87);
   assert.equal(done.originalPr,86);
+});
+
+test('私有检查点不可用时，无论客户端或公开运行状态提供什么线程，都只保留反馈',async t=>{
+  const {call,options,attempts,repo}=await fixture(t);
+  const trusted=options.resolveOwner;
+  delete options.resolveOwner;
+  const saved=await call('return',{thread:'foreign',developer:{thread:'other'}});
+  assert.equal(saved.status,'待恢复');assert.equal(saved.thread,undefined);
+  assert.equal(saved.feedback,'已保留');
+  assert.equal((await call('resume')).status,'待恢复');
+  assert.equal(attempts.length,0);assert.equal(await git(repo,['branch','--list','repair/*']),'');
+  options.resolveOwner=trusted;
+  assert.equal((await call('resume')).thread,'S28');
+  assert.equal(attempts.length,1);
+  assert.equal(attempts[0].thread,'S28');
+  assert.doesNotMatch(JSON.stringify(await call('get')),/spoofed|account-1|foreign/);
 });

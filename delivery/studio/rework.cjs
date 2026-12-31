@@ -19,7 +19,7 @@ const sameCheckout=async(a,b)=>{
 
 // Browser data identifies a decision. Account, thread, commit, build and
 // writable locations are resolved exclusively through trusted local providers.
-function createRework({project,repo,state,getRun,deployment,resolveOwner=({run,taskId})=>run.units?.[taskId]?.developer,
+function createRework({project,repo,state,getRun,deployment,resolveOwner,
   resumeOwner,refreshDev,devRef='refs/remotes/origin/dev'}){
   const root=fs.realpathSync(repo);
   const directory=path.join(state,'studio',revisionFor([project,root]));
@@ -47,6 +47,9 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner=({run,t
     return {...visible,owner:row.taskId,count:1,branchCount:row.branch?1:0,originalStatus:'已合入',fresh:0,feedback:'已保留'};
   }
   async function owner(run,taskId){
+    // A public run, a chat thread, and the browser are never proof of the
+    // developer identity. Only a private worker checkpoint can establish it.
+    if(typeof resolveOwner!=='function')return;
     const value=await resolveOwner({run,taskId});
     if(!value||!validId(value.thread)||!validId(value.engine)||typeof value.account!=='string'||
       !value.account.trim()||!path.isAbsolute(value.cwd||''))return;
@@ -103,7 +106,15 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner=({run,t
   }
   async function resume(row){
     if(row.status==='已恢复'||row.newPr)return row;
-    if(!row.identity||typeof resumeOwner!=='function')return save(row,{status:'恢复失败'});
+    if(!row.identity){
+      const original=await getRun(row.runId);
+      requireThat(original?.id===row.runId&&original.project===project&&merged(original)&&
+        row.evidence.commit===original.mergeResult.sha&&original.pr.number===row.originalPr,'原合入记录不符');
+      const checkpoint=await owner(original,row.taskId).catch(()=>undefined);
+      if(!checkpoint)return row;
+      row=save(row,{thread:checkpoint.thread,identity:binding(checkpoint),sourceDirectory:checkpoint.cwd});
+    }
+    if(typeof resumeOwner!=='function')return save(row,{status:'恢复失败'});
     const ready=await prepare(row);
     if(!ready.branch)return ready;
     let dev,cwd;
