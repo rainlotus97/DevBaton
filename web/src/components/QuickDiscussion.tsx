@@ -169,6 +169,17 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     return ()=>{clearTimeout(timer);alive=false};
   },[running,row?.id]);
   useEffect(()=>{if(follow.current)end.current?.scrollIntoView({block:'nearest'})},[row?.id,row?.messages.length,row?.progress?.length]);
+  // On reload the panel may mount before the underlying factory. Keep keyboard
+  // focus inside the discussion even if a later render focuses a board control.
+  useEffect(()=>{
+    const fallback=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.isComposing||event.defaultPrevented||
+        (event.target instanceof Element&&event.target.closest('.qd-layer,dialog[open],[role=listbox]')))return;
+      event.preventDefault();dismiss();
+    };
+    window.addEventListener('keydown',fallback);
+    return ()=>window.removeEventListener('keydown',fallback);
+  });
   function send(){
     if(!row||running||pending||(!draft.trim()&&!row.files.length))return;
     enqueue(async()=>{const s=await flush();update(await call<Talk>('talk.send',{id:s.id,version:s.version}),true);setSent(n=>n+1)});
