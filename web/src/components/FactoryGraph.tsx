@@ -531,7 +531,8 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
           <button type="button" autoFocus onClick={()=>{showArchive(false);showDetails(false)}} aria-label={bi('关闭','Close')}><Mark k="close"/></button></div>
         {archive?<div className="fb-list">{completed.map(c=><button type="button" key={c.key} onClick={()=>{select(c);showArchive(false);showDetails(true)}}>{c.title}<small>{labelOf(c)}</small></button>)}
           {!completed.length&&<p>{bi('暂无已完成任务','No completed tasks')}</p>}</div>:selected&&<>
-          <FactoryMonitors trace card={selected} labels={captions} color="var(--accent)" source={{projectId,wf:source.wf,info:snapshot.info,ticket:source.ticket}}>
+          <FactoryMonitors trace card={selected} labels={captions} color="var(--accent)" source={{projectId,wf:source.wf,info:snapshot.info,ticket:source.ticket,
+            preview:offline||source.project.preview||source.project.profile!=='delivery'}}>
           {selected.unitId&&selected.run&&(!chain?<p role="status">{bi('正在读取构建…','Loading builds…')}</p>:
             chain.data?<Receipts data={chain.data} open={session=>{showDetails(false);show('discuss',{projectId,session})}}/>:
             <button type="button" className="fb-line" data-testid="history.retry" onClick={()=>bump(i=>i+1)}>

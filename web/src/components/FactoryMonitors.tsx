@@ -8,7 +8,7 @@ import { demoActors, demoScenario } from '../lib/factoryDemo';
 import { verifiedEvidence } from './StageDetails';
 import { useAsset, type VisualDiffCardProps } from './VisualDiffCard';
 
-type Connection = { ticket?:(id:string)=>Promise<TaskRecord>; projectId:string; wf:WorkflowClient; info?:ProjectInfo|null };
+type Connection = { preview?:boolean; ticket?:(id:string)=>Promise<TaskRecord>; projectId:string; wf:WorkflowClient; info?:ProjectInfo|null };
 type Content = { ticket?:TaskRecord; run?:RunDetail; brief?:BriefDetail; draft?:DraftDoc; error?:boolean };
 type Screen = { title:string; body:React.ReactNode; highlight?:boolean };
 type RepairPair = { before:string; after:string; frame:ArtifactRef };
@@ -368,6 +368,41 @@ function demoScreens(card:FactoryItem):Screen[] {
   ];
 }
 
+function MergePermission({run,source,reload}:{run:RunDetail;source:Connection;reload:()=>void}){
+  const [confirm,ask]=useState(false);
+  const [busy,working]=useState(false);
+  const [error,report]=useState('');
+  const {info,wf,projectId}=source;
+  const grant=run.mergeAuthorization;
+  if(source.preview||run.simulation||info?.readOnly||info?.profile!=='delivery'||
+     (info.project&&info.project!==projectId)||!('project' in run)||run.project!==projectId||
+     run.profile!=='delivery'||!run.planHash||grant?.autoMerge!==true||grant.planHash!==run.planHash||
+     grant.repository!==run.repository||grant.target!==run.target||
+     ['merged','already-merged'].includes(run.mergeResult?.status||''))return null;
+  const withdraw=async()=>{
+    if(!confirm||busy)return;
+    working(true);
+    try{
+      await wf.invoke(projectId,'revoke_merge',{runId:run.id,planHash:run.planHash});
+      reload();
+    }catch(e){
+      report(e instanceof Error?e.message:bi('撤回失败，请重新核对授权','Could not withdraw. Check the current permission.'));
+      working(false);
+    }
+  };
+  return <div className="ff-copy">
+    {confirm?<div className="ft-item" data-testid="run.confirm">
+      <b>{grant.repository} → {grant.target} · {grant.planHash.slice(0,12)}</b>
+      <p>{bi('停止本计划后续自动提审和合入。已发出的请求无法撤销。','Stops future automatic publication and merges. Requests already sent cannot be recalled.')}</p>
+      <div>
+        <button type="button" className="ff-switch" data-cancel disabled={busy} onClick={()=>{report('');ask(false)}}>{bi('取消','Cancel')}</button>
+        <button type="button" className="ff-switch" data-testid="run.approve" disabled={busy} onClick={withdraw}>{bi('确认撤回','Withdraw')}</button>
+      </div>
+      {error&&<p role="alert">{error}</p>}
+    </div>:<button type="button" className="ff-switch" data-testid="run.revoke" onClick={()=>ask(true)}>{bi('撤回自动合入','Withdraw auto-merge')}</button>}
+  </div>;
+}
+
 function ReviewPrompt({run,projectId}:{run:RunDetail;projectId:string}) {
   const [state,setState]=useState<'copied'|'manual'>();
   // Never copy the page URL verbatim. It may include a private selection,
@@ -424,6 +459,9 @@ export function FactoryMonitors({card,source,color,labels,trace,children}:{
       <section className="ft-block" key={title}>
         <h3>{title}</h3>
         <div className="ft-evidence">{body}</div>
+        {i===2&&run&&run.id===card.id&&card.kind==='run'&&
+          <MergePermission key={JSON.stringify([source.projectId,run.id,run.planHash,run.mergeAuthorization,run.round,run.candidateSha])}
+            run={run} source={source} reload={retry}/>}
         {i===2&&run&&!run.simulation&&<ReviewPrompt run={run} projectId={source.projectId}/>}
       </section>);
     return <FactoryTrace key={JSON.stringify([card.key,card.id,card.run?.round,card.run?.candidateSha])}

@@ -48,7 +48,7 @@ test('withdrawal during remote checks suppresses merge and stale local receipt w
   assert.equal(writes,1);assert.equal(saves,1);
 });
 
-test('C43 desktop withdrawal reaches the scoped MCP action and revokes only the active plan',async t=>{
+for(const board of [false,true])test(board?'C43 board review tab withdraws through the live run identity':'C43 desktop withdrawal reaches the scoped MCP action and revokes only the active plan',async t=>{
   const {createPrFixture}=require('./pr-automerge-e2e.test.js');
   const fixture=await createPrFixture(t,true);
   const {runner,draft,config}=fixture;
@@ -86,15 +86,28 @@ test('C43 desktop withdrawal reaches the scoped MCP action and revokes only the 
   const bundle=require('esbuild').buildSync({stdin:{loader:'tsx',resolveDir:require('node:path').resolve(__dirname,'..'),contents:`
     import React from 'react';
     import {createRoot} from 'react-dom/client';
+    import {FactoryMonitors} from './web/src/components/FactoryMonitors';
     import {RunDetail} from './web/src/views/RunDetail';
     import {createWorkflowClient} from './delivery/desktop/ui/api.js';
     const wf=createWorkflowClient({standalone:false,call:window.desktopCall});
     const project={id:${JSON.stringify(project.id)},profile:'delivery',online:true};
-    createRoot(document.body.appendChild(document.createElement('div'))).render(<RunDetail
+    const root=createRoot(document.body.appendChild(document.createElement('div')));
+    const run=${JSON.stringify({id:run.id,phase:run.phase,round:run.round})};
+    window.board=(preview=false)=>root.render(<FactoryMonitors trace card={{kind:'run',id:run.id,key:run.id,run}}
+      source={{projectId:project.id,wf,info:{profile:'delivery',project:project.id},preview}} labels={[]} color="blue"/>);
+    if(${board})window.board(true);
+    else root.render(<RunDetail
       project={project} runId=${JSON.stringify(run.id)} info={{profile:'delivery'}}
       deps={{wf,store:{state:{view:'plan'}}}} runsMeta={[]} draftsMeta={[]} onReload={()=>{}}/>);
     `},bundle:true,write:false,outfile:'revoke.js',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles;
   await page.addScriptTag({content:bundle.find(f=>f.path.endsWith('.js')).text});
+  if(board){
+    await page.getByTestId('trace.review').click();
+    await page.getByTestId('factory.copyReview').waitFor();
+    assert.equal(await page.getByTestId('run.revoke').count(),0);
+    await page.evaluate(()=>window.board());
+    await page.getByTestId('run.revoke').waitFor({timeout:3000});
+  }
   const button=page.getByTestId('run.revoke');
   await button.click();
   await page.getByTestId('run.confirm').locator('[data-cancel]').click();
@@ -102,6 +115,11 @@ test('C43 desktop withdrawal reaches the scoped MCP action and revokes only the 
   await button.click();
   await page.getByTestId('run.approve').click();
   await button.waitFor({state:'detached'});
+  if(board){
+    await page.getByTestId('run.confirm').waitFor({state:'detached'});
+    await page.getByTestId('factory.copyReview').waitFor();
+    assert.equal(await button.count(),0);
+  }
   assert.equal((await status()).mergeAuthorization,undefined);
   await assert.rejects(revoke(input),/授权/);
   assert.equal(fixture.mergedCount,0);
