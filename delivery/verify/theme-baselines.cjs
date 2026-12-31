@@ -33,14 +33,19 @@ function capture(args,store) {
   return {route,scene,width,height,group,sourceSha,pair,hostPlatform:process.platform,issue:problems[0]||null};
 }
 
-function compare(doc,args,store){
+function compare(doc,args,store,config){
   const {active,selected,history}=describe(doc,args.id,{},store,false);
   requireThat(selected&&selected.id===active&&args.digest===history.at(-1)?.digest&&
     args.digest===revisionFor(selected),'参照版本冲突');
   requireThat(selected.sourceSha!==args.sourceSha,'不能用同一提交作为候选和参照');
   const actual=capture(args,store);
   requireThat(!actual.issue&&actual.group===selected.group,actual.issue||'参照与候选视口或场景不同');
+  // Preview and release use the same trusted limits for this approved pair.
+  // A request can supply frames but cannot change the comparison policy.
+  const specs=config?.requiredChecks?.map(k=>config.checks?.[k]).filter(s=>s?.themeBaseline?.id===active)||[];
+  const limits=new Map(specs.map(spec=>[spec.theme,themePin(config,spec,args.sourceSha).maxDiffPercent]));
   const comparisons=themes.map(theme=>require('./visual-gate.cjs').runBuiltinVisualGate({
+    maxDiffPercent:limits.get(theme),
     truthPng:store.get(selected.pair[theme]),actualPng:store.get(actual.pair[theme]),
     snapshot:{platform:'web',theme,stateName:actual.scene},
     state:actual.scene,kind:'regression',artifacts:store
@@ -67,7 +72,8 @@ function describe(doc,key,access,store,preview){
 
 // Access is supplied by the trusted host, never read from a browser request.
 // A capturer can stage frames but promotion is a separate, revision-locked operation.
-function createBaselines({project,repo,state}) {
+function createBaselines(context) {
+  const {project,repo,state,config=context}=context;
   id(project,'project');
   const root=path.join(state,'theme-baselines',project);
   const store=artifacts(path.join(root,'images'));
@@ -85,7 +91,7 @@ function createBaselines({project,repo,state}) {
       db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS theme_registry(project TEXT PRIMARY KEY,body TEXT NOT NULL)');
       if(stage||approve)db.exec('BEGIN IMMEDIATE');
       const doc=read(db,project),at=new Date().toISOString();
-      if(action==='baseline.compare')return compare(doc,args,store);
+      if(action==='baseline.compare')return compare(doc,args,store,{...config,project,state});
       let key=args.id;
       if(stage){
         key='B'+(doc.versions.length+1);
@@ -121,13 +127,20 @@ function themePin(config,spec,candidateSha,checks=config.requiredChecks){
     spec.mode==='visual'&&themes.includes(theme)&&typeof testId==='string'&&testId.trim()&&
     /^B[1-9]\d*$/.test(ref?.id)&&HASH.test(ref.digest),'需要已确认的网页双主题基准');
   const pair=checks.map(k=>config.checks[k]).filter(s=>s?.themeBaseline?.id===ref.id);
+  // A temporary exception is local to this exact approved pair. It is part of
+  // config.checks (frozen in settingsFor), outside repository YAML overrides.
+  const debug=ref.debugMaxDiffPercent;
+  requireThat(debug===undefined||debug===10,'调试阶段仅允许 10% 的双主题全局差异');
+  const limit=debug??0.5;
   requireThat(pair.length===2&&themes.every(t=>pair.some(s=>s.theme===t))&&pair.every(s=>
-    s.mode==='visual'&&s.testId===testId&&s.themeBaseline.digest===ref.digest&&
+    s.mode==='visual'&&s.testId===testId&&s.themeBaseline.digest===ref.digest&&s.themeBaseline.debugMaxDiffPercent===debug&&
     s.kind==='regression'&&(s.engine??'pixelmatch')==='pixelmatch'&&
-    (s.pixelThreshold??0.1)===0.1&&(s.maxDiffPercent??0.5)<=0.5&&(s.criticalDiffPercent??0.2)<=0.2&&
+    (s.pixelThreshold??0.1)===0.1&&(s.maxDiffPercent??limit)<=limit&&(s.criticalDiffPercent??0.2)<=0.2&&
     Object.keys(s).every(k=>['mode','kind','theme','testId','themeBaseline','engine','maxDiffPercent','criticalDiffPercent','pixelThreshold'].includes(k))),
     '需要同一审批版本的深浅回归检查，不可替换截图或放宽阈值');
-  require('./visual-gate.cjs').validateComparison(spec);
+  const {validateComparison}=require('./visual-gate.cjs');
+  for(const s of pair)validateComparison(s);
+  requireThat(pair.some(s=>revisionFor(s)===revisionFor(spec)),'视觉检查与项目配置不符');
   const root=path.join(state,'theme-baselines',id(project));
   const db=new DatabaseSync(path.join(root,'registry.sqlite'),{readOnly:true});
   let selected,history;
@@ -148,7 +161,7 @@ function themePin(config,spec,candidateSha,checks=config.requiredChecks){
     store.get(image);
   }
   return {project,id:ref.id,digest:ref.digest,hostPlatform:process.platform,approval:revisionFor(approval),sourceSha,route,scene,width,height,
-    theme,testId,truth:selected.pair[theme],maxDiffPercent:spec.maxDiffPercent??0.5,criticalDiffPercent:spec.criticalDiffPercent??0.2};
+    theme,testId,truth:selected.pair[theme],maxDiffPercent:spec.maxDiffPercent??limit,criticalDiffPercent:spec.criticalDiffPercent??0.2};
 }
 
 function themeComparison(pin,truthPng,actualPng,snapshot,cases,store){

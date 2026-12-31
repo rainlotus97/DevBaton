@@ -153,7 +153,9 @@ test('approved project pair is immutable, requires both themes and excludes the 
  assert.notDeepEqual(read(),pin);
 });
 
-test('approved project pair captures both live themes and independently rechecks current evidence',async t=>{
+test('approved project pair captures both live themes and independently rechecks current evidence',t=>exerciseMerge(t,false));
+test('debug tolerance replays TDD, captures both themes and cannot reuse evidence after disabling',t=>exerciseMerge(t,true));
+async function exerciseMerge(t,debug){
  const {context,service,input}=await setup(t);
  const {state,repo}=context;
  const {themePin}=require('../delivery/verify/theme-baselines.cjs');
@@ -169,12 +171,13 @@ test('approved project pair captures both live themes and independently rechecks
  const {history}=await service('baseline.confirm',{id:'B2',revision:staged.revision},mgr);
  const {digest}=history.at(-1);
  const spec={mode:'visual',kind:'regression',themeBaseline:{id:'B2',digest},testId:'panel'};
+ if(debug)spec.themeBaseline.debugMaxDiffPercent=10;
  const config={...context,platform:'web',requiredChecks:['functional','day','night'],checks:{
    functional:{mode:'web',origin:'http://127.0.0.1:0',start:['node','site.cjs','{port}'],stepTimeoutMs:700},
    day:{...spec,theme:'light'},night:{...spec,theme:'dark'}}};
  fs.writeFileSync(path.join(repo,'site.cjs'),"require('node:http').createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(require('fs').readFileSync('index.html'))}).listen(+process.argv[2],'127.0.0.1')");
  async function page(text){
-   fs.writeFileSync(path.join(repo,'index.html'),`<!doctype html><style>body{background:#dcdcdc;color-scheme:light}@media(prefers-color-scheme:dark){body{background:#101010;color-scheme:dark}}</style><main data-testid="panel">${text}</main><script>document.querySelector('main').dataset.appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'</script>`);
+   fs.writeFileSync(path.join(repo,'index.html'),`<!doctype html><style>body{background:#dcdcdc;color-scheme:light}${debug?'body:after{content:"";position:fixed;inset:95% 0 0;background:red}':''}@media(prefers-color-scheme:dark){body{background:#101010;color-scheme:dark}}</style><main data-testid="panel">${text}</main><script>document.querySelector('main').dataset.appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'</script>`);
    await git(repo,['add','.']);await git(repo,['commit','-qm',text]);return git(repo,['rev-parse','HEAD']);
  }
  const baseSha=await page('old'),candidateSha=await page('new');
@@ -197,6 +200,13 @@ test('approved project pair captures both live themes and independently rechecks
  const review=()=>evaluate(config,run,store);
  assert.equal(review().eligible,true,JSON.stringify(review()));
  assert.equal(review().visual.comparisons.length,2);
+ if(debug){
+   assert.equal(review().tdd.status,'PASS');
+   assert.ok(review().visual.comparisons.every(c=>c.diffPercent>4&&c.maxDiffPercent===10));
+   delete spec.themeBaseline.debugMaxDiffPercent;
+   assert.equal(review().eligible,false);
+   spec.themeBaseline.debugMaxDiffPercent=10;
+ }
  const dark=run.evidence.find(c=>c.check==='night');
  const file=path.join(state,'proof',dark.images.diff.sha256),diff=fs.readFileSync(file);
  fs.rmSync(file);
@@ -207,4 +217,53 @@ test('approved project pair captures both live themes and independently rechecks
  await service('baseline.confirm',{id:'B3',revision:next.revision},mgr);
  assert.equal(review().visual.status,'FAIL');
  assert.equal(review().eligible,false);
+}
+
+test('debug tolerance belongs to an approved pair and is measured independently per theme',async t=>{
+ const {context,service,input}=await setup(t);
+ const {themePin}=require('../delivery/verify/theme-baselines.cjs');
+ const workflow=require('../delivery/workflow-config.cjs');
+ const frame=(theme,changed=0)=>{
+   const pixels=Buffer.alloc(100*100*4,255),shade=theme==='dark'?0:255;
+   for(let i=0;i<10000;i++)pixels.fill(i<changed?255-shade:shade,i*4,i*4+3);
+   return {theme,observedTheme:theme,png:encodePng(100,100,pixels)};
+ };
+ const {revision}=await service('baseline.stage',{...input,images:[frame('dark'),frame('light')]},capturer);
+ const {history}=await service('baseline.confirm',{id:'B2',revision},mgr);
+ const {digest}=history.at(-1);
+ const spec=theme=>({mode:'visual',kind:'regression',theme,testId:'panel',themeBaseline:{id:'B2',digest}});
+ const config={...context,platform:'web',requiredChecks:['functional','day','night'],
+   checks:{functional:{mode:'web'},day:spec('light'),night:spec('dark')}};
+ await git(context.repo,['commit','--allow-empty','-qm','candidate']);
+ const sourceSha=await git(context.repo,['rev-parse','HEAD']);
+ const read=(cfg=config)=>themePin(cfg,cfg.checks.day,sourceSha);
+ const check=(host,n)=>host('baseline.compare',{...input,sourceSha,id:'B2',digest,debugMaxDiffPercent:10,
+   maxDiffPercent:10,images:[frame('light',1000),frame('dark',n)]},capturer);
+ assert.equal(read().maxDiffPercent,0.5);
+ assert.equal((await check(service,1000)).status,'FAIL');
+ config.checks.day.themeBaseline.debugMaxDiffPercent=10;
+ assert.throws(()=>read());
+ for(const invalid of ['10',true,0,10.01,100,null]){
+   config.checks.night.themeBaseline.debugMaxDiffPercent=config.checks.day.themeBaseline.debugMaxDiffPercent=invalid;
+   assert.throws(()=>read());
+ }
+ config.checks.night.themeBaseline.debugMaxDiffPercent=config.checks.day.themeBaseline.debugMaxDiffPercent=10;
+ assert.equal(read().maxDiffPercent,10);
+ assert.equal(read().criticalDiffPercent,0.2);
+ assert.equal(read(workflow.apply(config,workflow.resolve())).maxDiffPercent,10);
+ config.checks.day.maxDiffPercent=0.1;
+ assert.throws(()=>workflow.apply(config,workflow.resolve({testing:{visual:{overrides:{day:{maxDiffPercent:10}}}}})));
+ delete config.checks.day.maxDiffPercent;
+ assert.throws(()=>workflow.resolve({testing:{visual:{overrides:{day:{themeBaseline:{debugMaxDiffPercent:10}}}}}}));
+ config.checks.night.pixelThreshold=0.5;assert.throws(()=>read());delete config.checks.night.pixelThreshold;
+ config.checks.night.maxDiffPercent=11;assert.throws(()=>read());delete config.checks.night.maxDiffPercent;
+ const host=createBaselines({ ...context,config });
+ const boundary=await check(host,1000);
+ assert.equal(boundary.status,'PASS');
+ assert.deepEqual(boundary.comparisons.map(c=>[c.metrics.diffPercent,c.metrics.maxDiffPercent]),[[10,10],[10,10]]);
+ assert.ok(boundary.comparisons.every(c=>c.images.diff.sha256));
+ const over=await check(host,1001);
+ assert.equal(over.status,'FAIL');
+ assert.deepEqual(over.comparisons.map(c=>c.status),['FAIL','PASS']);
+ assert.equal((await service('baseline.list')).active,'B2');
 });

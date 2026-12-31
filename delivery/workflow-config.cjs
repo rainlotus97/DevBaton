@@ -130,12 +130,17 @@ function apply(config,v) {
       const vis=v.testing.visual;
       toggle(name,vis.enabled);
       if(Object.hasOwn(overrides,name)){
+        if(s.themeBaseline){
+          const patch=overrides[name];
+          requireThat((patch.maxDiffPercent??0)<=(s.maxDiffPercent??s.themeBaseline.debugMaxDiffPercent??0.5)&&
+            (patch.criticalDiffPercent??0)<=(s.criticalDiffPercent??0.2),'项目覆盖项不能放宽已固定的视觉检查 '+name);
+        }
         Object.assign(s,structuredClone(overrides[name]));
         require('./verify/visual-gate.cjs').validateComparison(s);
       }
       s.engine??=vis.engine==='builtin'?'legacy':vis.engine;
       const regression=s.kind==='regression'||s.baselineType==='regression';
-      s.maxDiffPercent??=regression?vis.regressionDiffPercent:vis.designDiffPercent;
+      s.maxDiffPercent??=regression?(s.themeBaseline?.debugMaxDiffPercent??vis.regressionDiffPercent):vis.designDiffPercent;
       s.criticalDiffPercent??=regression?Math.min(0.2,vis.criticalDiffPercent):vis.criticalDiffPercent;
     }
     if(name==='functional') toggle(name,v.testing.functional.enabled);
