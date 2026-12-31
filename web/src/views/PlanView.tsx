@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import React, { useEffect, useState } from 'react';
 import type {
   BadgeTone,
@@ -24,6 +25,7 @@ import { DraftDetail } from './DraftDetail';
 import { ReviewEvidence } from '../components/ReviewEvidence';
 import { RunDetail } from './RunDetail';
 import { TicketsWorkspace } from './TicketsWorkspace';
+import { FactoryPanel } from '../components/FactoryPanel';
 
 interface PlanViewProps {
   project: Project | null;
@@ -53,6 +55,7 @@ interface PlanSnapshot {
   drafts: DraftSummary[];
   runs: RunSummary[];
   openTickets: TaskRecord[];
+  tickets: TaskRecord[];
 }
 
 function statusToneFor(status: string): BadgeTone {
@@ -109,6 +112,20 @@ export const PlanView: React.FC<PlanViewProps> = ({
   langVersion: _lang
 }) => {
   const [settings,setSettings]=useState(false);
+  const [factory,setFactory]=useState(false);
+  const [editor,edit]=useState<{kind:'brief'|'draft';id:string;project:string}>();
+  useEffect(()=>{
+    edit(undefined);
+    if(!project?.online||!pollEnabled)return;
+    const prepared=(event:Event)=>{
+      const {projectId,briefId}=(event as CustomEvent).detail||{};
+      if(projectId===project.id&&briefId){deps.store.state.planSelection={kind:'brief',id:briefId};edit({project:project.id,kind:'brief',id:briefId});}
+    };
+    window.addEventListener('devbaton:prepared',prepared);
+    return ()=>window.removeEventListener('devbaton:prepared',prepared);
+  },[project?.id,project?.online,pollEnabled]);
+  const [factoryNote,setFactoryNote]=useState('');
+  useEffect(()=>{if(!pollEnabled)setFactory(false);},[pollEnabled]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [snap, setSnap] = useState<PlanSnapshot | null>(null);
@@ -117,6 +134,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
 
   const reload = () => setLocalNonce((n) => n + 1);
   const selectItem = (sel: { kind: 'brief' | 'draft' | 'run' | 'tickets'; id: string }) => {
+    setFactoryNote('');
     deps.store.state.planSelection = sel;
     if (project && new URLSearchParams(location.search).get('view') === 'plan') {
       const url = new URL(location.href);
@@ -157,6 +175,14 @@ export const PlanView: React.FC<PlanViewProps> = ({
       newBriefBtn.onclick = () => selectItem({ kind: 'brief', id: '' });
       topActions.append(newBriefBtn);
 
+      {
+        const factoryButton=document.createElement('button');
+        factoryButton.textContent=bi('DevBaton','DevBaton');
+        factoryButton.dataset.testid='factory.open';
+        factoryButton.className='subtle';
+        factoryButton.onclick=()=>setFactory(true);
+        topActions.prepend(factoryButton);
+      }
       if (!inbox) {
         const settingsBtn=document.createElement('button');
         settingsBtn.textContent=bi('项目设置','Settings');
@@ -200,7 +226,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
         briefs: wfSnap.briefs || [],
         drafts: wfSnap.drafts || [],
         runs: wfSnap.runs || [],
-        openTickets
+        openTickets, tickets:ticketRes.items || []
       };
 
       const deliveryRuns = nextSnap.runs.filter((r) => !r.testOnly && r.profile !== 'candidate');
@@ -249,7 +275,66 @@ export const PlanView: React.FC<PlanViewProps> = ({
   const archivedEntries = entries.filter((e) => e.settled);
   const openBriefs = briefs.filter((b) => !drafts.some((d) => d.briefId === b.id));
   const sel = deps.store.state.planSelection;
+  const factoryQuery = new URLSearchParams(location.search);
+  const directFactory = factoryQuery.get('view')==='factory';
+  const linkedRun = directFactory && factoryQuery.get('projectId')===project.id
+    ? snap.runs.find(r=>r.id===factoryQuery.get('run'))?.id : undefined;
+  const factoryPanel = (factory || directFactory) && pollEnabled && <FactoryPanel key={"factory:"+project.id}
+    projects={deps.projects?.()} choose={id=>{setFactory(false);deps.go(id?'factory':'home',id);}}
+    startRunId={linkedRun} startOnBoard={directFactory}
+    close={directFactory&&!inbox?undefined:()=>{setFactory(false);if(directFactory)deps.go('home',project.id);}}
+    source={{project, initial:snap,
+      newTask:()=>{
+        sessionStorage.setItem('db.newTask',project.id);
+        deps.go('factory',project.id);
+      },
+      ticket:taskId=>deps.call('task',{projectId:project.id,action:'get',taskId}),
+      wf:inbox ? {...deps.wf,invoke:async(projectId,action,input)=>{
+        if(action!=='get_brief')throw Error('Unsupported local operation');
+        const detail=await deps.call('design_context',{projectId,briefId:input?.briefId});
+        return {briefId:input?.briefId,...detail};
+      }}:deps.wf,
+      refresh:async()=>{
+        const [data,records]=await Promise.all([
+          inbox ? deps.call('design_catalog',{projectId:project.id,limit:1})
+            .then(r=>({info:null,briefs:r.briefs||[],drafts:[],runs:[]})) : deps.wf.snapshot(project.id),
+          deps.call('task',{projectId:project.id,action:'list',limit:100})
+        ]);
+        return {...data,tickets:records.items||[]};
+      },
+      open:(kind,id,note)=>{
+        if(directFactory&&(kind==='brief'||kind==='draft')){
+          deps.store.state.planSelection={kind,id};edit({project:project.id,kind,id});return;
+        }
+        setFactory(false);
+        if(directFactory) deps.go('plan',project.id);
+        if(kind==='tickets') {deps.tasks(project.id,id);return;}
+        selectItem({kind,id});
+        if(note)setFactoryNote(note);
+        reload();
+      }}}/>;
 
+  if(directFactory&&pollEnabled){
+    const refreshEditor=()=>{
+      const sel=deps.store.state.planSelection;
+      if(sel?.kind==='draft'&&sel.id&&sel.id!=='__new__')edit({project:project.id,kind:'draft',id:sel.id});
+      else if(sel?.kind==='run')edit(undefined);
+      reload();
+    };
+    return <>{factoryPanel}
+      {editor&&editor.project===project.id&&createPortal(
+        <div className="db-planner" role="dialog" aria-modal="true" aria-label={bi('需求与计划','Requirements and plan')}
+          onKeyDown={e=>{if(!e.defaultPrevented&&e.key==='Escape'){e.stopPropagation();edit(undefined)}}}>
+          <div className="db-plan-head"><button autoFocus type="button" onClick={()=>edit(undefined)}>‹ {bi('返回看板','Back')}</button>
+            <b>{editor.kind==='brief'?bi('整理需求','Requirements'):bi('实施计划','Plan')}</b><span>{project.label}</span></div>
+          <div className="db-plan-body">
+            {editor.kind==='brief'?<BriefStudio key={editor.id} project={project} briefId={editor.id} info={info} deps={deps} onReload={refreshEditor}/>:
+              <DraftDetail key={editor.id} project={project} draftId={editor.id} info={info} runs={runs} draftsMeta={drafts}
+                briefsMeta={briefs} deps={deps} onReload={refreshEditor}/>}
+          </div>
+        </div>,document.body)}
+    </>;
+  }
   const hasSidebar =
     (sel?.kind === 'run' && runs.some(r=>r.id===sel.id)) ||
     openBriefs.length > 0 ||
@@ -262,6 +347,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
   if (!hasSidebar) {
     return (
       <div className="wb-empty db-fade-in" data-testid="plan.empty">
+        {factoryPanel}
         {settings&&<ProjectSettings project={project} deps={deps} onClose={()=>setSettings(false)}/>}
         <h2>{t('plan.emptyTitle')}</h2>
         <p>{t('plan.emptyHint')}</p>
@@ -285,6 +371,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
 
   return (
     <div className="db-page-fill db-fade-in">
+      {factoryPanel}
       <LoadingBar active={loading} />
       {settings&&<ProjectSettings project={project} deps={deps} onClose={()=>setSettings(false)}/>}
       <ReviewEvidence key={project.id} {...{project,runs,deps,reload}}/>
@@ -401,7 +488,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
               </div>
             </div>
           ) : sel.kind === 'brief' ? (
-            <BriefStudio key={project.id+":"+sel.id} project={project} briefId={sel.id} info={info} deps={deps} onReload={reload} />
+            <BriefStudio key={project.id+":"+sel.id+":"+factoryNote} initialNote={factoryNote} project={project} briefId={sel.id} info={info} deps={deps} onReload={reload} />
           ) : sel.kind === 'draft' ? (
             <DraftDetail
               project={project}
