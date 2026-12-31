@@ -98,7 +98,8 @@ export function usePresentation(board:RefObject<HTMLDivElement|null>){
       if(e.ctrlKey||e.metaKey||e.altKey)return;
       if(e.key.toLowerCase()==='f'){
         e.preventDefault();change(!showing,false);
-      }else if(e.key==='/'){
+      }else if(e.key===' '&&!e.shiftKey){
+        if(e.target instanceof Element&&e.target.closest('button,a,[role=button],[role=switch],[role=checkbox],[role=tab],[contenteditable]:not([contenteditable=false])'))return;
         e.preventDefault();
         change(false);
         window.dispatchEvent(new CustomEvent('devbaton:discuss',{detail:{projectId:shell.dataset.project}}));
