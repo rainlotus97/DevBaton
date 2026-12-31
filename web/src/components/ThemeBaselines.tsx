@@ -104,7 +104,11 @@ export function ThemeBaselines({projectId,call}:Props) {
                 style={{display:'block',width:'100%',maxHeight:'30vh',objectFit:'contain',marginTop:8,borderRadius:8,border:'1px solid var(--line)'}}/>}
             </div>)}
           </div>
-          {selected.issue&&<div className="db-badge red" role="alert" data-testid="baseline.error"><span data-testid="baseline.missing">{selected.issue}</span></div>}
+          {selected.issue&&<div className="db-badge red" role="alert" data-testid="baseline.error">{
+            ['缺少深色','缺少浅色'].includes(selected.issue)
+              ? <>缺少<span data-testid="baseline.missing">{selected.issue.slice(2)}</span></>
+              : selected.issue
+          }</div>}
           <small className="wb-sub">{selected.route}　·　{bi('确认只影响后续计划，旧版证据保持不变。','Existing evidence remains unchanged.')}</small>
           {model.history.slice(-3).reverse().map((h,i)=><div key={i} className="wb-card-head wb-sub"><span>{h.id} · {h.actor}</span>
             <time dateTime={h.at}>{new Date(h.at).toLocaleString()}</time></div>)}
