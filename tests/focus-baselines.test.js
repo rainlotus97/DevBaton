@@ -105,10 +105,11 @@ test('C34–C38 browser confirms, reopens and restores a real pair without overw
  await page.reload();await expect('dark','B2');await expect('light','B2');
  assert.equal(await el('B2').getAttribute('aria-selected'),'true');
  await click('restore');await click('confirm');await expect('active','B1');await expect('previous','B2');
+ await page.addStyleTag({content:'.db-badge{display:inline-flex;gap:5px}'});
  await stage([image(16,'dark')]);await click('preview');
  await expect('missing','浅色');assert.equal(await el('missing').textContent(),'浅色');assert.ok(await el('confirm').isDisabled());
  await stage([image(16,'light'),{...image(222,'light'),theme:'dark'}]);await click('verify');
- await expect('error','缺少深色');assert.ok(await el('confirm').isDisabled());
+ await expect('error','缺少深色');assert.equal((await el('error').innerText()).replace(/\s+/g,' '),'缺少深色');assert.ok(await el('confirm').isDisabled());
  access={};await page.reload();await expect('access','只读');await expect('active','B1');
  assert.ok(await el('confirm').isDisabled());
 });

@@ -106,7 +106,7 @@ export function ThemeBaselines({projectId,call}:Props) {
           </div>
           {selected.issue&&<div className="db-badge red" role="alert" data-testid="baseline.error">{
             ['缺少深色','缺少浅色'].includes(selected.issue)
-              ? <>缺少<span data-testid="baseline.missing">{selected.issue.slice(2)}</span></>
+              ? <span>缺少<span data-testid="baseline.missing">{selected.issue.slice(2)}</span></span>
               : selected.issue
           }</div>}
           <small className="wb-sub">{selected.route}　·　{bi('确认只影响后续计划，旧版证据保持不变。','Existing evidence remains unchanged.')}</small>
