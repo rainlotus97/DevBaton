@@ -110,3 +110,29 @@ test('正在运行的请求可取消，进程丢失时保留输入且不重放',
   assert.equal(restored.draft,'保留我');
   assert.deepEqual(restored.messages,[]);
 });
+
+test('C08 重新关联时立即拦截失效、越界的曾授权文件，不泄露路径',t=>{
+  const {db,s,repo,dir}=setup(t);
+  const file=path.join(repo,'plan.txt');
+  fs.writeFileSync(file,'原始');
+  const a=db.attach(s.id,{version:s.version,path:'plan.txt'});
+  const turn=db.begin(s.id,{version:a.version});
+  const done=db.finish(s.id,{turnId:turn.turnId,thread:'S28',text:'已查看'});
+  const reuse=()=>db.save(s.id,{version:done.version,fileIds:[a.files[0].id]});
+  const moved=path.join(dir,'removed.txt');
+  fs.renameSync(file,moved);
+  assert.throws(reuse,e=>e.message.includes('拒绝访问')&&!e.message.includes(dir));
+  if(process.platform!=='win32'){
+    fs.symlinkSync(moved,file);
+    assert.throws(reuse,/拒绝访问/);
+    fs.unlinkSync(file);
+  }
+  fs.writeFileSync(file,'替换');
+  assert.throws(reuse,/变更/);
+  const blocked=db.get(s.id);
+  assert.equal(blocked.version,done.version);
+  assert.deepEqual(blocked.files,[]);
+  assert.throws(()=>db.begin(s.id,{version:blocked.version}),/输入或附件/);
+  fs.writeFileSync(file,'原始');
+  assert.equal(reuse().files.length,1);
+});

@@ -90,7 +90,9 @@ function openSessions({project,repo,state}) {
   function metadata({id,name,mime,size}) { return {id,name,mime,size}; }
   function resolve(f) {
     requireThat(f && typeof f.id==='string','未知附件');
-    const file=fileAt(f.upload ? vault : root, f.location);
+    let file;
+    try { file=fileAt(f.upload ? vault : root, f.location); }
+    catch { throw Error('拒绝访问：附件不可读，请重新关联'); }
     requireThat(hash(file.bytes)===f.digest,'附件已变更，请重新关联');
     return file;
   }
@@ -144,6 +146,9 @@ function openSessions({project,repo,state}) {
         requireThat(Array.isArray(fileIds)&&fileIds.every(k=>typeof k==='string'&&Object.hasOwn(s.refs,k)),'未知附件');
         const chosen=[...new Set(fileIds)];
         requireThat(chosen.length<=16 && chosen.reduce((n,k)=>n+s.refs[k].size,0)<=LIMIT,'本轮附件过多或超过 15 MiB');
+        // A past message proves only that a file was available back then.
+        // Revalidate on relink, and again in begin() if the file later changes.
+        for(const k of chosen) if(!s.fileIds.includes(k))resolve(s.refs[k]);
         for(const k of s.fileIds) if(!s.refs[k].sent&&!chosen.includes(k)) {
           if(s.refs[k].upload) garbage.push(s.refs[k].location);
           delete s.refs[k];
