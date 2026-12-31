@@ -102,7 +102,8 @@ async function destination(argv,base=origin){
     // Older bridges may only understand the original typed task modes.
     if(page==='task'||page==='panel'&&!values.link&&!values.collection)url.searchParams.set('mode','task');
     if(page==='workflow'&&!delivery)url.searchParams.set('view','delivery');
-    if(tab&&delivery)url.hash=page;
+    // Legacy review, PR and status fragments belong to the delivery tabs.
+    if(tab&&delivery){url.searchParams.set('view','home');url.hash=page;}
     if(page==='tasks'||tab&&!delivery)url.searchParams.set('view','tasks');
   }
   return {url:url.href,print:!!values.print};

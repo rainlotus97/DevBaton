@@ -79,18 +79,23 @@ function serveStudio(registry,create){
       if(!repo||!path.isAbsolute(repo)||!p.info?.workspaceKey&&!demo)return deny(403,'项目没有可用工作目录');
       const root=fs.realpathSync(repo);
       const key=JSON.stringify([p.info?.workspaceKey,id,root,demo]);
+      const canRun=canRunProject(demo,cfg,p);
       let entry=services.get(id);
       if(entry&&entry.key!==key)return deny(409,'项目绑定已更改，请重新连接工作台');
+      // The workspace key stays stable when either side revokes access.
+      if(entry&&entry.canRun!==canRun){
+        entry.service.close();services.delete(id);entry=null;
+      }
       if(!entry){
         const context={project:id,repo:root,state:demo?registry.root:cfg.state||registry.root,config:cfg,preview:demo,client:p,
           previewBaselines:demo&&registry.previewProject===id&&registry.previewBaselines===true};
-        entry={key,service:create(context)};services.set(id,entry);
+        entry={key,canRun,service:create(context)};services.set(id,entry);
       }
       const service=entry.service;
       if(data.action==='platform.info')return send(res,200,{
         platform:process.platform,arch:process.arch,project:id,
         mode:demo?'preview':'workspace',connected:true,execution:demo?'isolated':p.info.execution||'local',
-        mcp:!demo&&!!p.call
+        mcp:canRun&&typeof p.call==='function'
       });
       if(upload){
         const chunks=[];let size=0;
@@ -124,10 +129,13 @@ module.exports.serveStudio=serveStudio;
 
 // Browser requests carry intentions only. The registry supplies project paths,
 // local privileges and the MCP handle on the trusted side of the bridge.
+function canRunProject(preview,config,client){
+  return !preview&&config?.readOnly!==true&&client.info?.readOnly!==true;
+}
 function projectService(context,extend){
   const {client,preview,config}=context;
-  const access=Object.freeze({actor:'local',canManage:!preview&&config?.readOnly!==true&&client.info?.readOnly!==true,
-    canRun:!preview&&config?.readOnly!==true&&client.info?.readOnly!==true});
+  const canRun=canRunProject(preview,config,client);
+  const access=Object.freeze({actor:'local',canManage:canRun,canRun});
   const talk=require('../studio/conversation.cjs').discussion(context);
   const baseline=require('../verify/theme-baselines.cjs').createBaselines(context);
   const getRun=runId=>client.call('run_status',{runId});
