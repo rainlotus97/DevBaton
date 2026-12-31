@@ -455,6 +455,8 @@ body:has(.fb-root){overflow:hidden}
 .fb-root .fb-note strong{color:var(--accent);flex:none}.fb-note>span{white-space:nowrap}.fb-note .fb-danger{color:var(--error)}.fb-note button{font-size:12px;padding:5px 8px}
 .fb-net,.fb-welcome{height:clamp(156px,22vh,236px);position:relative;min-width:0;background:radial-gradient(light-dark(#dfe5ee,#282d32) .8px,transparent .9px) 0 0/14px 14px}
 .fb-edges{position:absolute;inset:0;height:100%;width:100%;pointer-events:none}
+/* Preserve the anchor when the desktop's global :active rule scales buttons. */
+.fb-root button.fb-node:active{transform:translate(-50%,-50%) scale(.985)}
 .fb-root .fb-node{position:absolute;transform:translate(-50%,-50%);border:1px solid var(--line);border-radius:10px;
  background:var(--card);text-align:left;justify-content:start;height:clamp(58px,8vh,78px);gap:11px;padding:8px clamp(10px,1.2vw,19px)}
 .fb-node>span{min-width:0}.fb-node strong{display:block}.fb-root .fb-node small{font-size:12px;color:var(--dim);margin-top:4px}
