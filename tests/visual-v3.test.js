@@ -164,13 +164,14 @@ test('component host has seven distinct states and the workbench reads PNG chunk
   await mask.waitFor();
   const slider = card.getByRole('slider');
   await slider.press('ArrowRight');
-  assert.equal(await slider.inputValue(), '51');
+  assert.equal(await slider.getAttribute('aria-valuenow'), '51');
   await mask.click({ position: { x: 60, y: 30 } });
-  assert.ok(Number(await slider.inputValue()) < 30);
+  assert.ok(Number(await slider.getAttribute('aria-valuenow')) < 30);
   await card.locator('button[aria-pressed]').nth(2).click();
   await card.locator('img[src^="blob:"]').waitFor();
   assert.ok((await page.evaluate(() => window.reads)).some(([key, offset]) => key === 'heat' && offset === 20));
-  await card.locator('select').selectOption('1');
+  await card.getByTestId('visual.version.1').click();
+  assert.equal(await card.getByTestId('visual.version.1').getAttribute('aria-selected'),'true');
   assert.equal(await card.locator('.db-badge.red').textContent(), 'FAIL');
 });
 

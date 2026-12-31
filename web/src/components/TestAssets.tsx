@@ -1,3 +1,4 @@
+import {ThemeBaselines} from './ThemeBaselines';
 import {CoverageView,type Coverage} from './DeliveryContext';
 import {stepName,coverage} from '../lib/description';
 import React, { useRef, useState } from 'react';
@@ -102,6 +103,7 @@ export function TestAssets({deps, projectId, info, cases, runs}: Props) {
   const close = ()=>{ if (!busy) setOpen(false); };
   const locked = busy || !!confirm;
   return <>
+    <ThemeBaselines key={projectId} projectId={projectId}/>
     <button type="button" data-testid="tests.assets" onClick={()=>{
       setOpen(true);
       setLibrary(undefined);setSelection([]);setActive('');
