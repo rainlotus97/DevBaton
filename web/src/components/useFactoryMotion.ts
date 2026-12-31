@@ -1,7 +1,8 @@
 import {useLayoutEffect, useRef} from 'react';
+import {usePresentation} from './usePresentation';
 import type {FactoryItem} from '../lib/factory';
 
-type Box = {rect: DOMRect; lane?: string; visible: boolean};
+type Box = {element:HTMLElement; rect: DOMRect; lane?: string; visible: boolean};
 const ease = 'cubic-bezier(.22,.76,.23,1)';
 
 // Use untransformed offsets so the entrance zoom and in-flight cards cannot
@@ -28,13 +29,14 @@ function measure(host: HTMLElement) {
     const rect = node.getBoundingClientRect();
     const visible = rect.top >= bounds.top && rect.top < bounds.bottom &&
       rect.left >= bounds.left && rect.right <= bounds.right;
-    boxes.set(node.dataset.card!, {rect,lane:node.closest<HTMLElement>('[data-lane]')?.dataset.lane,visible});
+    boxes.set(node.dataset.card!, {element:node,rect,lane:node.closest<HTMLElement>('[data-lane]')?.dataset.lane,visible});
   }
   return {boxes,nodes};
 }
 
 export function useFactoryMotion(items: FactoryItem[], selected: FactoryItem|undefined, paused: boolean) {
   const board = useRef<HTMLDivElement>(null);
+  usePresentation(board);
   const previous = useRef(new Map<string,Box>());
   const cancel = useRef<()=>void>(()=>{});
   const entering = useRef(true);
@@ -97,6 +99,41 @@ export function useFactoryMotion(items: FactoryItem[], selected: FactoryItem|und
       animations.push(motion);
       return motion;
     };
+    const float = (origin:Box)=>{
+      const copy = origin.element.cloneNode(true) as HTMLElement;
+      for (const child of [copy,...copy.querySelectorAll<HTMLElement>('*')]) {
+        for (const name of ['id','data-testid','data-card','aria-controls','aria-selected','aria-pressed']) child.removeAttribute(name);
+      }
+      copy.setAttribute('aria-hidden','true');
+      copy.inert=true;
+      copy.tabIndex=-1;
+      copy.classList.add('ff-flight');
+      const {x,y,width,height}=origin.rect;
+      Object.assign(copy.style,{left:x+'px',top:y+'px',width:width+'px',height:height+'px'});
+      copies.push(copy);
+      shell.append(copy);
+      return copy;
+    };
+    const archive=shell.querySelector<HTMLElement>('[data-testid="archive.open"]');
+    if(archive){
+      // Only explicit completion earns the fold. A filter, page change,
+      // deletion or missing snapshot is never mistaken for delivery.
+      const target=archive.getBoundingClientRect();
+      for(const [key,from] of old){
+        if(!from.visible||boxes.has(key)||cards.get(key)?.lane!=='end')continue;
+        const x=target.width?target.x+target.width/2:shell.clientWidth-42;
+        const y=target.height?target.y+target.height/2:host.getBoundingClientRect().top;
+        const dx=x-from.rect.x-from.rect.width/2,dy=y-from.rect.y-from.rect.height/2;
+        const copy=float(from);
+        copy.dataset.arrival='archive';
+        const transit=animate(copy,[
+          {opacity:1,transform:'translate3d(0,0,0) scale(1)'},
+          {opacity:.92,transform:'translate3d('+dx*.45+'px,'+(dy*.45-26)+'px,0) scale(.69)',offset:.45},
+          {opacity:0,transform:'translate3d('+dx+'px,'+dy+'px,0) scale(.05)'}
+        ],620);
+        transit.onfinish=transit.oncancel=()=>copy.remove();
+      }
+    }
     for (const node of nodes) {
       const key = node.dataset.card!;
       const to = boxes.get(key)!;
@@ -115,15 +152,7 @@ export function useFactoryMotion(items: FactoryItem[], selected: FactoryItem|und
       }
       // Float over the scroll clips. Position and lift use separate tracks
       // so the card has a continuous velocity at the top of the arc.
-      const copy = node.cloneNode(true) as HTMLElement;
-      copy.removeAttribute('data-card');
-      copy.removeAttribute('aria-controls');
-      copy.setAttribute('aria-hidden','true');
-      copy.tabIndex = -1;
-      copy.classList.add('ff-flight');
-      Object.assign(copy.style,{left:to.rect.x+'px',top:to.rect.y+'px',width:to.rect.width+'px'});
-      copies.push(copy);
-      shell.append(copy);
+      const copy = float(to);
       const duration = 640;
       const flight = animate(copy,[
         {transform:'translate3d('+dx+'px,'+dy+'px,0)',translate:'0 0'},
@@ -133,7 +162,15 @@ export function useFactoryMotion(items: FactoryItem[], selected: FactoryItem|und
       animate(node,[{opacity:0},{opacity:0,offset:.9},{opacity:1}],duration);
       flight.onfinish = flight.oncancel = ()=>copy.remove();
     }
+    const counter=shell.querySelector<HTMLElement>('[data-testid="motion.active"]');
+    if(counter&&animations.length){
+      counter.textContent=String(animations.length);
+      let pending=animations.length;
+      const settled=()=>{if(animations.length)counter.textContent=String(--pending)};
+      for(const animation of animations)void animation.finished.then(settled,settled);
+    }
     const stop = () => {
+      if(counter)counter.textContent='0';
       for (const motion of animations) motion.cancel();
       for (const copy of copies) copy.remove();
       animations.length = copies.length = 0;
