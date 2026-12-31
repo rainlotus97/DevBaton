@@ -65,7 +65,7 @@ function auditEvidence(run) {
   const visual=merge?.visual;
   if(visual?.status==='NOT_APPLICABLE'&&visual.reason)checks.push({check:'visual',status:'不适用',reason:short(visual.reason)});
   return {status,candidate:run.candidateSha,round:run.round,platform:run.platform,at:run.updatedAt,
-    independent,eligible,checks,cases,primary: modelName(main?.context?.model)};
+    independent,eligible,checks,cases,primary: main?.context?.modelSource==='reported'?modelName(main.context.model):undefined};
 }
 
 // Only numeric summaries, whitelisted check labels and locally generated
@@ -133,7 +133,7 @@ function createReview({project,repo,state,getRun,provider=openHarness({project,s
     const fingerprint=run=>revisionFor([run.id,run.candidateSha,run.revision,run.round,run.platform,run.evidence,
       run.requiredChecks,run.caseExpectations||run.baseline?.cases,run.mergeChecks,run.agentRoles,run.decision?.waiveBlocks]);
     const source=fingerprint(run);
-    const key=revisionFor([source,policy.version]);
+    const key=revisionFor(['reported-v2',source,policy.version]);
     const prior=receipt(key);
     if(name==='review.run'&&!prior){
       // A unique claim covers simultaneous clicks, service instances and restarts.
@@ -147,7 +147,8 @@ function createReview({project,repo,state,getRun,provider=openHarness({project,s
           const verdict=JSON.parse(answer.text);
           if(externalCodes.has(verdict?.reason)){
             reason=verdict.reason;
-            if(verdict.status==='PASS'&&reason==='consistent')status='通过';
+            if(verdict.status==='PASS'&&reason==='consistent'&&answer.modelSource==='reported'&&
+              answer.reportedModel===policy.model)status='通过';
             if(verdict.status==='BLOCK')status='阻塞';
           }
         }catch{ /* Never save or expose raw provider errors. */ }

@@ -84,7 +84,7 @@ node delivery/desktop.cjs call compose_brief '{"projectId":"web","collection":"�
 | `design_turn` 与 `propose_plan` | 追加用户意见、参考资料或 Agent 提案。用最新版本写回，否则拒绝。只在用户明确确认时更新完整 `decisions` 列表。优先提交 `changes` 修改行。 |
 | `adopt_plan` 与 `workflow` | 采纳后保存版本化草案。对所需 `action` 加 `describe:true` 查询输入格式。确认计划后启动，平时用 `run_brief` 看进度。 |
 
-在 `npm run verify:desktop` 中，Chrome 会加载真实选择卡、扩展弹窗和模拟聊天宿主。独立后端测试 `node --test tests/delivery-desktop.test.js` 使用临时的两个 Git 项目，覆盖跨客户端引用、接续、采纳及隔离。
+在 `npm run verify:desktop` 中，Chromium 会加载真实选择卡、扩展弹窗和模拟聊天宿主。独立后端测试 `node --test tests/delivery-desktop.test.js` 使用临时的两个 Git 项目，覆盖跨客户端引用、接续、采纳及隔离。
 
 ## 完整网页工作台
 
@@ -125,10 +125,11 @@ MCP 客户端用 create_brief 固定 input.note、files 和 designs，或者传�
 
 ## 可选的仅本地试点
 
-安装 Node.js 24、Git、Chrome 或 Edge，在仓库根目录执行以下命令。
+安装 Node.js 24 和 Git，在仓库根目录执行以下命令。
 
 ```sh
 npm ci
+npx playwright-core install chromium-headless-shell
 npm run delivery:pilot -- --port 4280
 ```
 
@@ -200,6 +201,7 @@ caseLibrary:
 
 - [Web 示例](examples/demo/page-cases.json)使用 `data-testid`，断言选 `text`、`value` 或 `visible`。同源 `response` 可辅助验证，PATCH 后须再次断言页面。使用隔离测试数据。
 - [ArkUI 示例](examples/arkui-pilot/test/page-cases.json)的 `testId` 对应组件 `.id()`。支持 `click`、`relaunch`、`visible` 和 `text`。设备不可用时保留未执行状态。
+- Web 验收优先使用 Playwright 的独立无头内核。运行 `npx playwright-core install chromium-headless-shell` 安装当前版本。macOS 缺少内核时会提示安装，Windows 和 Linux 还会尝试 Edge、Chrome。显式配置 `checks.functional.browserExecutable` 时只启动指定程序，指定 macOS 桌面浏览器可能显示 Dock 图标。单独运行的 `npm run verify:installed-inbox` 需要加载真实扩展，仍会启动 Chrome。
 - `npm run verify:cases` 实际启动示范 Web 应用，用 Chromium 跑两条页面用例。示范应用启用了版本检查，工作台初始演练故意关闭，用于展示失败与修复。结果和失败截图在 `reports/page-cases`。
 - `npm run verify:cases -- -c project.yaml` 使用业务仓库已提交的 HEAD、配置中的用例库和 functional 执行器，仅跑页面套件。无设备的 ArkUI 验收返回非零退出码。建议在隔离、可信的测试环境使用，测试报告可能包含页面数据。
 - [Actions 工作流](../.github/workflows/acceptance.yml)响应 PR 或手动运行，默认检查本仓库的 Web 示例、单元测试和工作台交互。使用[GitHub Contents API](https://docs.github.com/en/rest/repos/contents#get-repository-content)读取固定版本，并按 [Playwright CI 指南](https://playwright.dev/docs/ci-intro)安装浏览器。实际项目需要改用自己的清单和已检出的代码。带设备的验收只在配有 SDK、签名与指定目标的可信执行机上运行，不让外部 PR 直接使用这些资源。

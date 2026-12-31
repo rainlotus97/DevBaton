@@ -1,18 +1,54 @@
+import {showDeviceWelcome} from '../../web/src/components/DeviceWelcome.tsx';
+import {shouldWelcome,detectChoice,finishWelcome} from './device-state.cjs';
+
 const bi=(zh,en)=>document.documentElement.lang==='en'?en:zh;
 
-export function onboardingPanel({$,element,request,create,active}){
+// First launch inspects runners only. Client registration is a separate,
+// explicit Settings action and repository configuration belongs to the project.
+export function startDevice({$,initial,projects}){
+  const preview=document.body.hasAttribute('data-standalone-preview');
+  let storage;
+  try{storage=window.localStorage;}catch{}
+  const show=!preview&&!location.hash&&shouldWelcome(initial,projects,storage);
+  if(initial.get('setup')==='1'){
+    initial.delete('setup');
+    const url=new URL(location.href);
+    url.searchParams.delete('setup');
+    history.replaceState(history.state,'',url);
+  }
+  if(!preview&&!projects.some(p=>!p.example)){
+    const add=$('createLocal');
+    add.removeAttribute('data-i18n');
+    const label=()=>{add.textContent=bi('＋ 添加项目','＋ Add project');};
+    label();
+    window.addEventListener('devbaton:langchange',label);
+  }
+  if(!show)return;
+  showDeviceWelcome($('deviceWelcome'),{
+    async detect(signal){
+      const response=await fetch('/onboarding',{
+        method:'POST',headers:{'X-UIForge-Inbox':'1','Content-Type':'application/json'},
+        body:JSON.stringify({action:'runners'}),signal
+      });
+      if(!response.ok)throw Error('Unavailable');
+      return detectChoice(await response.json());
+    },
+    start(selected){
+      finishWelcome(storage,selected);
+      $('createLocal').focus({preventScroll:true});
+    }
+  });
+}
+
+export function onboardingPanel({$,element,request}){
   const panel=$('setupPanel'),open=$('setupOpen'),list=$('setupSteps'),status=$('setupStatus');
   const preview=document.body.hasAttribute('data-standalone-preview');
   let ticket=0;
   const button=(label,fn,style='subtle')=>{
     const b=element('button',label,style);b.type='button';b.onclick=fn;return b;
   };
-  function jump(fn){
-    return ()=>{panel.close();fn();};
-  }
   function render(info={}){
     list.replaceChildren();
-    const project=active(),online=project?.online&&project.profile!=='inbox';
     function step(title,detail,ready,actions=[]){
       const row=element('section',''),text=element('div','');
       const mark=element('span',ready?'✓':String(list.children.length+1),'setup-index');
@@ -36,14 +72,6 @@ export function onboardingPanel({$,element,request,create,active}){
       catch{status.textContent=url;}
     }));
     step(bi('桌面客户端与技能','Desktop and skills'),info.mcp?state+' · Skills '+(info.total?info.installed+'/'+info.total:'—'):bi('检查已安装的技能和 MCP','Checking installed skills and MCP'),registered&&complete,actions);
-    const connect=[];
-    if(!$('openBindings').hidden)connect.push(button(bi('接入 Git 目录','Connect Git folder'),jump(()=>$('openBindings').click()),online?'subtle':''));
-    connect.push(button(bi('新建本地项目','New local project'),jump(create)));
-    step(online?project.label:bi('选择工作目录','Choose a workspace'),online?bi('已接入执行器。可在项目设置里调整检查和模型。','Runner connected. Customize checks and models in settings.'):bi('接入已有仓库，或先在本地整理需求和设计。','Connect a repository or start with requirements and designs.'),online,connect);
-    const release=online?[button(bi('发布配置与授权','Release and permissions'),jump(()=>{
-      location.assign('/?'+new URLSearchParams({projectId:project.id,view:'home',setup:'release'}));
-    }))]:[];
-    step(bi('GitHub 与其他托管平台 · 可选','Hosting · Optional'),bi('本地交付无需授权。浏览器授权由你确认，推送沿用本机 Git 凭据。','Local delivery needs no grant. Authorize in the browser. Push uses local Git credentials.'),false,release);
   }
   async function load(action){
     const seq=++ticket;

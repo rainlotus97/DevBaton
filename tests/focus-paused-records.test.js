@@ -43,6 +43,8 @@ test('only obsolete idle pauses can be tucked away, by project and run revision,
   await checkCount(3);
   assert.match(await q('task.candidate').textContent(),/CI 未通过/);
   await q('paused.open').click();
+  assert.match(await q('pause.current').textContent(),/当前阻塞 1/);
+  assert.match(await dialog.locator('.fb-pause-row').first().textContent(),/额度/);
   assert.match(await dialog.textContent(),/审批.*重新校验/);
   assert.match(await dialog.textContent(),/额度.*执行器/);
   assert.match(await dialog.textContent(),/仍有.*执行/);

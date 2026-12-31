@@ -1,3 +1,4 @@
+@import "./motion.css";
 .studio-picker{position:relative;min-width:0;color:var(--ink,CanvasText);font-size:14px}
 .studio-picker .studio-choice{width:100%;height:37px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;padding:0 11px;border-radius:9px;color:inherit;font:inherit;background:var(--paper,Canvas);border:1px solid var(--line,#83879855)}
 .studio-picker .studio-choice span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.studio-picker svg{flex:none}
@@ -62,3 +63,30 @@ button.studio-switch[aria-checked=true] span{background:var(--db-focus-on,#fff);
   .sr-detail{animation:role-content .15s ease-out}
   @keyframes role-content{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:translateY(0)}}
 }
+
+.sr-purpose{display:flex;align-items:baseline;gap:12px;margin-bottom:16px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+.sr-purpose strong{flex:none;font-size:14px}
+.sr-purpose span,.sr-budget small{color:var(--subtle);font-size:12px;line-height:1.6}
+.sr-catalogue{min-width:0;max-width:100%}
+.sr-content section>.sr-catalogue{margin-top:8px;display:flex;justify-content:flex-end}
+.sr-content .sr-catalogue .studio-picker{width:min(245px,100%)}
+.ss-panel .sr-content .sr-catalogue>button:not(.studio-switch){color:var(--db-focus-accent);font-size:12px;background:none;border:none;min-height:26px;padding:2px 6px}
+.ss-panel .sr-budget{margin-top:8px;padding:8px 12px;border-radius:10px;background:var(--secondary)}
+.sr-budget .studio-picker{min-width:115px}
+.qd .sr-catalogue{flex:0 1 auto;min-width:0;max-width:36%}
+.qd .sr-catalogue>button,.qd .sr-catalogue .studio-choice{max-width:100%;font-size:12px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.qd .sr-catalogue .studio-options{min-width:200px}
+.qd .qd-log .qd-proof{display:block;margin-top:6px;line-height:1.6;font-size:11px;font-variant-numeric:tabular-nums}
+@media(max-width:760px){.sr-purpose{display:grid;gap:4px}.qd .sr-catalogue .studio-options{left:auto;right:0}}
+.qd .qd-log{overflow-anchor:none}
+@media(prefers-reduced-motion:reduce){
+  .qd-layer .qd *{transition:none!important;animation:none!important}
+}
+
+.fb-root .fb-assignment{display:grid;gap:10px;margin:14px 0;padding:16px 18px;border-radius:14px;background:var(--paper);border:1px solid var(--line);overflow-wrap:anywhere}
+.fb-assignment small,.fb-assignment code{color:var(--subtle);font-size:12px;line-height:1.6}
+.fb-assignment .fb-routing{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.fb-assignment .fb-routing>.studio-picker{min-width:140px}
+.fb-assignment .sr-catalogue .studio-picker{min-width:200px;max-width:280px}
+.fb-root .fb-assignment .fb-routing>button:last-child{margin-inline-start:auto;color:var(--accent);background:var(--bg);padding:8px 14px;border:1px solid var(--line);border-radius:10px}
+.fb-assignment [role=alert]{color:light-dark(#a32727,#ffab9e)}

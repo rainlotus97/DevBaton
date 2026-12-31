@@ -214,3 +214,35 @@ test('a writable project exposes the reviewer member action without enabling ext
   assert.equal(await q('roles.enabled').getAttribute('aria-checked'),'false');
   assert.equal((await a.get()).roles.review.members.length,0);
 });
+
+test('C11-1/2 分工仅保存，领取副本须显式确认；会话不伪报指定型号且不影响已开工任务',async t=>{
+  const {config}=workspace(t);
+  const {repo,state,project}=config;
+  fs.writeFileSync(path.join(repo,'sample.js'),'demo');
+  const runs=[];
+  const client={info:{},call:async name=>name==='list_runs'?{runs}:
+    {draftId:'d',draftVersion:2,draft:{project,behaviors:[],cases:[],tasks:[
+      {id:'A',title:'补实现',paths:['sample.js'],behaviors:[]},
+      {id:'B',title:'核对',paths:['b.js'],behaviors:[],dependsOn:['A']}
+    ]}}};
+  const service=projectService({project,state,repo,config,client});
+  t.after(()=>service.close());
+  const call=(action,extra)=>service.call('assignment.'+action,{draftId:'d',version:2,taskId:'A',...extra});
+  const before=await call('get');
+  assert.equal(before.resolved,'codex');
+  const queue=await call('save',{engine:'agy',model:'gemini-x',revision:before.revision});
+  assert.equal(queue.state,'queued');assert.equal(queue.folder,undefined);
+  const session=await call('save',{engine:'session',model:'incorrect',revision:queue.revision});
+  assert.equal(session.model,'');
+  await assert.rejects(call('start',{revision:session.revision}),/确认/);
+  const row=await call('start',{revision:session.revision,confirmed:true});
+  assert.equal(row.state,'running');
+  assert.notEqual(row.folder,repo);
+  await assert.rejects(call('save',{engine:'agy',revision:row.revision}),/开工/);
+  fs.writeFileSync(path.join(row.folder,'sample.js'),'change');
+  assert.equal((await call('collect',{revision:row.revision})).state,'done');
+  assert.equal(fs.readFileSync(path.join(repo,'sample.js'),'utf8'),'demo');
+  const b=await call('get',{taskId:'B'});
+  runs.push({draftId:'d',draftVersion:2});
+  await assert.rejects(call('save',{taskId:'B',engine:'agy',revision:b.revision}),/已开工/);
+});

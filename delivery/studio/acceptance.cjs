@@ -3,11 +3,12 @@ const fs=require('node:fs'),path=require('node:path');
 const {database}=require('../jobs.cjs');
 const {requireThat,revisionFor,HASH,SHA,PLATFORMS,id}=require('../protocol.cjs');
 const {auditEvidence}=require('./independent-review.cjs');
+const {linkedEvidence,groupTasks,saveGroup}=require('./acceptance-group.cjs');
 const {publicText}=require('./sessions.cjs');
 
 // The iframe event is only a notification. Verify the actual exercise at the
 // trusted environment before crediting it to a build.
-async function observed(env){
+async function observed(env,group,actor,scope={}){
   const url=new URL(env.url);
   if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||!url.port)return false;
   try{
@@ -16,6 +17,24 @@ async function observed(env){
     if(!response.ok)return false;
     const record=await response.json();
     if(record.receipt!==env.receipt||record.build!==env.build||record.completed!==true)return false;
+    // A receipt identifies the build. It must never override narrower
+    // task, user or feature claims made by the trusted trial provider.
+    const target=group||scope.single;
+    for(const [key,value] of Object.entries({actor,project:env.project,runId:env.runId,round:env.round,
+      commit:env.commit,digest:env.digest,sourceSha:env.sourceSha,groupId:target?.id,feature:target?.title,
+      platform:target?.platform,...(target?.path&&{path:target.path})})){
+      if(Object.hasOwn(record,key)&&record[key]!==value)return false;
+    }
+    for(const key of ['task','taskId']){
+      if(Object.hasOwn(record,key)&&!(scope.ids?.length===1&&scope.ids[0]===record[key]))return false;
+    }
+    if(scope.ambiguous&&!record.groupId&&!record.task&&!record.taskId)return false;
+    if(group){
+      if(record.groupId!==group.id)return false;
+      if(record.actor!==actor||record.path!==group.path||record.project!==env.project||record.round!==env.round||
+        record.digest!==env.digest||record.platform!==group.platform)return false;
+      if(group.platform==='cli')return record.kind==='cli'&&record.exitCode===0;
+    }
     if(!env.desktopPlatform)return true;
     // The configured loopback provider must attest an actual app session.
     return record.kind==='desktop'&&record.desktopPlatform===env.desktopPlatform&&
@@ -85,8 +104,8 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     return view(saved);
   }
   return async(action,args,access={})=>{
-    requireThat(['accept.open','accept.trial','accept.confirm','accept.return','accept.archive','accept.history'].includes(action),'未知验收操作');
-    const read=['accept.open','accept.archive','accept.history'].includes(action);
+    requireThat(['accept.open','accept.trial','accept.confirm','accept.return','accept.archive','accept.history','accept.groups','accept.batch'].includes(action),'未知验收操作');
+    const read=['accept.open','accept.archive','accept.history','accept.groups'].includes(action);
     requireThat(read||access.canRun===true&&access.actor,'无验收权限');
     const runId=id(args.runId),run=await getRun(runId);
     requireThat(run?.id===runId&&run.project===project,'验收项目不符');
@@ -96,7 +115,7 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
         .map(r=>({taskId:task,receipt:r.receipt,build:r.archive.build,at:r.archive.at,round:r.trialRound??r.round,
           actor:r.archive.actor,digest:r.evidence.digest,commit:r.evidence.commit,pr:r.evidence.pr}))));
     const taskId=args.taskId||(tasks.length===1?tasks[0].id:undefined);
-    if(taskId||!read)requireThat(Object.hasOwn(run.units||{},taskId),'未知任务');
+    if(action!=='accept.batch'&&(taskId||!read))requireThat(Object.hasOwn(run.units||{},taskId),'未知任务');
     const summary=read?overview(run,tasks,taskId,preview):undefined;
     const unavailable=status=>({runId,verified:false,status,summary});
     const scope=taskId&&revisionFor([project,run.draftId||runId,taskId]);
@@ -118,6 +137,22 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
     const {receipt,round,build,commit,sourceSha,digest,smoke,pr,environment}=env;
     requireThat(HASH.test(receipt)&&env.project===project&&env.runId===runId&&round===run.round&&
       run.candidateSha===sourceSha&&commit===run.mergeResult?.sha&&pr===run.pr?.number&&smoke==='通过','构建版本不符');
+    const evidence={build,commit,sourceSha,digest,smoke,pr,environment,
+      ...(env.desktopPlatform&&{desktopPlatform:env.desktopPlatform})};
+    if(action==='accept.groups'||action==='accept.batch'){
+      const context={tasks,run,env,config,actor:access.actor,evidence};
+      const display=()=>local(db=>groupTasks(context,task=>rows(db,
+        revisionFor([project,run.draftId||runId,task])).find(r=>r.receipt===receipt)));
+      if(read)return display();
+      requireThat(receipt===args.receipt,'版本冲突');
+      if(args.operation==='trial'){
+        const group=display().groups.find(g=>g.id===args.groupId);
+        requireThat(group?.canBatch&&await verifyTrial(env,group,access.actor,{ids:args.members?.map(m=>m.id)})===true,'未收到当前用户的同路径体验记录');
+        const current=await deployment('deploy.verify',{runId},access);
+        requireThat(current.verified&&current.receipt===receipt,'版本冲突');
+      }
+      return local(db=>saveGroup(db,context,args,rows));
+    }
     const prefs=config?.acceptanceEnvironment;
     const guide=prefs&&(!prefs.trialCommit||prefs.trialCommit===commit)?prefs:undefined;
     const progressFor=()=>local(db=>{
@@ -144,9 +179,14 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
       return {...unavailable('构建已就绪'),tasks:progress,build,...(suggestedTask&&{suggestedTask})};
     }
     requireThat(read||receipt===args.receipt,'版本冲突');
-    const evidence={build,commit,sourceSha,digest,smoke,pr,environment,
-      ...(env.desktopPlatform&&{desktopPlatform:env.desktopPlatform})};
-    if(action==='accept.trial')requireThat(await verifyTrial(env)===true,'未收到当前构建的实际体验记录');
+    if(action==='accept.trial'){
+      const groups=groupTasks({tasks,run,env,config,actor:access.actor},()=>undefined).groups;
+      const single=groups.find(g=>g.members.some(m=>m.id===taskId));
+      const ambiguous=single?.path&&groups.some(g=>g!==single&&g.path===single.path&&g.platform===single.platform);
+      requireThat(await verifyTrial(env,undefined,access.actor,{ids:[taskId],single,ambiguous})===true,'未收到当前构建的实际体验记录');
+      const current=await deployment('deploy.verify',{runId},access);
+      requireThat(current.verified&&current.receipt===receipt,'版本冲突');
+    }
     const next=local(db=>{
       const history=rows(db,scope);
       let row=history.find(r=>r.receipt===receipt);
@@ -179,7 +219,7 @@ function createAcceptance({state,repo,project,getRun,deployment,rework,verifyTri
           row.status='已归档';
           row.archive={build,evidence,actor:access.actor,at,trialAt:row.trialAt,rounds:history.length,
             originalPr:history[0].evidence.pr,revision:run.revision,planHash:run.planHash,
-            checks:run.evidence||[],cases:run.caseExpectations||[],history:history.map(r=>({
+            ...linkedEvidence(run,taskId,config),history:history.map(r=>({
               decisionId:r.decisionId,build:r.evidence.build,feedback:r.note,receipt:r.receipt}))};
         }else{
           requireThat(note&&note.length<=8192&&note===publicText(note),'请填写有效反馈');

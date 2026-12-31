@@ -9,6 +9,7 @@ const { classifyModelError } = require('./model-policy.cjs');
 const compactEdit = require('./compact-edit.cjs');
 const { taskCard } = require('./context.cjs');
 const {counters,modelName,codexDefault}=require('./usage.cjs');
+const {modelId,modelReceipt,readTurnUsage}=require('./studio/invocation.cjs');
 const { plannerEvents } = require('./planner-events.cjs');
 
 function parseAgent(output, provider) {
@@ -40,20 +41,26 @@ function parseAgent(output, provider) {
   let streamError;
   let sessionId;
   let tokens,model;
+  const reported=new Set();
   let message = output.trim();
   for (const line of output.split(/\r?\n/)) {
     try {
       const value = JSON.parse(line);
       // Keep the last explicit turn/result counters. Intermediate streaming
       // events may repeat totals, and cache accounting varies by provider.
-      if (!value.type || ['turn.completed','turn.failed','result','response.completed'].includes(value.type)) {
+      const isTerminal=provider==='codex'
+        ? ['turn.completed','turn.failed','response.completed'].includes(value.type)
+        : provider==='claude' ? value.type==='result'
+        : !value.type||['turn.completed','turn.failed','result','response.completed'].includes(value.type);
+      if(isTerminal){
         const terminal=value.type==='response.completed'?value.response:value;
         const measured=counters(terminal?.usage??terminal?.usageMetadata,provider==='claude');
-        // Claude reports a per-model map as well as aggregate usage. An
-        // aggregate covering multiple models cannot be assigned to just one.
-        const names=Object.keys(value.modelUsage||{});
         if(measured)tokens=measured;
-        model=names.length>1?'multiple-models':modelName(terminal?.model)||modelName(names[0])||model;
+        // A later event cannot erase an earlier, contradictory model.
+        for(const name of [terminal?.model,...Object.keys(terminal?.modelUsage||{})]){
+          const id=modelName(name);
+          if(id)reported.add(id);
+        }
       }
       sessionId = value.session_id || value.conversation_id || value.thread_id || sessionId;
       if (typeof value.result === 'string') message = value.result;
@@ -72,6 +79,13 @@ function parseAgent(output, provider) {
       }
       if (value.structured_output) message = JSON.stringify(value.structured_output);
     } catch { /* stderr and plain-text CLI output are retained as evidence */ }
+  }
+  if(reported.size===1)model=[...reported][0];
+  if(reported.size>1){
+    if(provider==='codex'||provider==='claude'){
+      failure={code:'MODEL_MISMATCH',message:'执行器返回多个不同模型，已暂停',retryable:false};
+      message='';
+    }else model='multiple-models';
   }
   failure ??= streamError;
   return { sessionId, message, status: failure ? 'ERROR' : undefined, tokens, model, failure };
@@ -107,7 +121,7 @@ async function invokeAgent(config, profile, prompt, options) {
 
 // Only standalone questions and self-contained audit packets qualify. Do not
 // change the user's config, login, sandbox, writable tasks or resumable sessions.
-function packetArgs(args,planning=false,images=false) {
+function packetArgs(args,planning=false,images=false,retainReview=false) {
   const settings = ['skills.include_instructions=false','web_search="disabled"',
     ...[...(planning?[]:['shell_tool']),'apps','plugins','computer_use','browser_use','in_app_browser',
       'in_app_local_automation','in_app_chat','goals','image_generation',...(images?[]:['view_image'])]
@@ -115,18 +129,24 @@ function packetArgs(args,planning=false,images=false) {
   if (!args.some(arg=>arg.includes('model_instructions_file'))) {
     settings.push('model_instructions_file='+JSON.stringify(path.join(__dirname,planning?'planning-instructions.md':images?'qa-instructions.md':'packet-instructions.md')));
   }
-  return [...(args.includes('--ephemeral')?[]:['--ephemeral']), ...settings.flatMap(setting=>['-c',setting])];
+  return [...(retainReview||args.includes('--ephemeral')?[]:['--ephemeral']), ...settings.flatMap(setting=>['-c',setting])];
 }
 
-async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false, groupEdit = false, qaImages=false,
+async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, readOnly = false, onSpawn, onEvent, onTool, schema, packetOnly = false, groupEdit = false, qaImages=false, retainReview=false,
   role = readOnly ? 'review' : 'developer', mode = readOnly ? 'fresh' : 'initial' }) {
   const options = assertAgentRole(config, profile, role);
+  requireThat(!options.unassigned||options.provider,'尚未配置执行器，可以先保存本地需求');
   requireThat(readOnly === (role !== 'developer'), 'Agent role must match its read-only policy');
   requireThat(!sessionId || (!readOnly && supportsResume(options) && typeof sessionId === 'string' &&
     /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(sessionId)), 'Only development may resume an existing session');
   const modelArg = (options.args||[]).findIndex(a=>a==='--model'||a==='-m');
-  const model = options.model || (modelArg>=0?options.args[modelArg+1]:options.args?.find(a=>a.startsWith('--model='))?.slice(8));
+  const native=['codex','claude','agy-cli'].includes(options.provider);
+  const explicit=modelArg>=0?options.args[modelArg+1]:options.args?.find(a=>a.startsWith('--model='))?.slice(8);
+  const model = native?modelId(explicit??options.model):options.model||explicit;
+  if(native)requireThat((options.args||[]).filter(a=>/^(?:--model|-m)(?:=|$)/.test(a)).length<=1&&
+    (modelArg<0||explicit),'模型参数冲突或缺失');
   const context = { role, mode, agent:profile, provider:options.provider, ...(model&&{model}), promptBytes: Buffer.byteLength(prompt), resumeRequested: !!sessionId, resumed: false };
+  if(native&&config.project)context.project=config.project;
   if (require('./dispatch-info.cjs').desktopStatus(options) === false) {
     const failure={code:'DESKTOP_OFFLINE',retryable:false,message:'等待桌面会话接管。未启动 CLI。'};
     return {code:1, failure, context, limited:false,message:'',log:JSON.stringify(failure)};
@@ -162,7 +182,8 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     if(fallback)Object.assign(context,{model:fallback,modelSource:'default'});
   }else context.modelSource='configured';
   const command = options.provider === 'agy-cli' ? 'agy' : options.command || options.provider;
-  const common = options.args || [];
+  const common = native&&model&&explicit===undefined&&options.provider!=='agy-cli'
+    ?[...(options.args||[]),'--model',model]:options.args||[];
   // Observe existing JSONL tools without changing execution modes or result parsing for delivery jobs.
   const stream = onEvent && plannerEvents(event => { if (!signal?.aborted) onEvent(event); });
   const observed=new Map();
@@ -180,7 +201,7 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     const compact = edit || readOnly && packetOnly && !sessionId && ['qa','review','planner'].includes(role);
     context.contextMode = edit ? 'edit' : compact ? 'packet' : 'workspace';
     commandArgs = ['exec', '--json', '--sandbox', readOnly || edit ? 'read-only' : 'workspace-write', ...common,
-      ...(compact ? packetArgs(common,false,role==='qa'&&qaImages) : role==='planner'&&readOnly&&!sessionId ? packetArgs(common,true) : []),
+      ...(compact ? packetArgs(common,false,role==='qa'&&qaImages,role==='review'&&readOnly&&retainReview===true) : role==='planner'&&readOnly&&!sessionId ? packetArgs(common,true) : []),
       ...(schema ? ['--output-schema', schema] : []), ...(sessionId ? ['resume', sessionId] : []), '-'];
     input = prompt;
   } else if (options.provider === 'agy-cli') {
@@ -204,7 +225,15 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     commandArgs = [...common, ...(sessionId && options.resumeArgs ? options.resumeArgs.map(arg => arg.replace('{session}', sessionId)) : [])];
     input = prompt;
   }
+  if(native){
+    const i=commandArgs.findIndex(a=>a==='--model'||a==='-m');
+    context.requestedModel=model;
+    context.sentModel=modelId(i>=0?commandArgs[i+1]:commandArgs.find(a=>a.startsWith('--model='))?.slice(8));
+    requireThat(context.sentModel===model,'指定型号未传递，已停止');
+  }
+  const started=Date.now();
   const processResult = await runProcess(command, commandArgs, {
+    ...(native&&{processEnv:require('./studio/native.cjs').runnerEnvironment()}),
     cwd, signal, input, onSpawn, onStdout: options.provider === 'agy-cli' ? undefined : stream?.write || monitor?.write,
     timeout: options.timeoutMs ?? 1200000
   }).catch(error => {
@@ -217,6 +246,22 @@ async function invokeOnce(config, profile, prompt, { cwd, signal, sessionId, rea
     return { code: 1, stdout: '', stderr: '', failure, tokens };
   });
   const parsed = parseAgent(processResult.stdout, options.provider);
+  if(native){
+    if(!processResult.code&&!parsed.failure&&!parsed.model&&!commandArgs.includes('--ephemeral')&&
+       (command==='codex'||command==='agy')&&(!sessionId||sessionId===parsed.sessionId)){
+      const ledger=await readTurnUsage({engine:options.provider,thread:parsed.sessionId,stdout:processResult.stdout,started});
+      signal?.throwIfAborted();
+      if(ledger)Object.assign(parsed,ledger);
+    }
+    const receipt=modelReceipt(model,context.sentModel,parsed.model,parsed.tokens??processResult.tokens,options.provider==='claude');
+    if(!receipt.model&&context.modelSource==='default')receipt.modelSource='default';
+    if(parsed.model&&model&&model!==parsed.model){
+      parsed.status='ERROR';
+      parsed.message='';
+      parsed.failure={code:'MODEL_MISMATCH',message:'执行器回报的模型与指定模型不一致，已暂停',retryable:false};
+    }
+    Object.assign(context,receipt);
+  }
   if (options.provider === 'agy-cli' && readOnly) delete parsed.sessionId;
   // An AGY step can contain untrusted messages. Only expose the validated
   // terminal reply, through the same visible-message filter as other CLIs.

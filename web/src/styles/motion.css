@@ -1,0 +1,14 @@
+
+/* Keep focus and motion consistent for keyboard-operated workspaces. */
+:where(.ss-panel,[data-testid="factory.shell"],[aria-modal="true"]) :is(button,a,[tabindex]):focus-visible {
+  outline:2px solid currentColor;
+  outline-offset:3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.ss-panel,[data-testid="factory.shell"],[aria-modal="true"]) * {
+    animation-duration:0.01ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:0.01ms !important;
+    scroll-behavior:auto !important;
+  }
+}

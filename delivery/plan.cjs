@@ -112,7 +112,7 @@ function projectInfo(config) {
 
 function settingsFor(config) {
   return revisionFor([projectInfo(config), config.repo, config.checks, config.arkui, config.agents, config.preview,
-    config.reviewNeeds, config.github, config.release, config.v3, config.projectRules, config.stages, config.services, config.caseLibrary]);
+    ...(config.verification?[config.verification]:[]), config.reviewNeeds, config.github, config.release, config.v3, config.projectRules, config.stages, config.services, config.caseLibrary]);
 }
 
 async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR = false) {
@@ -127,6 +127,8 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   const {verificationScope,changedFiles}=require('./verification-scope.cjs');
   const changedPaths=candidateSha&&config.repo?await changedFiles(config.repo,draft.baseSha,candidateSha):undefined;
   info.verificationScope=verificationScope({config,draft,changedPaths});
+  if ((config.release?.autoMerge??config.github?.autoMerge)===true&&info.verificationScope.visual==='UNVERIFIED')
+    requireThat(false,info.verificationScope.blockers[0]);
   if (draft.cases.some(c => c.contractOnly === true)) {
     requireThat(info.verificationScope.impact === 'service' && draft.platform === 'web' &&
       draft.cases.filter(c => c.check === 'functional').every(c => c.contractOnly === true),

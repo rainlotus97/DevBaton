@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
+const {modelId,modelReceipt,checkReceipt}=require('./invocation.cjs');
 const { database } = require('../jobs.cjs');
 const { requireThat } = require('../protocol.cjs');
 
@@ -159,16 +160,19 @@ function openSessions({project,repo,state}) {
       s.status='idle';
     });
   }
-  function begin(id,{version}) {
+  function begin(id,{version,model,roleModel}) {
     return transaction(()=>{
       const s=load(id);
       requireThat(s.version===version&&!s.turn,'会话版本冲突或正在运行');
       requireThat(s.draft.trim()||s.fileIds.length,'请提供输入或附件');
       const files=s.fileIds.map(k=>({...metadata(s.refs[k]),path:resolve(s.refs[k]).path}));
-      s.turn={id:randomUUID(),pid:process.pid,generation};
+      const choice=modelId(model)||s.model||modelId(roleModel);
+      const newThread=!!(s.thread&&model&&model!==s.model);
+      s.turn={id:randomUUID(),pid:process.pid,generation,model:choice,newThread};
       s.status='running'; s.error='';
       persist(s);
-      return {id,turnId:s.turn.id,engine:s.engine,thread:s.thread,text:s.draft,files};
+      return {id,turnId:s.turn.id,engine:s.engine,thread:newThread?undefined:s.thread,...(newThread&&{newThread}),text:s.draft,files,
+        project,round:1+s.seq/2,...(choice&&{model:choice})};
     });
   }
   function end(id,input,status) {
@@ -177,12 +181,17 @@ function openSessions({project,repo,state}) {
       requireThat(s.turn && (status==='cancelled'?s.version===input.version:s.turn.id===input.turnId),'过期的会话回复');
       if(status==='idle') {
         const {thread,text,summary}=input;
-        requireThat(typeof thread==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(thread)&&(!s.thread||s.thread===thread),'执行器线程不一致，请恢复原线程');
+        requireThat(typeof thread==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(thread)&&(s.turn.newThread||!s.thread||s.thread===thread),'执行器线程不一致，请恢复原线程');
         requireThat(typeof text==='string'&&text.trim(),'执行器未返回内容');
+        const receipt=checkReceipt(modelReceipt(s.turn.model||input.requestedModel,input.sentModel,input.reportedModel,
+          input.tokens,s.engine==='claude'));
         s.thread=thread;
+        const selected=s.turn.model||receipt.sentModel;
+        if(selected)s.model=selected;
+        const invocation={project,thread,round:1+s.seq/2,engine:s.engine,role:'planner',turnId:s.turn.id,...receipt};
         const append=(role,text,files=[])=>{
           const seq=++s.seq;
-          addMessage.run(id,seq,JSON.stringify({seq,role,text,files,at:Date.now()}));
+          addMessage.run(id,seq,JSON.stringify({seq,role,text,files,at:Date.now(),...(role==='assistant'&&{invocation})}));
         };
         append('user',s.draft,s.fileIds.map(k=>{s.refs[k].sent=true;return metadata(s.refs[k]);}));
         append('assistant',publicText(text));
@@ -211,13 +220,34 @@ function openSessions({project,repo,state}) {
   });
   return {
     list:()=>db.prepare('SELECT body FROM sessions ORDER BY updated DESC,rowid DESC').all().map(r=>view(JSON.parse(r.body),false)),
-    create({engine='codex',title='新讨论'}={}) {
+    create({engine='codex',model,title='新讨论'}={}) {
       requireThat(['codex','agy','claude','harness'].includes(engine),'未知执行器');
-      const s={id:randomUUID(),engine,title:safeText(title,180),version:1,status:'idle',draft:'',refs:{},fileIds:[],seq:0,updatedAt:Date.now()};
+      const s={id:randomUUID(),engine,...(modelId(model)&&{model}),title:safeText(title,180),version:1,status:'idle',draft:'',refs:{},fileIds:[],seq:0,updatedAt:Date.now()};
       db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(s.id,JSON.stringify(s),s.updatedAt);
       return view(s);
     },
     get:id=>view(load(id)), save, attach, begin,
+    scope(id){
+      const s=load(id);
+      return {version:s.version,...require('./requirements.cjs').scopeOf({...view(s),project})};
+    },
+    prepare(id,version){
+      return transaction(()=>{
+        const s=load(id),talk={...view(s),project};
+        const {scopeOf,fromTalk}=require('./requirements.cjs');
+        const input=fromTalk(talk,version);
+        const checked=new Set();
+        for(const row of scopeOf(talk).scope){
+          if(!['active','confirmed'].includes(row.state))continue;
+          for(const {id} of row.files){
+            if(checked.has(id))continue;
+            requireThat(s.refs[id]?.sent,'附件来源不属于本会话');
+            resolve(s.refs[id]);checked.add(id);
+          }
+        }
+        return input;
+      });
+    },
     preview(id,fileId) {
       const s=load(id);
       requireThat(typeof fileId==='string'&&Object.hasOwn(s.refs,fileId),'未知附件');

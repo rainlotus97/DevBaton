@@ -28,10 +28,10 @@ function prepare(dir=root, run=spawnSync, platform=process.platform){
 async function install(){
   process.chdir(root);
   const args=process.argv.slice(2);
-  if(args.some(a=>!['--no-open','--no-codex'].includes(a)))throw Error('可选参数 --no-open --no-codex');
+  if(args.some(a=>!['--no-open','--no-codex','--connect-codex','--with-pi'].includes(a)))throw Error('可选参数 --no-open --connect-codex --with-pi');
   console.log('准备本机依赖…');
   prepare();
-  try{prepare(path.join(root,'delivery','pi'))}
+  if(args.includes('--with-pi'))try{prepare(path.join(root,'delivery','pi'))}
   catch{console.warn('Pi 依赖未安装。仍可使用本地规则、桌面协同或已有 CLI。')}
   const service=require('../delivery/desktop/service.cjs');
   const file=service.activeRegistry()||process.env.UIFORGE_PROJECTS||require('../delivery/desktop/projects.cjs').defaultFile;
@@ -39,8 +39,8 @@ async function install(){
   const boot=spawnSync(process.execPath,[cli,'up','--registry',file],{cwd:root,stdio:'inherit',windowsHide:true});
   if(boot.status!==0)throw Error('工作台启动失败，请检查 47653 端口和本机项目配置。');
   await require('../delivery/desktop/setup.cjs').probe();
-  if(!args.includes('--no-codex')){
-    const result=require('../delivery/desktop/onboarding.cjs').connectCodex();
+  if(args.includes('--connect-codex')&&!args.includes('--no-codex')){
+    const result=require('../delivery/desktop/onboarding.cjs').connectCodex(true);
     console.log('Codex MCP · '+result.mcp+' · Skills '+result.installed+' · 保留用户版本 '+result.preserved);
   }
   const url=require('../delivery/desktop/endpoint.cjs').origin+'/?setup=1';

@@ -138,13 +138,11 @@ async function doctor(config) {
     if (!spec) { errors.push('Missing check: ' + key); continue; }
     if (spec.mode === 'visual' && spec.verifier && !fs.existsSync(spec.verifier || '')) errors.push('Missing visual verifier');
     if (spec.mode === 'web') {
-      const { chromium } = require('playwright-core');
-      const locations = spec.browserExecutable ? [spec.browserExecutable] : [chromium.executablePath(),
-        '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
-        ...['PROGRAMFILES', 'PROGRAMFILES(X86)', 'LOCALAPPDATA'].flatMap(key =>
-          ['Google/Chrome/Application/chrome.exe','Microsoft/Edge/Application/msedge.exe'].map(file => path.resolve(process.env[key] || '', file)))];
-      if (!locations.some(file => fs.existsSync(file)) && !executable('google-chrome') && !executable('microsoft-edge')) {
-        errors.push('Set checks.' + key + '.browserExecutable');
+      const { browserAvailable, installShell } = require('../packages/verifier/browser');
+      if (!browserAvailable(spec.browserExecutable)) {
+        const field = 'checks.' + key + '.browserExecutable';
+        errors.push(spec.browserExecutable ? '请检查 ' + field + ' 的路径和执行权限' :
+          '缺少页面验收内核，请运行 ' + installShell + ' 或配置 ' + field);
       }
     }
   }

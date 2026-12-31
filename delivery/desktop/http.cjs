@@ -115,7 +115,7 @@ function serveStudio(registry,create){
         return res.end(file.bytes);
       }
       if(typeof data.action!=='string'||!data.args||typeof data.args!=='object'||Array.isArray(data.args))return deny(400,'缺少请求参数');
-      if(demo&&/^(native\.|provider\.(test|save)|talk\.send|review\.run|deploy\.|merge\.|accept\.confirm|repair\.)/.test(data.action))
+      if(demo&&/^(native\.|provider\.(test|save)|talk\.send|review\.run|delivery\.confirm|deploy\.|merge\.|accept\.(confirm|batch|trial|return)|repair\.)/.test(data.action))
         return deny(403,'隔离预览不可调用真实模型或执行交付');
       return send(res,200,await service.call(data.action,data.args));
     }catch(e){
@@ -143,7 +143,15 @@ function projectService(context,extend){
   const review=require('../studio/independent-review.cjs').createReview({...context,getRun});
   const recovery=canRun?require('../studio/worker-recovery.cjs').createWorkerRecovery({...context,getRun}):{privateOwner:true};
   const extra=extend?.({...context,...recovery,access,getRun,talk});
-  return {...talk,async call(name,args={}){
+  const delivery=deliveryResume({...context,getRun,canRun,extra});
+  let copies;
+  return {...talk,close(){copies?.close();talk.close()},async call(name,args={}){
+    if(name==='delivery.inspect'||name==='delivery.confirm')return delivery(name,args);
+    if(name.startsWith('assignment.')){
+      if(!access.canRun)throw Error('只读项目无法分工');
+      copies??=require('../studio/web-assignment.cjs').assignments({...context,access});
+      return copies.call(name.slice('assignment.'.length),args);
+    }
     if(name==='roles.get'||name==='roles.save')
       return require('../studio/roles.cjs').roleSettings({...context,access},name,args);
     if(name.startsWith('baseline.')){
@@ -155,10 +163,14 @@ function projectService(context,extend){
         ?{actor:'isolated-pilot',canManage:true}:access);
     }
     if(name.startsWith('review.'))return review(name,args,access);
-    if(name==='requirements.prepare'){
+    if(name==='requirements.prepare'||name==='requirements.scope'){
       if(!access.canManage)throw Error('预览或只读模式不可创建项目需求');
-      const current=await talk.call('talk.get',{id:args.id});
-      const input=require('../studio/requirements.cjs').fromTalk(current,args.version);
+      const sessions=require('../studio/sessions.cjs').openSessions(context);
+      let input;
+      try{
+        if(name==='requirements.scope')return sessions.scope(args.id);
+        input=sessions.prepare(args.id,args.version);
+      }finally{sessions.close()}
       const {briefId,version}=await client.call('create_brief',{input});
       return {briefId,version};
     }
@@ -171,3 +183,84 @@ function projectService(context,extend){
   }};
 }
 module.exports.projectService=projectService;
+
+// Confirm just the missing operation on a frozen runner candidate. The web
+// client never chooses a repository, grant, PR number, waiver or merge base.
+function deliveryResume({project,client,getRun,canRun,preview,extra}){
+  const {SHA,revisionFor}=require('../protocol.cjs');
+  const active=new Set();
+  async function inspect(runId){
+    const run=await getRun(runId);
+    if(!runId||run.id!==runId||run.project!==project)throw Error('成果与当前项目不匹配');
+    const {candidateSha:sha,repository,target,pr,acceptance:packet,decision,mergeResult:receipt}=run;
+    const demo=!!(preview||run.simulation||run.testOnly);
+    const existing=Number.isSafeInteger(pr?.number)&&pr.number>0;
+    const view={runId,title:run.title,sha,repository,target,number:existing?pr.number:undefined,demo,
+      step:1,next:existing?'仅继续合入':'保留在本地'};
+    const stop=(message,settings=false)=>({view:{...view,message,settings}});
+    if(['merged','already-merged'].includes(receipt?.status)){
+      view.step=3;
+      view.next='已合入 · 仅同步';
+      if(!demo&&SHA.test(receipt.sha)&&!/^0+$/.test(receipt.sha))view.receipt=receipt.sha;
+      return stop(view.receipt?'已记录远端合入回执。':'保留工作流记录，不重复合入。');
+    }
+    if(demo)return stop('演示记录不会创建或合入真实 PR。');
+    if(run.phase==='publish'&&!run.paused){
+      view.step=3;view.next='已提交工作流';
+      return stop('等待发布回执，无需重复提交。');
+    }
+    if(!SHA.test(sha)||!run.planHash||!run.revision)return stop('缺少可核对的候选快照，保留原记录。');
+    if(run.profile!=='delivery'||run.legacyLocalOnly||run.sessionMode||!repository||!target||decision?.action==='local')
+      return stop('这份成果仅供本地使用。启用远端交付不会自动发布旧成果。',true);
+    view.step=2;
+    if(!canRun)return stop('当前项目为只读。',true);
+    if(run.paused||run.closed)return stop(run.hold?.message||'当前工作流已暂停或关闭，保留原进度。');
+    if(!existing&&(!packet?.actions?.includes('draft_pr')||!['draft_pr','ready_pr'].includes(packet.prMode)))
+      return stop('当前阶段未提供 PR 操作，保留原进度。');
+    const audit=await extra?.('pipeline.sync',{runId});
+    const gate=audit?.checks;
+    const files=audit?.scope?.changedPaths;
+    if(Array.isArray(files))view.files=files;
+    if(!audit?.canApprove||!gate?.eligible||!audit.review?.eligible||gate.tdd?.status!=='PASS'||
+      !['PASS','NOT_APPLICABLE'].includes(gate.visual?.status)||gate.candidateSha!==sha||
+      gate.round!==run.round||gate.revision!==run.revision||!SHA.test(gate.baseSha)||!files?.length)
+      return stop(audit?.message||audit?.pr?.blocker||'当前提交的变更、检查或独立评审尚未核实。');
+    let action,args;
+    if(existing){
+      if(!audit.canMerge||run.phase!=='complete'||run.mergeBase!==gate.baseSha||pr.status!=='PASS'||
+        pr.candidateSha!==sha||decision?.action!=='draft_pr'||!decision.acceptanceKey||decision.waiveBlocks)
+        return stop(audit.pr?.blocker||'原 PR 暂无可用的合入授权或匹配的提交。');
+      if(decision.policyMerge&&run.mergeAuthorization?.autoMerge&&(!receipt||receipt.status==='waiting'))
+        return stop(audit.pr?.blocker||'已授权自动合入，工作流正在核对远端检查。');
+      action='merge_pr';
+      args={runId,repository,target,number:pr.number,sha,baseSha:run.mergeBase,
+        acceptanceKey:decision.acceptanceKey,confirm:true};
+      view.confirm='核对并合入 PR #'+pr.number;
+    }else{
+      if(pr||decision||run.phase!=='awaiting_acceptance'||!packet.acceptanceKey||packet.blocks?.length)
+        return stop('当前候选存在未解除的阻塞或已有交付记录。');
+      const check=await client.call('release_preview',{runId,candidateSha:sha});
+      if(check.blocked!==false||check.base!==gate.baseSha||check.candidate!==sha||
+        check.repository!==repository||check.target!==target||check.prMode!==packet.prMode)
+        return stop('提交、分支基线或交付策略与原成果不一致，请重新核对。');
+      view.files=check.files;
+      view.next=packet.prMode==='ready_pr'?'创建正式 PR':'创建草稿 PR';
+      view.confirm='推送并'+view.next;
+      action='accept_candidate';
+      args={runId,candidateSha:sha,acceptanceKey:packet.acceptanceKey,action:'draft_pr',waiveBlocks:false};
+    }
+    view.token=revisionFor([project,run.planHash,run.revision,run.round,gate.baseSha,action,args,view]);
+    return {view,action,args};
+  }
+  return async(name,{runId,token})=>{
+    if(name==='delivery.inspect')return (await inspect(runId)).view;
+    if(!canRun||active.has(runId))throw Error('当前无法提交，请刷新交付进度。');
+    active.add(runId);
+    try{
+      const current=await inspect(runId);
+      if(!current.action||!token||token!==current.view.token)throw Error('交付状态已变化，请重新核对。');
+      await client.call(current.action,current.args);
+      return (await inspect(runId)).view;
+    }finally{active.delete(runId)}
+  };
+}

@@ -1,9 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
+import {CaptureViewer,type CaptureKey} from './CaptureViewer';
 import {DetailModal} from './DetailModal';
 import {bi} from '../lib/i18n';
 
-type Version={id:string;scene:string;route:string;width:number;height:number;sourceSha:string;issue?:string};
+type Version={id:string;scene:string;route:string;width:number;height:number;sourceSha:string;issue?:string;snapshots?:Record<string,{before:{testId:string;state:string};recipe:{component:boolean}}>};
 type Model={
   versions:Version[];selected?:Version;active:string|null;previous:string|null;
   revision:number;canManage:boolean;history:Array<{id:string;actor:string;at:string}>;
@@ -16,6 +17,8 @@ export function ThemeBaselines({projectId,call}:Props) {
   const key='devbaton.baseline.open.'+projectId;
   const [open,show]=useState(false);
   const [model,setModel]=useState<Model>();
+  const [image,inspect]=useState<CaptureKey>();
+  const focus=useRef<HTMLButtonElement|null>(null);
   const [busy,setBusy]=useState(false);
   const [failure,setFailure]=useState('');
   const [restore,setRestore]=useState(false);
@@ -32,7 +35,7 @@ export function ThemeBaselines({projectId,call}:Props) {
   }
   function close(){
     seq.current++;
-    show(false);setModel(undefined);setBusy(false);setRestore(false);setFailure('');
+    inspect(undefined);show(false);setModel(undefined);setBusy(false);setRestore(false);setFailure('');
     try {sessionStorage.removeItem(key)}catch{/* No storage permission. */}
     button.current?.focus();
   }
@@ -59,7 +62,7 @@ export function ThemeBaselines({projectId,call}:Props) {
     return ()=>{seq.current++};
   },[key]);
 
-  const valid=!!(selected&&model?.preview?.dark&&model.preview.light&&!selected.issue);
+  const valid=!!(selected?.snapshots?.light&&selected.snapshots.dark&&model?.preview?.dark&&model.preview.light&&!selected.issue);
   const canSave=model?.canManage&&valid&&selected?.id!==model.active&&(!restore||selected.id===model.previous);
   return <>
     <button ref={button} type="button" data-testid="baseline.open" onClick={openPanel}>{bi('深浅色基准','Theme baselines')}</button>
@@ -97,13 +100,22 @@ export function ThemeBaselines({projectId,call}:Props) {
             <strong>{selected.scene}</strong>
             <small className="wb-sub">{selected.width} × {selected.height}　·　{selected.sourceSha.slice(0,9)}</small>
           </div>
+          {selected.snapshots?.light&&<div className="vp-info"><code>{selected.snapshots.light.before.testId}</code>
+            <span>{selected.snapshots.light.before.state}</span>
+            <span>{selected.snapshots.light.recipe.component?bi('组件','Component'):bi('整页','Page')}</span></div>}
+          {!selected.snapshots&&!selected.issue&&<p role="status">{bi('历史参考缺少实测场景，请重新采集','Historical reference without an observed scene. Recapture required.')}</p>}
           <div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:12}}>
             {(['dark','light'] as const).map(theme=><div key={theme}>
               {theme==='dark'?bi('深色','Dark'):bi('浅色','Light')}　<small data-testid={'baseline.'+theme}>{model.preview?.[theme]?selected.id:'—'}</small>
-              {model.preview?.[theme]&&<img alt={theme+' '+selected.id} src={model.preview[theme]}
-                style={{display:'block',width:'100%',maxHeight:'30vh',objectFit:'contain',marginTop:8,borderRadius:8,border:'1px solid var(--line)'}}/>}
+              {model.preview?.[theme]&&<button type="button" className="vp-preview" data-testid={'baseline.inspect.'+theme}
+                onClick={e=>{focus.current=e.currentTarget;inspect(theme==='dark'?'truth':'actual')}}>
+                <img alt={theme+' '+selected.id} src={model.preview[theme]}/></button>}
             </div>)}
           </div>
+          {image&&<CaptureViewer initial={image} items={[
+            {key:'truth',label:bi('深色','Dark')+' · '+selected.id,src:model.preview?.dark},
+            {key:'actual',label:bi('浅色','Light')+' · '+selected.id,src:model.preview?.light}
+          ]} onClose={()=>{inspect(undefined);requestAnimationFrame(()=>focus.current?.focus({preventScroll:true}))}}/>}
           {selected.issue&&<div className="db-badge red" role="alert" data-testid="baseline.error">{
             ['缺少深色','缺少浅色'].includes(selected.issue)
               ? <span>缺少<span data-testid="baseline.missing">{selected.issue.slice(2)}</span></span>

@@ -56,6 +56,11 @@ export function ProjectSettings({project,deps,onClose}:Props){
       <button type="button" disabled={busy} onClick={onClose}>{saved?'完成':'取消'}</button>
       {!saved&&<button type="button" className="primary" disabled={busy||!data} onClick={()=>preview(undefined,text,true)}>保存更改</button>}</>}>
     {!v?(message?<p>{message}</p>:<PageLoading/>):<fieldset className="db-settings" disabled={busy||saved}>
+      {info&&<div className="db-setting-link">
+        <span>{bi('交付方式','Delivery')} · {info.profile==='delivery'?
+          [info.git?.provider||'Git',info.git?.target].filter(Boolean).join(' · '):bi('仅本地','Local only')}</span>
+        <a href={'/?'+new URLSearchParams({view:'project-setup',settings:'delivery',projectId:project.id})}>{bi('检查配置','Check setup')}</a>
+      </div>}
       {deps.openModels&&<div className="db-setting-link"><span>{bi('主 Agent 用于助手问答和需求规划。已启动任务保留原模型。','The lead agent handles questions and planning. Existing runs keep their models.')}</span>
         <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">

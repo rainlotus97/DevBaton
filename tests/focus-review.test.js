@@ -13,7 +13,7 @@ function fixture(t) {
     caseExpectations:[{id:'case-1',check:'functional',expected:'读取设计稿'}],mergeChecks:{eligible:true,candidateSha:'a'.repeat(40)},
     promptHistory:['private draft'],updatedAt:new Date().toISOString()};
   const qa=receipt('qa','qa'),main=receipt('review','review');
-  qa.context.model='qa-model';main.context.model='main-model';
+  qa.context.model='qa-model';main.context.model='main-model';main.context.modelSource='reported';
   run.evidence=[
     evidence(run,'qa','PASS',qa),evidence(run,'review','PASS',main),
     evidence(run,'functional','PASS',{cases:[{id:'case-1',status:'PASS',lastAssertion:{observed:'private result'},trace:{sha256:'e'.repeat(64)}}]})
@@ -22,7 +22,7 @@ function fixture(t) {
   const config={mode:'compatible',url:'https://model.test/v1',keyEnv:'DEVBATON_MODEL_TEST',model:'extra-model'};
   const provider={get:()=>({...config}),run:async(turn,{history})=>{
     packets.push({turn,history});
-    return {text:JSON.stringify({status:'PASS',reason:'consistent'})};
+    return {modelSource:'reported',reportedModel:config.model,text:JSON.stringify({status:'PASS',reason:'consistent'})};
   }};
   const open=(options={})=>createReview({project:'A',repo:state,state,getRun:async()=>structuredClone(run),provider,...options});
   const admin={canManage:true,canRun:true};
@@ -159,4 +159,14 @@ test('C70 verification crossing a candidate change reports conflict and reloads 
   assert.equal(next.checks.state,'待重验');
   assert.equal(next.canMerge,false);
   assert.deepEqual(run,before);
+});
+
+test('C08 仅凭配置型号或统计结果无法证明另一模型完成审查',async t=>{
+ const {call,run,provider}=fixture(t);
+ await call('save',{cross:true});
+ provider.run=async()=>({text:'{"status":"PASS","reason":"consistent"}',modelSource:'configured'});
+ assert.equal((await call('run')).eligible,false);
+ run.round++;
+ run.evidence[1].context.modelSource='configured';
+ assert.equal((await call('run')).eligible,false);
 });

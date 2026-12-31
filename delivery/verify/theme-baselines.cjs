@@ -2,7 +2,7 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {DatabaseSync}=require('node:sqlite');
-const {id,artifacts,requireThat,revisionFor}=require('../protocol.cjs');
+const {id,artifacts,requireThat,revisionFor,json,hash,HASH}=require('../protocol.cjs');
 const {commitExists}=require('../git.cjs');
 const {decodePng}=require('../../packages/verifier/png-diff.js');
 
@@ -10,12 +10,47 @@ const themes=['dark','light'];
 const labels={dark:'深色',light:'浅色'};
 const empty=()=>({revision:0,versions:[],history:[]});
 const isActor=a=>typeof a.actor==='string'&&a.actor.trim()&&a.actor.length<=128;
+const historical='历史参考缺少实测场景，请重新采集';
+function sceneMismatch(pin,snapshot,png){
+  const {before,after,recipe,browser}=snapshot||{};
+  if(!before||!after||!recipe||!browser||!before.state||!HASH.test(before.data)||
+    !Array.isArray(before.dialogs)||!Array.isArray(before.selected))return historical;
+  if(json(before)!==json(after))return '截图前后状态发生变化';
+  if(snapshot.stateName!==before.state)return '场景记录不符';
+  if(snapshot.platform!=='web'||snapshot.hostPlatform!==process.platform||snapshot.sha256!==hash(png))
+    return '截图来源或原图摘要不符';
+  if(before.route!==pin.route||before.testId!==pin.testId||!pin.testId||before.visible!==true)return '页面或目标组件不符';
+  if(before.observedTheme!==pin.theme||before.scheme!==pin.theme||snapshot.theme!==pin.theme)return '实测主题不符';
+  if(before.loading!==false||before.overflow!==false)return '加载未完成或页面溢出';
+  const {width,height,dpr,locale,fixedTime,component,regions,actions}=recipe;
+  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||!Number.isFinite(dpr)||dpr<=0||
+    !locale||!Number.isFinite(Date.parse(fixedTime))||!Array.isArray(actions)||typeof component!=='boolean'||
+    before.width!==width||before.height!==height||before.dpr!==dpr||before.locale!==locale||
+    before.fixedTime!==new Date(fixedTime).toISOString())return '视口、像素倍率、语言或时钟不符';
+  const box=before.box;
+  if(!box||!['x','y','width','height'].every(k=>Number.isSafeInteger(box[k]))||
+    box.width<=0||box.height<=0||box.x<0||box.y<0||box.x+box.width>width*dpr||box.y+box.height>height*dpr)
+    return '目标超出可视区域';
+  const w=component?box.width:Math.round(width*dpr),h=component?box.height:Math.round(height*dpr);
+  if(png.readUInt32BE(16)!==w||png.readUInt32BE(20)!==h)return '原图尺寸与定位框不一致';
+  if(!Array.isArray(regions)||regions.some(r=>!r||r.x+r.width>w||r.y+r.height>h||(r.maxDiffPercent??0.2)>0.2))
+    return '关键区域或阈值无效';
+  try{require('./visual-gate.cjs').validateComparison({regions})}catch{return '关键区域格式无效'}
+  const base=pin.reference;
+  if(base){
+    if(snapshot.browser!==base.browser||json(recipe)!==json(base.recipe))return '浏览器版本、视口、操作或采集参数不一致';
+    for(const [key,label] of Object.entries({state:'场景',selected:'选中项',dialogs:'弹层',data:'响应数据',
+      fixture:'固定数据',project:'项目',box:'目标位置或尺寸'})){
+      if(json(before[key])!==json(base.before[key]))return label+'不一致';
+    }
+  }
+}
 function capture(args,store) {
   const {route,scene,sourceSha,images}=args;
   requireThat(typeof route==='string'&&/^\/(?!\/)[^#\\\s]{0,500}$/.test(route)&&
     typeof scene==='string'&&scene.trim()&&scene.length<=140,'无效的页面或场景');
   requireThat(Array.isArray(images)&&images.length>0&&images.length<=2,'需要原始截图');
-  const pair={},problems=[];
+  const pair={},snapshots={},problems=[];
   let width,height;
   for(const image of images) {
     const {png,theme,observedTheme}=image;
@@ -26,11 +61,20 @@ function capture(args,store) {
     if(width!==frame.width||height!==frame.height)problems.push('视口不一致');
     if(theme!==observedTheme||pair[theme])continue;
     pair[theme]=store.put('image/png',png);
+    const snapshot=image.snapshot;
+    const issue=sceneMismatch({route,theme,testId:snapshot?.before?.testId},snapshot,png);
+    if(issue)problems.push(issue);
+    else snapshots[theme]=snapshot;
   }
   for(const theme of themes)if(!pair[theme])problems.unshift('缺少'+labels[theme]);
   if(pair.dark&&pair.dark.sha256===pair.light?.sha256)problems.push('深浅截图重复');
+  if(snapshots.dark&&snapshots.light){
+    const common=s=>[s.recipe,s.browser,s.before.testId,s.before.fixture,s.before.data,s.before.project,s.before.state,s.before.dialogs,
+      s.before.selected.filter(([id])=>!/(^|[.-])(theme|appearance)([.-]|$)/i.test(id))];
+    if(json(common(snapshots.dark))!==json(common(snapshots.light)))problems.push('深浅场景、采集参数或数据不符');
+  }
   const group=revisionFor([route,scene,width,height]);
-  return {route,scene,width,height,group,sourceSha,pair,hostPlatform:process.platform,issue:problems[0]||null};
+  return {route,scene,width,height,group,sourceSha,pair,snapshots,hostPlatform:process.platform,issue:problems[0]||null};
 }
 
 function compare(doc,args,store,config){
@@ -43,13 +87,14 @@ function compare(doc,args,store,config){
   // Preview and release use the same trusted limits for this approved pair.
   // A request can supply frames but cannot change the comparison policy.
   const specs=config?.requiredChecks?.map(k=>config.checks?.[k]).filter(s=>s?.themeBaseline?.id===active)||[];
-  const limits=new Map(specs.map(spec=>[spec.theme,themePin(config,spec,args.sourceSha).maxDiffPercent]));
-  const comparisons=themes.map(theme=>require('./visual-gate.cjs').runBuiltinVisualGate({
-    maxDiffPercent:limits.get(theme),
-    truthPng:store.get(selected.pair[theme]),actualPng:store.get(actual.pair[theme]),
-    snapshot:{platform:'web',theme,stateName:actual.scene},
-    state:actual.scene,kind:'regression',artifacts:store
-  }));
+  const pins=new Map(specs.map(spec=>[spec.theme,themePin(config,spec,args.sourceSha)]));
+  const comparisons=themes.map(theme=>{
+    const reference=selected.snapshots?.[theme];
+    const pin=pins.get(theme)??{...selected,theme,reference,testId:reference?.before?.testId,
+      truth:selected.pair[theme],maxDiffPercent:0.5,criticalDiffPercent:0.2};
+    return themeComparison(pin,store.get(selected.pair[theme]),store.get(actual.pair[theme]),
+      actual.snapshots[theme],[],store);
+  });
   const result={version:active,digest:args.digest,baselineSha:selected.sourceSha,candidateSha:actual.sourceSha,
     status:comparisons.every(c=>c.status==='PASS')?'PASS':'FAIL',comparisons};
   return {...result,receipt:store.put('visual/theme-comparison',result)};
@@ -59,11 +104,12 @@ function read(db,project) {
   return doc?JSON.parse(doc.body):empty();
 }
 function describe(doc,key,access,store,preview){
-  const selected=key?doc.versions.find(v=>v.id===key):doc.versions.at(-1);
+  const versions=doc.versions.map(item=>item.snapshots?item:{...item,issue:item.issue||historical});
+  const selected=key?versions.find(v=>v.id===key):versions.at(-1);
   requireThat(!key||selected,'没有该项目的基准版本');
   const history=doc.history.filter(h=>h.group===selected?.group);
   const active=history.at(-1)?.id??null,previous=history.at(-2)?.id??null;
-  const result={...doc,selected,active,previous,history,canManage:access.canManage===true&&!!isActor(access)};
+  const result={...doc,versions,selected,active,previous,history,canManage:access.canManage===true&&!!isActor(access)};
   // Only the currently inspected image pair is sent to the local preview.
   if(preview&&selected)result.preview=Object.fromEntries(Object.entries(selected.pair).map(([theme,ref])=>
     [theme,'data:image/png;base64,'+store.get(ref).toString('base64')]));
@@ -146,7 +192,8 @@ function themePin(config,spec,candidateSha,checks=config.requiredChecks){
   let selected,history;
   try{({selected,history}=describe(read(db,project),ref.id,{},null,false))}finally{db.close()}
   const approval=history.at(-1);
-  requireThat(!selected.issue&&approval?.id===ref.id&&approval.digest===ref.digest&&isActor(approval)&&
+  requireThat(!selected.issue,selected.issue);
+  requireThat(approval?.id===ref.id&&approval.digest===ref.digest&&isActor(approval)&&
     ['baseline.confirm','baseline.restore'].includes(approval.action)&&approval.sourceSha===selected.sourceSha&&
     revisionFor(selected)===ref.digest&&SHA.test(selected.sourceSha),'主题基准未获确认、审批过期或记录已损坏');
   requireThat(!selected.hostPlatform||selected.hostPlatform===process.platform,'基准平台与采集平台不匹配');
@@ -158,19 +205,31 @@ function themePin(config,spec,candidateSha,checks=config.requiredChecks){
   for(const t of themes){
     const image=selected.pair[t];
     requireThat(artifactRef(image).type==='image/png','主题基准格式不符');
-    store.get(image);
+    const issue=sceneMismatch({route,testId,theme:t},selected.snapshots?.[t],store.get(image));
+    requireThat(!issue,issue);
   }
   return {project,id:ref.id,digest:ref.digest,hostPlatform:process.platform,approval:revisionFor(approval),sourceSha,route,scene,width,height,
-    theme,testId,truth:selected.pair[theme],maxDiffPercent:spec.maxDiffPercent??limit,criticalDiffPercent:spec.criticalDiffPercent??0.2};
+    theme,testId,reference:selected.snapshots[theme],truth:selected.pair[theme],maxDiffPercent:spec.maxDiffPercent??limit,criticalDiffPercent:spec.criticalDiffPercent??0.2};
 }
 
 function themeComparison(pin,truthPng,actualPng,snapshot,cases,store){
-  const {route,scene,theme,width,height,testId,maxDiffPercent,criticalDiffPercent}=pin;
-  requireThat(snapshot.platform==='web'&&snapshot.hostPlatform===pin.hostPlatform&&snapshot.theme===theme&&snapshot.observedTheme===theme&&
-    snapshot.scheme===theme&&snapshot.route===route&&snapshot.stateName===scene&&snapshot.testId===testId&&
-    snapshot.width===width&&snapshot.height===height&&snapshot.overflow===false,'实测主题、场景或视口不符');
-  return require('./visual-gate.cjs').runBuiltinVisualGate({kind:'regression',state:scene,
+  const {reference,theme,scene,sourceSha,testId,maxDiffPercent,criticalDiffPercent}=pin;
+  const issue=!reference?historical:sceneMismatch(pin,reference,truthPng)||sceneMismatch(pin,snapshot,actualPng);
+  const scope={scene,testId,sourceSha,theme,component:reference?.recipe.component,
+    expected:reference?.before,observed:snapshot?.before,attempt:snapshot?.attempt};
+  if(issue){
+    const images={truth:store.put('image/png',truthPng),actual:store.put('image/png',actualPng)};
+    const ref=store.put('visual/snapshot',snapshot||{});
+    const summary='不可比 · '+issue;
+    return {status:'REVIEW',failureKind:'capture',summary,images,snapshot:ref,
+      cases:cases.map(({id})=>({id,status:'REVIEW',summary})),
+      visualDiff:{status:'REVIEW',summary,images,snapshot:ref,scope}};
+  }
+  const result=require('./visual-gate.cjs').runBuiltinVisualGate({kind:'regression',state:snapshot.before.state,
+    fixedTime:reference.recipe.fixedTime,regions:reference.recipe.regions,
     maxDiffPercent,criticalDiffPercent,truthPng,actualPng,snapshot,cases,artifacts:store});
+  result.visualDiff.scope=scope;
+  return result;
 }
 // A delivery runner may reassemble a reviewed source under new commit
 // subjects. Accept that lineage only when the *entire* Git tree matches.
@@ -186,4 +245,4 @@ async function verifyThemeHistory(repo,reference,candidate,source,signal) {
   requireThat(await tree(candidate)!==await tree(reference),'不能用同一文件树自比');
   await git(repo,['merge-base','--is-ancestor',reference,source??candidate],signal);
 }
-module.exports={createBaselines,themePin,themeComparison,verifyThemeHistory};
+module.exports={sceneMismatch,createBaselines,themePin,themeComparison,verifyThemeHistory};

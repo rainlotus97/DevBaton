@@ -65,6 +65,8 @@ function roleSettings(ctx,action='roles.get',args={}){
       reason='项目已配置专用执行器，保留原有绑定。';
     }else if(!profile&&key!=='planner'){
       provider='';model='';reason='项目尚未配置该角色的执行器。';
+    }else if(policy&&profile?.unassigned&&(reset||current[key].binding!=='cli')){
+      provider='';model='';
     }else if(!policy||profile&&!providers.includes(profile.provider)&&current[key].binding!=='cli'){
       provider=profile?.provider||'';model=profile?.model||'';effort='';
       reason=policy?'由项目自定义命令执行。':'项目未启用模型管理，仅可编辑展示信息。';
@@ -78,7 +80,7 @@ function roleSettings(ctx,action='roles.get',args={}){
     const result={name:text.name,description:text.description,provider,model,effort,editable,
       reason:reason||(!writable?'项目只读。':'')};
     const enabled=editable&&extra.has(key)&&text.enabled===true;
-    return {...result,enabled,members:membersFor(text.members||[],enabled,result,key)};
+    return {...result,enabled,...(text.budget!==undefined&&{budget:text.budget}),members:membersFor(text.members||[],enabled,result,key)};
   }
   const roles=Object.fromEntries(keys.map(key=>[key,row(key,false)]));
   const version=revisionFor([scope,saved.version,roles]);
@@ -90,11 +92,12 @@ function roleSettings(ctx,action='roles.get',args={}){
   const models=structuredClone(saved.roles),next={};
   for(const key of keys){
     const prior=roles[key],reset=args.reset===true,patch=reset?{}:args.roles[key]??{};
-    requireThat(allowed(patch,['name','description','provider','model','effort','members','enabled']),'角色字段无效');
+    requireThat(allowed(patch,['name','description','provider','model','effort','members','enabled','budget']),'角色字段无效');
     const change=Object.keys(patch).some(k=>!['name','description'].includes(k));
     requireThat(!change||prior.editable,'此角色的执行方式不可修改');
     if(prior.editable){
       if(reset)models[key]=initial[key];
+      if(!reset&&config.agents?.[profiles[key]]?.unassigned&&patch.provider)models[key].binding='cli';
       for(const k of ['provider','model','effort'])if(present(patch,k))models[key][k]=patch[k];
       requireThat(providers.includes(models[key].provider),'请选择受支持的执行器');
     }
@@ -102,7 +105,11 @@ function roleSettings(ctx,action='roles.get',args={}){
     const name=field(entry.name,20),description=field(entry.description,120,false);
     requireThat(typeof entry.enabled==='boolean'&&(!entry.enabled||extra.has(key)),'当前角色仅可设置备选成员');
     const members=membersFor(entry.members,entry.enabled,{...entry,name,model:field(entry.model,128,false)},key);
-    next[key]={name,description,members,enabled:entry.enabled};
+    if(entry.budget!==undefined){
+      requireThat(extra.has(key)&&Number.isInteger(entry.budget)&&entry.budget>=0&&entry.budget<=6,'请设置 0 至 6 次附加调用预算');
+      requireThat(key!=='review'||!entry.enabled||members.length<=entry.budget,'附加评审名单超出预算');
+    }
+    next[key]={name,description,members,enabled:entry.enabled,...(entry.budget!==undefined&&{budget:entry.budget})};
   }
   const validated=validateRoles(models);
   for(const [key,profile] of Object.entries(profiles)){

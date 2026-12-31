@@ -13,22 +13,7 @@ const {
   verifyStateTransitions
 } = require('./diff-engine');
 
-async function launchBrowser(chromium) {
-  const attempts = [
-    { channel: 'msedge', headless: true },
-    { channel: 'chrome', headless: true },
-    { headless: true }
-  ];
-  let lastErr = null;
-  for (const opts of attempts) {
-    try {
-      return await chromium.launch(opts);
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw new Error(`Failed to launch Chromium/Chrome/Edge via playwright-core: ${lastErr?.message}`);
-}
+const { launchBrowser } = require('./browser');
 
 async function parseSvgAndCaptureGroundTruth(browser, svgXml, sourcePlatform = 'svg', preprocess) {
   // The importer and verifier must agree on validation, geometry, OCR provenance

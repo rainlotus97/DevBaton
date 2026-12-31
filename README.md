@@ -13,7 +13,7 @@ DevBaton is a local workbench for turning a design, bug report, technical change
 
 ## Quick start
 
-Use Node.js 24, npm and Git. Browser verification also needs Chrome, Edge or Playwright Chromium. Run the commands from a local checkout.
+Use Node.js 24, npm and Git. For Web checks and SVG captures, run `npx playwright-core install chromium-headless-shell` after setup. macOS uses the standalone shell to avoid flashing browser icons in the Dock. Run the commands from a local checkout.
 
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git

@@ -19,13 +19,15 @@ function discussion(ctx){
     const current=sessions.get(id);
     return {...current,progress:jobs.get(id)?.progress||[]};
   }
-  function send(id,version,solo,consultants){
+  function send(id,version,solo,consultants,model){
     const current=sessions.get(id);
     requireThat(!jobs.has(id),'会话仍在运行');
-    const panel=solo||!consultants?undefined:team();
+    const lead=team(),panel=solo||!consultants?undefined:lead;
     if(consultants&&!solo)requireThat(panel?.enabled&&Array.isArray(consultants)&&
       revisionFor(consultants)===revisionFor(panel.members),'参与成员已更改，重新打开讨论核对名单后再发送');
-    const turn=sessions.begin(id,{version});
+    const engineProvider=current.engine==='agy'?'agy-cli':current.engine;
+    const roleModel=!current.thread&&current.engine!=='harness'&&lead?.provider===engineProvider?lead.model:undefined;
+    const turn=sessions.begin(id,{version,model,roleModel});
     const controller=new AbortController();
     const job={controller,progress:[],version:version+1};
     jobs.set(id,job);
@@ -59,10 +61,10 @@ function discussion(ctx){
     const {id,version}=args;
     switch(action){
       case 'talk.list':return sessions.list();
-      case 'talk.create':return sessions.create({engine:args.engine});
+      case 'talk.create':return sessions.create({engine:args.engine,model:args.model});
       case 'talk.get':return view(id,args.ifVersion);
       case 'talk.save':return sessions.save(id,{version,draft:args.draft,fileIds:args.fileIds});
-      case 'talk.send':return send(id,version,args.solo===true,args.consultants);
+      case 'talk.send':return send(id,version,args.solo===true,args.consultants,args.model);
       case 'talk.cancel':{
         requireThat(jobs.has(id),'当前进程没有可取消的任务');
         const next=sessions.cancel(id,{version});
@@ -74,6 +76,9 @@ function discussion(ctx){
       case 'provider.get':return provider.get();
       case 'provider.save':return provider.save(args);
       case 'provider.test':return provider.test(args);
+      case 'native.models':
+        requireThat(ctx.access?.canRun===true&&!ctx.preview,'只读模式不读取本机型号');
+        return require('./invocation.cjs').listModels(args.engine,{cwd:repo});
       case 'native.probe':return native.probeNative(args.engine,{cwd:repo});
       default:throw Error('未知会话操作');
     }

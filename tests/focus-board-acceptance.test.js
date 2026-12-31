@@ -3,7 +3,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {launchBrowser}=require('../packages/verifier/playwright-collector');
 const {buildSync}=require('esbuild');
 
-test('delivery opens the pending build directly, independent of historical focus, filters and trace',async t=>{
+test('P14 delivery offers all pending builds independent of historical focus, filters and trace',async t=>{
   const assets=buildSync({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`
     import React from 'react';
     import {createRoot} from 'react-dom/client';
@@ -44,6 +44,11 @@ test('delivery opens the pending build directly, independent of historical focus
   await q('node.B').click();
   await q('filter.running').click();
   await header.click();
+  assert.deepEqual(await p.evaluate(()=>opened),[]);
+  await q('accept.build.past').click();
+  assert.deepEqual(await p.evaluate(()=>opened.splice(0)),[{projectId:'p',runId:'past'}]);
+  await header.click();
+  await q('accept.buildCurrent').click();
   assert.deepEqual(await p.evaluate(()=>opened),[target]);
   await q('factory.all').click();
   const card=q('task.ready');

@@ -30,7 +30,21 @@ type Result={
   decisionId?:string;
   repair?:{count:number;feedback?:string;owner?:string;round?:number;status?:string;reason?:string;canResume?:boolean};
 };
-type Action='open'|'trial'|'archive'|'confirm'|'return'|'resume'|'next';
+type Member={id:string;title:string;version:number;status:string;cases:{id:string;expected:string;status:string}[]};
+type Group={id:string;title:string;platform:string;path:string;canBatch:boolean;members:Member[]};
+type Grouped={verified:boolean;build:string;receipt:string;groups:Group[]};
+const outstanding=(m:Member)=>['待体验','已体验'].includes(m.status);
+function sameBuild(data:Grouped,row:Result){
+  return data.verified&&data.receipt===row.receipt&&data.build===row.build;
+}
+function exclusion(g:Group,m:Member){
+  if(!outstanding(m))return m.status;
+  if(!g.path)return '未指定体验路径，逐项验收';
+  if(!m.cases.length)return '缺少用例，逐项验收';
+  if(m.cases.some(c=>c.status!=='PASS'))return '检查未通过或已失效';
+  return g.canBatch?'':'同组检查不完整，逐项验收';
+}
+type Action='batch'|'open'|'trial'|'archive'|'confirm'|'return'|'resume'|'next';
 
 function pendingTask(result?:Result){
   const p=result?.progress;
@@ -280,6 +294,10 @@ export function EnvironmentAcceptance(props:Props){
 
 function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props){
   const [result,setResult]=useState<Result>();
+  const [data,setData]=useState<Grouped>();
+  const [query,filter]=useState('');
+  const [selection,select]=useState<string[]>([]);
+  const [checked,setChecked]=useState(false);
   const [choice,setChoice]=useState<{id:string;title?:string}|undefined>(taskId?{id:taskId}:undefined);
   const [opened,setOpened]=useState(false);
   const [fromList,markList]=useState(false);
@@ -309,7 +327,18 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
   const nextTask=!archive&&pendingTask(result);
   const reuse=hasExperience(result)&&!trial;
   const canList=immersive&&(fromList||(!archive&&(result?.summary?.total||0)>1));
-  const transfer=action==='confirm'||action==='return'||action==='resume';
+  const groups=result&&data&&sameBuild(data,result)?data.groups:[];
+  const group=groups.find(g=>g.members.some(m=>m.id===result?.taskId));
+  const member=group?.members.find(m=>m.id===result?.taskId);
+  const scene=group?.path?'\n场景 · '+group.title+' · '+group.platform+' · '+group.path+
+    '\n构建 · '+result?.build+' · 用例 '+(member?.cases.map(c=>c.id).join('、').slice(0,300)||result?.taskId):'';
+  const visible=groups.map(g=>({...g,members:g.members.filter(m=>
+    [g.title,m.title,m.id,g.path].join(' ').toLowerCase().includes(query.trim().toLowerCase()))})).filter(g=>g.members.length);
+  const candidates=visible.find(g=>g.id===group?.id)?.members.filter(m=>group&&!exclusion(group,m))||[];
+  const chosen=candidates.filter(m=>selection.includes(m.id));
+  const picking=chosen.length>0;
+  const clear=()=>{select([]);setChecked(false)};
+  const transfer=action==='batch'||action==='confirm'||action==='return'||action==='resume';
   const canExit=!transfer;
   const repairCount=result?.repair?.count??0;
   const archiveCount=result?.archive?1:0;
@@ -321,12 +350,18 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
     close();
   };
 
+  function display(row:Result){setResult(row);syncMember(row)}
+  function syncMember(row:Result){
+    if(row.taskId&&row.version!=null)setData(value=>value&&sameBuild(value,row)?{...value,
+      groups:value.groups.map(g=>({...g,members:g.members.map(m=>m.id===row.taskId?
+        {...m,version:row.version!,status:row.status}:m)}))}:undefined);
+  }
   const request=async(kind:Action,selected?:string|null)=>{
     if(inFlight.current)return;
     const read=kind==='open'||kind==='archive';
     if(!read&&!ready)return;
     if(!runId){setError('当前没有可验收的运行，请先选择一项交付。');return}
-    const target=selected===null?undefined:selected||result?.taskId||choice?.id;
+    let target=selected===null?undefined:selected||result?.taskId||choice?.id;
     const nonce=++active.current;
     inFlight.current=true;
     setAction(kind);
@@ -344,12 +379,51 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
       onTask?.(id);
       setChoice({id,title:row.summary?.title});
       setLastArchived(current.archive?current.taskId:undefined);
-      setOpened(false);write(false);edit('');inspect(false);
+      write(false);edit('');inspect(false);
       guard(row.trial===true);
-      setResult(row);
+      clear();filter('');display(row);
       area.current?.focus({preventScroll:true});
     };
     try{
+      if(kind==='batch'){
+        if(!group||!result||!picking||chosen.length!==selection.length)return;
+        const updated=await studioCall<Grouped>(projectId,'accept.batch',{
+          runId,receipt:result.receipt,groupId:group.id,operation:checked?'confirm':'trial',
+          members:chosen.map(({id,version})=>({id,version}))
+        });
+        if(nonce!==active.current)return;
+        const fresh=updated.groups?.find(g=>g.id===group.id);
+        if(!sameBuild(updated,result)||!fresh||chosen.some(item=>!fresh.members.some(m=>
+          m.id===item.id&&m.version>item.version&&m.status===(checked?'已归档':'已体验'))))
+          throw Error('批量回执已变化，请重新核对构建。');
+        setData(updated);
+        const revised=fresh.members.find(m=>m.id===result.taskId);
+        if(!checked){
+          setChecked(true);guard(true);
+          if(revised&&selection.includes(revised.id))setResult({...result,version:revised.version,trial:true,status:revised.status});
+          return;
+        }
+        clear();filter('');
+        // Confirmations have committed. A failed follow-up read must never replay them.
+        const members=updated.groups.flatMap(g=>g.members);
+        const next=members.find(outstanding);
+        setLastArchived(chosen.length+' 项');
+        try{
+          if(next){await advance(result,next.id);if(nonce===active.current)setLastArchived(chosen.length+' 项')}
+          else{
+            const final=await studioCall<Result>(projectId,'accept.open',{runId,taskId:chosen[0].id});
+            if(nonce!==active.current)return;
+            if(!sameBuild(updated,final)||final.taskId!==chosen[0].id||!final.archive)throw Error();
+            onTask?.(final.taskId);display(final);inspect(true);
+          }
+        }catch{
+          if(nonce!==active.current)return;
+          if(revised&&selection.includes(revised.id))setResult({...result,status:'已归档',version:revised.version,
+            progress:{total:members.length,remaining:members.filter(outstanding).length,nextTaskId:next?.id,experienced:true}});
+          setError('所选任务已归档。请重新读取进度。');
+        }
+        return;
+      }
       if(kind==='next'){
         if(result&&nextTask)await advance(result,nextTask);
         return;
@@ -362,12 +436,33 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
         if(nonce===active.current)setResult({...result,repair});
         return;
       }
-      const next=await studioCall<Result>(projectId,'accept.'+kind,{
+      let next=await studioCall<Result>(projectId,'accept.'+kind,{
         runId,taskId:target,...(kind!=='open'?{receipt:result?.receipt||receipt,version:result?.version}:{}),
-        ...(kind==='return'?{note:note.trim()}:{})
+        ...(kind==='return'?{note:note.trim()+scene}:{})
       });
       if(nonce!==active.current)return;
       if(next.error)throw Error(next.error);
+      if(kind==='open'&&selected===undefined&&taskId&&next.verified&&(next.progress?.total||0)>1){
+        const directory=await studioCall<Grouped>(projectId,'accept.groups',{runId}).catch(()=>undefined);
+        if(nonce!==active.current)return;
+        if(directory?.groups?.some(g=>!!g.path)&&sameBuild(directory,next))setData(directory);
+      }
+      if(kind==='open'&&next.tasks?.length&&selected!==null){
+        const directory=await studioCall<Grouped>(projectId,'accept.groups',{runId}).catch(()=>undefined);
+        if(nonce!==active.current)return;
+        if(directory?.verified&&directory.groups?.length&&directory.build===next.build){
+          const pending=directory.groups.flatMap(g=>g.members).filter(outstanding);
+          let resume='';
+          try{resume=sessionStorage.getItem('accept.'+directory.receipt)||''}catch{}
+          target=(pending.find(m=>m.id===resume)||pending.find(m=>m.id===next.suggestedTask)||pending[0])?.id;
+          if(target){
+            const detail=await studioCall<Result>(projectId,'accept.open',{runId,taskId:target});
+            if(nonce!==active.current)return;
+            if(!sameBuild(directory,detail)||detail.taskId!==target||detail.runId!==runId)throw Error('版本冲突');
+            next=detail;setData(directory);markList(true);
+          }
+        }
+      }
       if(kind==='archive'&&next.archive&&(result?.receipt||receipt)&&next.receipt!==(result?.receipt||receipt))throw Error('版本冲突');
       if((next.runId&&next.runId!==runId)||(target&&next.taskId&&target!==next.taskId)||
         (!read&&next.verified&&(next.receipt!==result?.receipt||String(next.build)!==String(result?.build)))||
@@ -384,10 +479,15 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
       const updated=next.verified&&sameTask&&kind!=='open'?{...next,url:result?.url,
         summary:result?.summary,presentation:result?.presentation,desktopPlatform:result?.desktopPlatform,
         trialHint:result?.trialHint,progress:next.progress||(kind==='archive'?result?.progress:undefined)}:next;
-      if(read){setOpened(false);setLastArchived(undefined)}
+      if(read){
+        clear();setLastArchived(undefined);
+        if(next.receipt!==result?.receipt)setOpened(false);
+        if(next.taskId&&next.verified){setChoice({id:next.taskId,title:next.summary?.title});onTask?.(next.taskId)}
+      }
       const following=pendingTask(updated);
       if(kind==='confirm'&&sameTask&&updated.verified&&updated.archive&&following){
         try{
+          syncMember(updated);
           await advance(updated,following);
           return;
         }catch{
@@ -395,7 +495,7 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
           setError('本项已归档。暂时无法进入下一项，请重试或返回任务列表。');
         }
       }
-      setResult(updated);
+      display(updated);
       if(kind!=='trial'){
         write(false);edit('');
         inspect(!!next.archive||kind==='archive');
@@ -403,7 +503,7 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
     }catch(err){
       if(nonce!==active.current)return;
       const message=err instanceof Error?err.message:'暂时无法读取验收环境';
-      if(read)setResult(undefined);
+      if(read&&!group)setResult(undefined);
       setError(message);
       if(/决定冲突|版本冲突/.test(message))write(false);
     }finally{
@@ -468,7 +568,12 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
     return ()=>window.clearTimeout(timer);
   },[guarded,result?.taskId]);
   useEffect(()=>{
-    if(external||reuse||!link||!eligible||trial||action||writing)return;
+    if(!group||!result?.taskId)return;
+    area.current?.querySelector('.ea-member[aria-current=true]')?.scrollIntoView({block:'nearest'});
+    if(eligible)try{sessionStorage.setItem('accept.'+result.receipt,result.taskId)}catch{}
+  },[group?.id,result?.taskId,eligible]);
+  useEffect(()=>{
+    if(picking||external||reuse||!link||!eligible||trial||action||writing)return;
     const receive=(event:MessageEvent)=>{
       if(event.origin!==link.origin||event.source!==frame.current?.contentWindow||
         event.data?.type!=='devbaton:trial'||event.data.receipt!==result?.receipt)return;
@@ -476,14 +581,16 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
     };
     window.addEventListener('message',receive);
     return ()=>window.removeEventListener('message',receive);
-  },[link?.origin,eligible,trial,action,writing,result,external,reuse]);
+  },[link?.origin,eligible,trial,action,writing,result,external,reuse,picking]);
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{
       if(e.isComposing||e.defaultPrevented||e.key!=='Escape')return;
       e.preventDefault();
-      if(writing)write(false);
+      if(transfer)return;
+      if(picking)clear();
+      else if(writing)write(false);
       else if(immersive&&evidence&&!decided)inspect(false);
-      else if(canList)showTasks();
+      else if(canList&&!group)showTasks();
       else dismiss();
     };
     window.addEventListener('keydown',key);
@@ -496,7 +603,7 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
       busy={!!action||(!result&&!error)} close={dismiss} refresh={()=>void request(archive?'archive':'open')}
       choose={task=>{markList(true);onTask?.(task.id);setChoice(task);void request(archive?'archive':'open',task.id)}}/>:<>
     <div className="ea-heading">
-      {canList&&<button type="button" className="ea-picker-back" data-testid="accept.tasks" onClick={showTasks} disabled={!!action||writing}><Glyph name="left"/>任务列表</button>}
+      {canList&&!group&&<button type="button" className="ea-picker-back" data-testid="accept.tasks" onClick={showTasks} disabled={!!action||writing}><Glyph name="left"/>任务列表</button>}
       <div className="ea-context">
         <div><small>最终验收　/　{projectId}{result?.taskId&&'　/　'+result.taskId}</small><h2 title={title}>{title}</h2></div>
       </div>
@@ -513,7 +620,33 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
       <button type="button" className="ea-icon" data-testid="accept.exit" aria-label="退出验收" onClick={dismiss} disabled={!canExit}><Glyph name="exit"/></button>
     </div>
     {result?.previous&&<div className="ea-feedback"><b>上轮反馈</b><span data-testid="accept.previous" title={result.previous}>{result.previous}</span></div>}
-    <div className="ea-body" key={result?.taskId}>
+    <div className="ea-stage">
+    {group&&<aside className="ea-groups" aria-label="按功能验收">
+      <label className="ea-search"><Glyph name="search"/><input data-testid="accept.taskFilter" aria-label="搜索功能或任务"
+        placeholder="搜索功能或任务" disabled={!!action||writing} value={query} onChange={e=>{filter(e.target.value);clear()}}/></label>
+      <div className="ea-directory">
+        {visible.map(g=><section key={g.id}>
+          <div className="ea-unit"><strong title={g.title}>{g.title}</strong><small>{g.members.filter(m=>m.status==='已归档').length} / {g.members.length}</small></div>
+          {g.id===group.id&&g.path&&<small title={g.path}>{g.platform} · {g.path}</small>}
+          {g.id===group.id&&g.canBatch&&<button type="button" data-testid="accept.selectEligible" disabled={!!action||writing||!candidates.length}
+            onClick={()=>{setChecked(false);select(candidates.map(m=>m.id))}}>选中本组可验项 · {candidates.length}</button>}
+          {g.members.map(m=>{
+            const blocked=exclusion(g,m);
+            const selected=selection.includes(m.id);
+            return <div key={m.id} className="ea-member" aria-current={m.id===result?.taskId}>
+              <button type="button" role="checkbox" aria-label={'勾选 '+m.title} aria-checked={selected}
+                title={blocked||(g.id!==group.id?'先打开该功能':'加入本次验收')} disabled={!!blocked||!!action||writing||g.id!==group.id}
+                onClick={()=>{setChecked(false);select(selected?selection.filter(id=>id!==m.id):[...selection,m.id])}}>
+                {selected&&<Glyph name="tick"/>}</button>
+              <button type="button" title={m.title} disabled={!!action||writing||m.status==='反馈待同步'}
+                onClick={()=>void request('open',m.id)}><span>{m.title}</span><small>{m.id} · {blocked||m.status}</small></button>
+            </div>;
+          })}
+        </section>)}
+        {!visible.length&&<p>没有匹配的任务</p>}
+      </div>
+    </aside>}
+    <div className="ea-body">
       {decided&&result?.archive?<EvidencePane result={result}/>:result?.status==='已打回'?<div className="ea-message">
         <Glyph name="back"/><h3>已打回原任务</h3>
         <p data-testid="repair.feedback">{result.repair?.feedback}</p>
@@ -535,7 +668,8 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
         {writing&&<div className="ea-form">
           <h3>打回修改</h3>
           <p>反馈将回到原任务。已合入的提交会保留，修复将在下一轮继续。</p>
-          <textarea data-testid="return.note" autoFocus rows={6} maxLength={8192} value={note} aria-label="返修反馈" placeholder="遇到了什么问题？期望看到什么结果？" disabled={transfer} onChange={e=>edit(e.target.value)}/>
+          {scene&&<p>{scene}</p>}
+          <textarea data-testid="return.note" autoFocus rows={6} maxLength={8192-scene.length} value={note} aria-label="返修反馈" placeholder="遇到了什么问题？期望看到什么结果？" disabled={transfer} onChange={e=>edit(e.target.value)}/>
           <div><button type="button" disabled={transfer} onClick={()=>write(false)}>取消</button>
             <button type="button" data-testid="return.submit" className="ea-primary" disabled={!note.trim()||!!action} onClick={()=>request('return')}>提交反馈</button></div>
         </div>}
@@ -544,7 +678,17 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
         {!action&&<p>{conflict?'该构建已有更新。请重新读取最新状态。':error||'没有匹配的已验证构建。本次没有提交决定。'}</p>}
       </div>}
     </div>
-    <div className="ea-actions" key={'actions-'+result?.taskId}>
+    </div>
+    {picking?<div className="ea-actions" role="group" aria-label="批量验收">
+      <strong data-testid="accept.selection" role="status">已选 {chosen.length} 项</strong>
+      <small>仅归档所选任务，其他任务保持原状</small>
+      {error&&<span className="ea-error" role="alert">{error}</span>}
+      <span className="ea-space"/>
+      <button type="button" disabled={!!action} onClick={()=>{clear();setError('')}}>取消选择</button>
+      <button type="button" className="ea-primary" data-testid={checked?'accept.batchConfirm':'accept.batchTrial'}
+        disabled={!!action||guarded} onClick={event=>{if(event.detail<2)void request('batch')}}>
+        {action?'正在核对…':checked?'确认归档 '+chosen.length+' 项':'核对同组体验'}</button>
+    </div>:<div className="ea-actions" key={'actions-'+result?.taskId}>
       <span className="ea-status" role="status" data-ready={trial||!!result?.archive}>
         <i/><span data-testid="accept.status">{eligible?<span data-testid="trial.state">{status}</span>:status}</span>
       </span>
@@ -568,7 +712,7 @@ function Acceptance({onTask,projectId,runId,taskId,close,archive,receipt}:Props)
             {action==='trial'?'核对中…':reuse?'核对已有体验':external?'核对体验记录':'我已体验'}</button>}
           <button type="button" className="ea-primary" data-testid="accept.confirm" disabled={!trial||!!action||guarded} onClick={e=>{if(e.detail<2)void request('confirm')}}><Glyph name="tick"/>确认归档</button>
         </>}
-    </div>
+    </div>}
     </>}
   </div>,document.body);
 }

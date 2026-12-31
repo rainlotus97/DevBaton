@@ -693,8 +693,11 @@ test('a reused intermediate contribution still waits for its upstream repair',()
 
 test('local-only handoff skips remote preflight and only recovers a matching independent receipt',async t=>{
   const s=await scenario(t,{profile:'delivery',target:'main',
+    // Freeze an interaction-only fixture. The demo JSON has unknown impact
+    // and cannot qualify for an auto-merge run without a visual baseline.
+    verification:{paths:{'settings/save.js':'interaction'}},
     github:{repository:'example/app',target:'main',autoMerge:true},
-    stages:{requirements:'req',implement:'impl',review:'review',test:'test',publish:'pub'}});
+    stages:{requirements:'req',implement:'impl',review:'review',test:'test',publish:'pub'}},undefined,undefined,draft=>{draft.tasks[0].paths=['settings/save.js']});
   const read=()=>JSON.parse(s.db.prepare('SELECT data FROM runs WHERE id=?').get(s.runId).data);
   const save=state=>s.db.prepare('UPDATE runs SET data=? WHERE id=?').run(JSON.stringify(state),s.runId);
   save({...read(),legacyLocalOnly:true,sessionMode:false});

@@ -1,4 +1,5 @@
 import React,{useState} from 'react';
+import '../styles/visual-proof.css';
 import type {BriefDetail,CheckEvidence,DraftDoc,RunDetail,TaskRecord} from '../types';
 import {holdText,type FactoryItem} from '../lib/factory';
 import {bi,formatDate,labelUnitState} from '../lib/i18n';
@@ -155,8 +156,33 @@ function Planning({data}:{data:RecordData}){
   </>;
 }
 
-export function FactoryTrace({card,data,retry,panels,children}:{
-  card:Item;data?:RecordData;retry:()=>void;panels?:React.ReactNode[];children?:React.ReactNode
+function CaptureActions({run,recapture}:{run:RunDetail;recapture?:()=>Promise<void>}){
+  const [pending,setPending]=useState(false);
+  const [detail,setDetail]=useState('');
+  const visual=currentChecks(run)?.visual;
+  if(visual?.status==='NOT_APPLICABLE')return <section className="vp-proof" data-testid="visual.skipped">
+    <strong>{bi('无需比图','Visual comparison not required')}</strong>
+    <p>{visual.reason||bi('本次改动不影响外观','No appearance changes')}</p>
+    <div className="vp-info">{bi('适用检查','Applicable checks')} · {(run.requiredChecks||[]).join(' · ')}</div>
+  </section>;
+  const mismatch=run.evidence?.some(e=>e.candidateSha===run.candidateSha&&
+    (!e.revision||e.revision===run.revision)&&e.status==='REVIEW'&&e.visualDiff);
+  if(!mismatch)return null;
+  async function replay(){
+    setPending(true);setDetail('');
+    try{await recapture?.();setDetail(bi('已提交重采','Recapture queued'))}
+    catch{setDetail(bi('无法重采，请刷新核对提交与权限','Refresh and check revision and permissions'))}
+    finally{setPending(false)}
+  }
+  return <section className="vp-proof">
+    {recapture?<><p>{bi('重新执行当前提交的检查和评审。上一轮验收将移入历史。','Rerun checks and review on this commit. Previous acceptance moves to history.')}</p>
+      <footer><button type="button" disabled={pending} onClick={()=>void replay()}>{bi('重采并复验','Recapture and retest')}</button>
+      <span role="status">{detail}</span></footer></>:<p>{bi('当前运行不支持重采，请核对权限和运行状态。','Check permissions and run status before recapturing.')}</p>}
+  </section>;
+}
+
+export function FactoryTrace({card,data,retry,panels,children,recapture}:{
+  card:Item;data?:RecordData;retry:()=>void;recapture?:()=>Promise<void>;panels?:React.ReactNode[];children?:React.ReactNode
 }){
   const [tab,switchTo]=useState(0);
   const run=data?.run;
@@ -190,6 +216,7 @@ export function FactoryTrace({card,data,retry,panels,children}:{
         </button>)}
       </div>}
       <div className="ft-content" key={tab}>
+        {run&&tab===2&&<CaptureActions run={run} recapture={recapture}/>}
         {run?(tab===0?<><Execution run={run} unit={card.unitId}/>{children}</>:panels?.[tab-1]):<Planning data={data}/>}
       </div>
     </>}

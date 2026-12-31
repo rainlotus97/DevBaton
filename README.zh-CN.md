@@ -13,7 +13,7 @@ DevBaton 是一个本地工作台。你可以从一张设计稿、一个 Bug、�
 
 ## 快速开始
 
-准备 Node.js 24、npm 和 Git。要跑浏览器验证，还需要 Chrome、Edge 或 Playwright Chromium。在本地执行以下命令。
+准备 Node.js 24、npm 和 Git。需要跑 Web 验收或 SVG 截图时，完成安装后执行 `npx playwright-core install chromium-headless-shell`。macOS 默认只用独立无头内核，避免 Dock 反复闪现浏览器图标。在本地执行以下命令。
 
 ```sh
 git clone https://github.com/rainlotus97/DevBaton.git

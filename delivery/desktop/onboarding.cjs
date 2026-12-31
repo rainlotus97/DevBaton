@@ -4,13 +4,13 @@ const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const {requireThat}=require('../protocol.cjs');
 
-function connectCodex(install=true, env=process.env, run){
+function connectCodex(install=false, env=process.env, run){
   const setup=require('./setup.cjs');
   const dir=path.join(env.CODEX_HOME||path.join(os.homedir(),'.codex'),'skills');
   let mcp='registered';
   try { setup.registration('codex',install,run||((args)=>setup.cli('codex',args,env))); }
   catch(e){mcp=e.code==='ENOENT'?'missing':e.message.startsWith('未注册 DevBaton')?'available':'unconfirmed';}
-  const result=install ? require('./install-skills.cjs').installSkills(dir) : null;
+  const result=install&&mcp!=='missing' ? require('./install-skills.cjs').installSkills(dir) : null;
   const names=fs.readdirSync(path.resolve(__dirname,'../../skills')).filter(n=>/^devbaton-[a-z]+$/.test(n));
   const installed=names.filter(n=>fs.existsSync(path.join(dir,n,'SKILL.md'))).length;
   return {mcp,installed,total:names.length,preserved:result?.preserved.length||0};
@@ -19,7 +19,10 @@ function connectCodex(install=true, env=process.env, run){
 // Only the local page can request fixed setup actions. No arbitrary
 // executable, home, path, credentials or extra arguments from the browser.
 async function onboarding(registry,input){
-  requireThat(!registry.previewProject && input && ['inspect','connect','github','githubPush'].includes(input.action),'接入操作不可用');
+  requireThat(!registry.previewProject && input && ['inspect','runners','connect','github','githubPush'].includes(input.action),'接入操作不可用');
+  if(input.action==='runners'){
+    return require('../studio/native.cjs').discoverRunners({cwd:os.homedir()});
+  }
   if(input.action==='github'||input.action==='githubPush'){
     const project=await registry.resolve(input.projectId);
     requireThat(project.setupGithub && input.binding && project.info.workspaceKey===input.binding,'项目已变化，请刷新后配置');

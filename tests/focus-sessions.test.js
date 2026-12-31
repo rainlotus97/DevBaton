@@ -136,3 +136,29 @@ test('C08 重新关联时立即拦截失效、越界的曾授权文件，不泄�
   fs.writeFileSync(file,'原始');
   assert.equal(reuse().files.length,1);
 });
+
+test('C07-1/2 重启后十轮提出变更可追溯，未决冲突、跨项目及过期资料阻断派发',t=>{
+  let {db,s,open,repo}=setup(t);
+  const source=path.join(repo,'初稿.txt');
+  fs.writeFileSync(source,'图纸');
+  s=db.attach(s.id,{version:s.version,path:'初稿.txt'});
+  function turn(text){
+    s=db.save(s.id,{version:s.version,draft:text});
+    const next=db.begin(s.id,{version:s.version});
+    assert.equal(next.text,text);
+    s=db.finish(s.id,{turnId:next.turnId,text:'建议'+next.round,thread:'stay'});
+  }
+  turn('资料仅限本机');turn('使用旧版');turn('冲突：是否联网');turn('增加指引');
+  turn('替换第2轮：统一新版');
+  db.close();db=open();
+  assert.deepEqual(db.scope(s.id).pending,[3]);
+  assert.throws(()=>db.prepare(s.id,s.version),/未决冲突/);
+  turn('解决冲突第3轮：不联网');turn('添加标志');turn('撤回第7轮');turn('确认：使用默认名称');turn('验收：无滚动条');
+  const input=db.prepare(s.id,s.version);
+  assert.deepEqual(input,db.prepare(s.id,s.version));
+  assert.match(input.note,/资料仅限本机[\s\S]*第 5 轮 统一新版[\s\S]*第 10 轮 验收[\s\S]*初稿.txt/);
+  assert.doesNotMatch(input.note,/使用旧版|添加标志|建议2/);
+  assert.throws(()=>open('B').prepare(s.id,s.version),/会话/);
+  fs.writeFileSync(source,'已修改');
+  assert.throws(()=>db.prepare(s.id,s.version),/变更/);
+});

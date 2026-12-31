@@ -7,7 +7,7 @@ import {FactoryTrace,CaseResults} from './FactoryTrace';
 import { demoActors, demoScenario } from '../lib/factoryDemo';
 import { verifiedEvidence } from './StageDetails';
 import { CaptureViewer, type Capture, type CaptureKey } from './CaptureViewer';
-import { useAsset, type VisualDiffCardProps } from './VisualDiffCard';
+import { VisualProof, incomparable, useAsset, type VisualDiffCardProps } from './VisualDiffCard';
 
 type Connection = { preview?:boolean; ticket?:(id:string)=>Promise<TaskRecord>; projectId:string; wf:WorkflowClient; info?:ProjectInfo|null };
 type Content = { ticket?:TaskRecord; run?:RunDetail; brief?:BriefDetail; draft?:DraftDoc; error?:boolean };
@@ -75,7 +75,7 @@ function ImagePair({image,read,caseId,repair}:{
   const ref=repair?.frame || refs?.aligned || refs?.truth;
   const truth=useAsset(show?ref:undefined,read);
   const actual=useAsset(show?refs?.actual:undefined,read);
-  const heat=useAsset(show?refs?.diff:undefined,read);
+  const heat=useAsset(show&&!incomparable(image)?refs?.diff:undefined,read);
   const left=truth?.src || image.truthDataUrl;
   const right=actual?.src || image.actualDataUrl;
   if(!ref && !refs?.actual && !left && !right) return null;
@@ -90,7 +90,7 @@ function ImagePair({image,read,caseId,repair}:{
   const items:Capture[]=[
     {key:'truth',label:captions[0],src:left},
     {key:'actual',label:captions[1],src:right},
-    {key:'diff',label:bi('热力图','Heatmap'),src:heat?.src || image.diffDataUrl}
+    {key:'diff',label:bi('热力图','Heatmap'),src:incomparable(image)?undefined:heat?.src || image.diffDataUrl}
   ];
   const pair=(expanded:boolean)=>items.map(({key,src,label},i)=>src && <button type="button" key={key}
       data-testid={'capture.'+(expanded?'open.':'thumbnail.')+key}
@@ -248,8 +248,10 @@ function liveScreens(run:RunDetail,source:Connection,trace?:{unitId?:string}): S
       {images.map(e=>{
         // Built-in comparisons and external verifiers put captures in different fields.
         const image={...e.visualDiff,images:e.visualDiff?.images||e.images};
+        const invalid=incomparable(image);
         return <React.Fragment key={e.check}>
-          <Lines items={[e.check+' · '+e.status+(image.diffPercent!=null?' · Δ '+image.diffPercent+'%':'')]}/>
+          <VisualProof value={image} candidate={run.candidateSha}/>
+          <Lines items={[e.check+' · '+(invalid?bi('不可比','Incomparable'):e.status)+(!invalid&&image.diffPercent!=null?' · Δ '+image.diffPercent+'%':'')]}/>
           {(image.theme||image.maxDiffPercent!=null) && <small>{[image.theme==='dark'?bi('深色','Dark'):image.theme==='light'?bi('浅色','Light'):'',
             image.maxDiffPercent!=null?bi('阈值 ','Limit ')+image.maxDiffPercent+'%':''].filter(Boolean).join(' · ')}</small>}
           <ImagePair image={image} read={read} key={image.images?.actual?.sha256 || image.actualSha}/>
@@ -486,7 +488,12 @@ export function FactoryMonitors({card,source,color,labels,trace,children}:{
         {i===2&&run&&!run.simulation&&<ReviewPrompt run={run} projectId={source.projectId}/>}
       </section>);
     return <FactoryTrace key={JSON.stringify([card.key,card.id,card.run?.round,card.run?.candidateSha])}
-      card={card} data={data} retry={retry} panels={panels}>{children}</FactoryTrace>;
+      card={card} data={data} retry={retry} panels={panels}
+      recapture={!source.preview&&run?.canRetest&&!run.simulation&&run.candidateSha?async()=>{
+        await source.wf.invoke(source.projectId,'retest_candidate',{runId:run.id,candidateSha:run.candidateSha,
+          ...(run.phase==='awaiting_acceptance'&&{acceptanceKey:run.acceptance?.acceptanceKey})});
+        retry();
+      }:undefined}>{children}</FactoryTrace>;
   }
   const demo=card && !source && demoScenario(card).component!=='Brief';
   const simulated=demo && (card.lane==='attention'||card.lane==='end'||card.role===3);

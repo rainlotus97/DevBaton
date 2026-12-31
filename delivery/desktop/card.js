@@ -1,6 +1,8 @@
 import {mountWorkspace} from '../../web/src/index.tsx';
 import {App,applyDocumentTheme,applyHostStyleVariables} from '@modelcontextprotocol/ext-apps';
 import '../../extensions/svg-inbox/select.js';
+import {showProjectSetup} from '../../web/src/components/ProjectSetup.tsx';
+import {startDevice} from './onboarding.js';
 import {enableBindings} from './bindings.js';
 import {workbench} from './workbench.js';
 import {kinds,taskRecords,taskHandoff} from './task-records.js';
@@ -253,6 +255,9 @@ function selectProject(projectId,collection){
   if(standalone){
     resolveBoard(projects.find(p=>p.id===projectId));
     recentProject=projectId;
+    if(projects.some(p=>p.id===projectId&&p.online&&!p.example&&!p.preview)){
+      try{localStorage.setItem('devbaton.lastProject',projectId)}catch{}
+    }
     $('welcome').hidden=true;
     if(view==='home'||deliveryView()||!projects.find(p=>p.id===projectId)?.online){
       $('board').hidden=true;
@@ -425,10 +430,11 @@ function setup(data){
   const options=fillProjects();
   const online=options.filter(o=>!o.disabled);
   if(standalone){
+    if(recentProject===undefined)startDevice({$,initial,projects});
     const desired=requested||recentProject||projects.find(p=>p.preview&&p.defaultPreview)?.id;
     const candidates=projects.filter(p=>!p.example&&boardProject(p));
     const last=(()=>{try{return localStorage.getItem('devbaton.lastProject')}catch{return null}})();
-    const auto=candidates.length===1?candidates[0]:candidates.find(p=>p.id===last);
+    const auto=projects.find(p=>p.id===last&&p.online&&!p.example)||(candidates.length===1?candidates[0]:null);
     const choice=projects.find(p=>p.id===desired)||(!desired&&initial.get('view')!=='projects'?auto:null);
     selectProject(choice?.id||'',requested&&requested===choice?.id?initial.get('collection')||'':undefined);
     return;
@@ -1057,6 +1063,17 @@ async function init(){
   if(standalone){
     document.body.classList.add('full');
     $('workspaceNav').hidden=false;
+    const local=!document.body.hasAttribute('data-standalone-preview');
+    if(local&&initial.get('view')==='project-setup'){
+      document.body.classList.remove('full');
+      showProjectSetup($('deviceWelcome'));
+      delete document.documentElement.dataset.starting;
+      return;
+    }
+    if(local){
+      const add=()=>location.assign('/?view=project-setup');
+      $('newProjectEntry').onclick=$('createLocal').onclick=add;
+    }
     enableBindings($,element,initial,mac);
   }
   if(!standalone)delete document.documentElement.dataset.starting;

@@ -86,6 +86,8 @@ async function stable(inspect, capture, signal) {
     const snapshot = await inspect();
     if (snapshot.error) { previous = { snapshot }; continue; }
     const raw = await capture();
+    const after = await inspect();
+    if (JSON.stringify(after) !== JSON.stringify(snapshot)) { previous = { snapshot:after }; continue; }
     const image = decodePng(raw), box = snapshot.box;
     if (box.width <= 0 || box.height <= 0 || box.x < 0 || box.y < 0 ||
         box.x + box.width > image.width || box.y + box.height > image.height) {
@@ -101,14 +103,16 @@ async function stable(inspect, capture, signal) {
 }
 
 async function captureWeb({ spec, context, ir, design }) {
-  const { launchBrowser } = require('../../packages/verifier/playwright-collector.js');
-  const browser = await launchBrowser(require('playwright-core').chromium);
-  const stop = () => browser.close().catch(() => {});
+  const { createBrowserSession } = require('../../packages/verifier/browser');
+  const session = context.browserSession ?? createBrowserSession();
+  const browser = await session.get();
+  const stop = () => session.close().catch(() => {});
+  let page;
   context.signal?.addEventListener('abort', stop, { once: true });
   try {
     const [width, height] = spec.layout?.viewport || design;
     requireThat(width * height * (spec.dpr ?? 1) ** 2 <= 16777216, 'Visual viewport exceeds 16 megapixels');
-    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: spec.dpr ?? 1,
+    page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: spec.dpr ?? 1,
       serviceWorkers: 'block', reducedMotion: 'reduce', colorScheme: spec.theme ?? 'light', locale: spec.locale ?? 'zh-CN' });
     page.setDefaultTimeout(10000);
     // Fulfil local resources from the candidate only. No live network or file:// access.
@@ -148,7 +152,8 @@ async function captureWeb({ spec, context, ir, design }) {
       () => page.screenshot({ type: 'png', animations: 'disabled', caret: 'hide' }), context.signal);
   } finally {
     context.signal?.removeEventListener('abort', stop);
-    await stop();
+    if (context.browserSession) await page?.close();
+    else await session.close();
   }
 }
 
@@ -209,7 +214,10 @@ async function captureVisual(options) {
     const { width, height } = decodePng(truth);
     const design = spec.layout?.designSize || [width, height];
     const acquire = device ? captureArkUI : captureWeb;
-    const frame = await acquire({ ...options, ir, design });
+    let frame = await acquire({ ...options, ir, design });
+    if (!device && !frame.error && frame.snapshot?.stateName !== (spec.state ?? 'default')) {
+      frame = await acquire({ ...options, ir, design });
+    }
     const original = frame.raw && artifacts.put('image/png', frame.raw);
     if (frame.error) {
       const snapshot = artifacts.put('visual/snapshot', frame.snapshot);

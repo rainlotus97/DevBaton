@@ -30,7 +30,7 @@ function html(){
     const selectCss=fs.readFileSync(path.resolve(__dirname,'../extensions/svg-inbox/select.css'),'utf8');
     const deskCss=fs.readFileSync(path.join(__dirname,'desktop/workbench.css'),'utf8');
     const tokenCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/tokens.css'),'utf8');
-    const compCss=['components','factory','capture','flow-picker','studio','discussion','acceptance','studio-task'].map(name=>
+    const compCss=['components','factory','capture','flow-picker','studio','discussion','acceptance','studio-task','device-welcome','project-setup'].map(name=>
       fs.readFileSync(path.resolve(__dirname,'../web/src/styles/'+name+'.css'),'utf8')).join('\n');
     bundled=fs.readFileSync(path.join(__dirname,'desktop/card.html'),'utf8')
       .replace('</style>',()=>selectCss+'\n'+deskCss+'\n'+tokenCss+'\n'+compCss+'\n</style>').replace('/*CARD*/',()=>js.replace(/<\/script/gi,'<\\/script'));
@@ -232,6 +232,10 @@ function bridge(registry,port=address.port){
       }
       if(route==='/inbox/projects'&&req.method==='GET')return send(res,200,{projects:await registry.list()});
       if(req.method==='POST'&&req.headers['content-type']?.startsWith('application/json')){
+        if(own&&route==='/setup-handoff'){
+          if(origin!=='http://'+host||registry.previewProject)return send(res,403,{error:'请从本地工作台操作'});
+          return send(res,200,await require('./desktop/setup-handoff.cjs').setupHandoff(registry,await body(req)));
+        }
         if(own&&route==='/onboarding'){
           if(origin!=='http://'+host||registry.previewProject)return send(res,403,{error:'请从本地工作台操作'});
           return send(res,200,await require('./desktop/onboarding.cjs').onboarding(registry,await body(req)));

@@ -170,6 +170,19 @@ function github(settings, branch, request, signal, config) {
   return { lookup, create, call, account:()=>requestApi('/user') };
 }
 
+// Strictly read the published object, including both repository identities.
+// No fallback to branch lookup or PR creation after a lost merge response.
+async function readPublished(config,run,signal){
+  const settings={...config.github,...config.release};
+  const provider=settings.provider||'github';
+  const {number,branch}=run.pr||{};
+  check(Number.isSafeInteger(number)&&number>0&&settings.repository===run.repository&&settings.target===run.target&&
+    branch===publicationBranch(run.id,run.decision,config),'PR_CHANGED','发布记录与目标不符');
+  if(provider==='github')return github(settings,branch,run,signal,config).call('/pulls/'+number);
+  check(provider==='gitea','UNSUPPORTED_FORGE','当前平台不可同步');
+  return (await createForgeClient(provider,settings,branch,run,signal).getState(number)).raw;
+}
+
 function verifyDraft(pr, request, branch, prMode = 'draft_pr') {
   const { repository } = request.decision;
   const base = typeof pr?.base === 'string' ? pr.base : pr?.base?.ref;
@@ -197,7 +210,7 @@ function publicationBranch(runId, decision, config) {
 
 function gitHubPublisher(config) {
   const pending = new Map();
-  async function publish(raw, { signal }) {
+  async function publish(raw, { signal, checkpoint }) {
     signal.throwIfAborted();
     const request = executionRequest(raw, true);
     const branch = publicationBranch(request.runId, request.decision, config);
@@ -262,7 +275,10 @@ function gitHubPublisher(config) {
         check(!sha || sha === candidateSha, 'BRANCH_CHANGED', '远端已有其他提交，已停止推送并保留原分支', 'REVIEW');
         return sha;
       }
+      const note=(stage,number)=>checkpoint?.(stage,{url,branch,candidateSha,number});
+      await note('inspecting');
       const existing = await inspect();
+      if(existing)await note('pushed');
       if(policy.prMode==='push'){
         if(!existing)await runGit('push','--no-follow-tags','--force-with-lease='+headRef+':',url,candidateSha+':'+headRef);
         check(await inspect()===candidateSha,'BRANCH_CHANGED','未找到已推送分支');
@@ -281,16 +297,20 @@ function gitHubPublisher(config) {
         } else {
           if (!existing) {
             stage = 'PUSH';
+            await note('pushing');
             // An empty lease allows creating a ref only. Never replace an observed remote SHA.
             await runGit('push', '--no-follow-tags', '--force-with-lease=' + headRef + ':', url, candidateSha + ':' + headRef);
           }
           check(await inspect() === candidateSha, 'BRANCH_DELETED', '推送后未找到候选分支', 'REVIEW');
+          await note('pushed');
         }
         stage = 'PR_CREATE';
+        await note('creating');
         pr = await hub.create(body);
       }
       // Preserve edits to a pre-existing PR, including reviewer notes in its body.
       verifyDraft(pr, request, branch, policy.prMode);
+      await note('published',pr.number);
       return { status: 'PASS', candidateSha, url: pr.html_url, number: pr.number, branch };
     } catch (error) {
       signal.throwIfAborted();
@@ -572,6 +592,17 @@ async function mergePullRequest(config, run, approval, signal = AbortSignal.time
   requireMergeChecks(config, run, artifacts);
   const forge = createForgeClient(policy.provider, settings, branch, run, signal);
   const state = await forge.getState(pr.number);
+  if (policy.provider==='gitea') {
+    check(state.headSha===candidateSha&&state.headRef===branch&&state.baseRef===target&&
+      [state.raw?.head,state.raw?.base].every(side=>side?.repo?.full_name===repository),
+      'PR_CHANGED','远端候选、分支或仓库已变化');
+    const sha=state.raw?.merge_commit_sha;
+    if(state.merged)return SHA.test(sha)&&!/^0+$/.test(sha)
+      ?{status:'already-merged',sha}:{status:'waiting',code:'MERGE_SHA_MISSING'};
+    // An instance-specific mergeability flag cannot prove required approvals
+    // and checks. Allow publication and readback, never infer a gate PASS.
+    return {status:'waiting',code:'PROVIDER_REVIEW_REQUIRED'};
+  }
   if (state.merged) return { status: 'already-merged' };
   if (!state.open || state.draft) return { status: 'waiting' };
   check(state.headSha === candidateSha && state.headRef === branch && state.baseRef === target,
@@ -584,4 +615,4 @@ async function mergePullRequest(config, run, approval, signal = AbortSignal.time
   return res.merged ? { status: 'merged', sha: res.sha } : { status: 'waiting' };
 }
 
-module.exports = { automaticDecision, autoMergeAfterPublish, publicationBranch, grantFor, gitHubPublisher, mergeGitHub, mergePullRequest };
+module.exports = { readPublished, automaticDecision, autoMergeAfterPublish, publicationBranch, grantFor, gitHubPublisher, mergeGitHub, mergePullRequest };
