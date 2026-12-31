@@ -1,0 +1,37 @@
+name: Desktop project checks
+on:
+  pull_request:
+    branches: [dev]
+permissions:
+  contents: read
+jobs:
+  project:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install chromium
+      - run: npm run typecheck:web
+      - run: npm run build:web
+      - name: Verify local project identity, MCP, board, presentation and task drafts
+        run: node --test --test-concurrency=1 tests/focus-platform.test.js tests/focus-display.test.js tests/focus-factory.test.js tests/studio-task.test.js
+      - name: Identify the tested source and host
+        run: node -e "const fs=require('node:fs'),sha=require('node:child_process').execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();fs.writeFileSync('host.json',JSON.stringify({sha,platform:process.platform,arch:process.arch,node:process.version,scope:'local project bridge and Chromium'}))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: project-${{ matrix.os }}-${{ github.event.pull_request.head.sha }}
+          path: host.json
+          if-no-files-found: error
+          retention-days: 7

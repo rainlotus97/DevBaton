@@ -101,7 +101,7 @@ function focusedTools(registry,shared,origin,initial,options={}){
   function decorateBoundResult(scope,result){
     const project=result.projects[0];
     if(project?.online&&project.profile!=='inbox'){
-      result.workflowUrl=new URL('/?view=home&projectId='+encodeURIComponent(scope.projectId),origin).href;
+      result.workflowUrl=new URL('/?view=factory&projectId='+encodeURIComponent(scope.projectId),origin).href;
       result.dispatchPolicy={
         bound:true,smallChange:'direct_edit_or_task',featureOrRefactor:'devbaton_dispatch_required',
         tracks:{cli:'approve_and_start',session:['start_session_run','record_session_task','submit_session_candidate']},

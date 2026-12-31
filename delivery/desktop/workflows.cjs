@@ -14,6 +14,20 @@ const routes = new Map([
   ['/studio/api/mcp/bundles/meta', ['POST','PATCH']]
 ]);
 
+// Shared by the desktop MCP facade and the standalone HTTP proxy. A local
+// start without publication consent, local acceptance and previews stay local.
+function publicationAccess(registry,project,action,input){
+  const settings=(action==='configure_git_pr'||action==='workflow_settings')&&input?.apply===true;
+  const delivery=['merge_pr','github_merge','revoke_merge'].includes(action)||
+    (action==='approve_and_start'&&(input?.autoMerge!==undefined||input?.autoDraftPR!==undefined))||
+    (action==='accept_candidate'&&input?.action==='draft_pr');
+  if(!settings&&!delivery)return 'ordinary';
+  const cfg=registry.registeredConfigs?.().find(c=>c.id===project.id);
+  if(registry.previewProject||project.preview||project.info?.readOnly||cfg?.readOnly||
+     (registry.registeredConfigs&&!cfg)||(delivery&&project.info?.profile!=='delivery'))return 'denied';
+  return 'writable';
+}
+
 async function workflow(registry, id, origin) {
   const p = await registry.resolve(id,{identityOnly:true});
   requireThat(p?.id === id && p.info?.profile !== 'inbox' && typeof p.info?.workspaceKey === 'string' && HASH.test(p.info.workspaceKey) &&
@@ -85,7 +99,13 @@ async function workflowRoute(req, res, registry, origin) {
       chunks.push(chunk);
     }
     body = Buffer.concat(chunks);
-    JSON.parse(body.toString('utf8'));
+    const rpc=JSON.parse(body.toString('utf8'));
+    if(path==='/mcp'&&rpc?.method==='tools/call'){
+      const access=publicationAccess(registry,project,rpc.params?.name,rpc.params?.arguments);
+      if(access==='denied'||(access==='writable'&&
+        (req.headers.origin!==origin||req.headers['x-uiforge-project']!==key)))
+        return send(res,403,{error:'请从已连接的可写项目执行发布操作'});
+    }
     headers['Content-Type'] = 'application/json';
   }
   if (res.destroyed) return;
@@ -135,4 +155,4 @@ async function workflowRoute(req, res, registry, origin) {
   }
 }
 
-module.exports = { workflowRoute };
+module.exports = { workflowRoute, publicationAccess };

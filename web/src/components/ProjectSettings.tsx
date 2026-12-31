@@ -1,3 +1,4 @@
+import {StudioSelect,StudioSwitch} from './StudioControls';
 import {describe} from '../lib/description';
 import {useRoleModels} from '../lib/roleModels';
 import React,{useEffect,useState} from 'react';
@@ -58,27 +59,28 @@ export function ProjectSettings({project,deps,onClose}:Props){
       {deps.openModels&&<div className="db-setting-link"><span>{bi('主 Agent 用于助手问答和需求规划。已启动任务保留原模型。','The lead agent handles questions and planning. Existing runs keep their models.')}</span>
         <button type="button" onClick={()=>deps.openModels?.()}>{bi('Agent 与模型','Agents & models')}</button></div>}
       <div className="db-setting-pair">
-        <label>工作流预设<select data-testid="workflow.preset" value={v.preset} onChange={e=>preview({preset:e.target.value})}>
-          <option value="light">轻量开发</option><option value="standard">标准交付</option>
-          <option value="fidelity">高保真 UI</option><option value="device">设备交付</option>
-        </select></label>
-        <label>执行方式<select value={v.workflow.execution} onChange={e=>preview({workflow:{execution:e.target.value}})}>
-          <option value="hybrid">桌面讨论 + 独立任务执行</option><option value="cli">独立 CLI</option><option value="desktop">桌面单任务</option>
-        </select></label>
-        <label>最大并发<select value={v.workflow.concurrency} onChange={e=>preview({workflow:{concurrency:Number(e.target.value)}})}>
-          {Array.from({length:16},(_,i)=><option key={i}>{i+1}</option>)}</select></label>
-        <label>截图策略<select value={v.testing.evidence.screenshots} onChange={e=>preview({testing:{evidence:{screenshots:e.target.value}}})}>
-          <option value="checkpoints">关键步骤截图</option><option value="all">逐步截图</option></select></label>
+        <div className="studio-field">工作流预设<StudioSelect label="工作流预设" testId="workflow.preset" value={v.preset}
+          onChange={preset=>preview({preset})} items={[{value:'light',label:'轻量开发'},{value:'standard',label:'标准交付'},{value:'fidelity',label:'高保真 UI'},{value:'device',label:'设备交付'}]}/></div>
+        <div className="studio-field">执行方式<StudioSelect label="执行方式" value={v.workflow.execution}
+          onChange={execution=>preview({workflow:{execution}})} items={[{value:'hybrid',label:'桌面讨论 + 独立任务执行'},{value:'cli',label:'独立 CLI'},{value:'desktop',label:'桌面单任务'}]}/></div>
+        <div className="studio-field">最大并发<StudioSelect label="最大并发" value={String(v.workflow.concurrency)}
+          onChange={value=>preview({workflow:{concurrency:Number(value)}})} items={Array.from({length:16},(_,i)=>({value:String(i+1),label:String(i+1)}))}/></div>
+        <div className="studio-field">截图策略<StudioSelect label="截图策略" value={v.testing.evidence.screenshots}
+          onChange={screenshots=>preview({testing:{evidence:{screenshots}}})} items={[{value:'checkpoints',label:'关键步骤截图'},{value:'all',label:'逐步截图'}]}/></div>
       </div>
       <details>
         <summary>{bi('执行器与模型分工','Agents and model assignments')}</summary>
         <div className="db-setting-pair">
-          {(['developer','reviewer'] as const).map(k=><label key={k}>{k==='developer'?'开发 Agent':'审核 Agent'}
-            <select value={v.workflow[k]||(k==='developer'?info?.defaultAgent:info?.reviewAgent)||''}
-              onChange={e=>preview({workflow:{[k]:e.target.value}})}>
-              {(k==='developer'?info?.developmentAgents:info?.reviewAgents)?.map(a=><option key={a} value={a}>{[a,
-                a===(k==='developer'?info?.defaultAgent:info?.reviewAgent) && modelLabel(k==='developer'?'developer':'review')].filter(Boolean).join(' · ')}</option>)}
-            </select></label>)}
+          {(['developer','reviewer'] as const).map(k=>{
+            const name=k==='developer'?'开发 Agent':'审核 Agent';
+            const active=k==='developer'?info?.defaultAgent:info?.reviewAgent;
+            const list=k==='developer'?info?.developmentAgents:info?.reviewAgents;
+            return <div key={k} className="studio-field">{name}
+              <StudioSelect label={name} value={v.workflow[k]||active||''}
+                onChange={value=>preview({workflow:{[k]:value}})}
+                items={(list||[]).map(value=>({value,label:[value,value===active&&modelLabel(k==='developer'?'developer':'review')].filter(Boolean).join(' · ')}))}/>
+            </div>;
+          })}
           {(['planner','developer','qa','review'] as const).map((role,i)=>modelLabel(role) &&
             <small key={role} className="db-model-note">{bi(['主 Agent','开发','测试','评审'][i],role)} · {modelLabel(role)}</small>)}
           </div>
@@ -93,8 +95,8 @@ export function ProjectSettings({project,deps,onClose}:Props){
             ['独立代码审核',v.review.enabled,{review:{enabled:!v.review.enabled}}],
             ['Codex 单文件精简开发',!!v.usage?.compactEdits,{usage:{compactEdits:!v.usage?.compactEdits}}],
             ['自动返修',v.repair.enabled,{repair:{enabled:!v.repair.enabled}}]
-          ] as const).map(([label,on,patch])=><label key={label}>{label}<input role="switch" type="checkbox" checked={on}
-            disabled={label==='独立代码审核'&&info?.profile==='delivery'} onChange={()=>preview(patch)}/></label>)}
+          ] as const).map(([label,on,patch])=><div key={label} className="studio-row">{label}<StudioSwitch label={label} checked={on}
+            disabled={label==='独立代码审核'&&info?.profile==='delivery'} onChange={()=>preview(patch)}/></div>)}
         </div>
         <small className="wb-sub">精简开发会把获批的单个源码文件（最多 12 KiB）发给开发模型，校验修改位置后写入。多文件、组件和返修任务仍在工作区执行。测试与评审要求保持不变。</small>
         <small className="wb-sub">预设保留已有覆盖项。仅执行已配置且适用的检查。移除获批用例所需的检查时必须重新规划。</small>
@@ -106,7 +108,7 @@ export function ProjectSettings({project,deps,onClose}:Props){
         <div className="wb-actions"><button type="button" onClick={()=>preview()}>校验并预览</button>
           <button type="button" onClick={()=>preview(undefined,'version: 3\npreset: standard\n')}>恢复默认</button>
           <button type="button" onClick={download}>导出</button>
-          <input type="file" aria-label="导入配置" accept=".yaml,.yml" onChange={async e=>{const f=e.target.files?.[0];if(f&&f.size<=131072)await preview(undefined,await f.text());else setMessage('文件不得超过 128 KiB');}}/>
+          <label className="db-import">导入配置<input type="file" aria-label="导入配置" accept=".yaml,.yml" onChange={async e=>{const f=e.target.files?.[0];if(f&&f.size<=131072)await preview(undefined,await f.text());else setMessage('文件不得超过 128 KiB');}}/></label>
         </div>
       </details>
       <details><summary>查看生效配置与变更</summary>

@@ -3,13 +3,13 @@ const { createHash } = require('node:crypto');
 const { validateArkUI, deviceWarning, visualPins } = require('./plan.cjs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { id, requireThat, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
+const { id, requireThat, hash, revisionFor, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
 const jobs = require('./jobs.cjs');
 const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { invokeAgent } = require('./worker.cjs');
 const { quality } = require('./quality.cjs');
 const { journal, blockCase } = require('./verify/steps.cjs');
-const { normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
+const { validateContract, contractLog, normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
 const { qaPrompt } = require('./context.cjs');
 
 // Visual requirements can be stated in any language. Offer the same
@@ -105,10 +105,18 @@ function inspectControl(nodes, action) {
   return { ...detail, value: '唯一可见' };
 }
 
-async function webControl(page, step, signal, timeout) {
-  const locator = page.getByTestId(step.testId);
+async function webControl(page, step, signal, timeout, baseline = false, controlIds) {
+  // Migrations can rename a stable control. The same frozen set is used on
+  // both revisions. Multiple matches remain an error, even on the red run.
+  const ids = controlIds && Object.hasOwn(controlIds,step.testId) && controlIds[step.testId];
+  let locator = page.getByTestId(step.testId);
+  if (ids) {
+    requireThat(Array.isArray(ids) && ids.length && ids.every(id=>typeof id==='string' && /^[a-zA-Z0-9_.-]{1,120}$/.test(id)), 'Invalid control alias');
+    for(const id of ids) locator=locator.or(page.getByTestId(id));
+  }
   const end = performance.now() + timeout;
   const comparing = controls.includes(step.action) && step.action !== 'visible';
+  let previous, stableSince;
   for (;;) {
     signal.throwIfAborted();
     const { masked, reason, value, ...detail } = await locator.evaluateAll(inspectControl, step.action);
@@ -137,14 +145,23 @@ async function webControl(page, step, signal, timeout) {
         return { observed: value, ...detail };
       } catch (error) { throw Object.assign(error, { detail }); }
     }
-    if (remaining <= 0) throw Object.assign(new Error('等待控件超时'), {
-      name: 'TimeoutError', observed: reason ?? value, detail
-    });
+    // Only the pre-development measurement distinguishes a stable observed
+    // mismatch from an absent, ambiguous or still-changing control.
+    if (baseline && comparing && !reason && value !== undefined) {
+      if (previous !== value) stableSince = performance.now();
+      previous = value;
+    } else previous = undefined;
+    if (remaining <= 0) {
+      const mismatch = previous !== undefined && performance.now() - stableSince >= 100;
+      throw Object.assign(new Error(mismatch ? '基线断言不符' : '等待控件超时'), {
+        name: mismatch ? 'AssertionError' : 'TimeoutError', observed: reason ?? value, detail
+      });
+    }
     await delay(Math.min(remaining, 60), undefined, { signal });
   }
 }
 
-async function webStep(page, step, url, signal, timeout) {
+async function webStep(page, step, url, signal, timeout, baseline, controlIds) {
   if (step.action === 'back') {
     const before = page.url();
     const response = await page.goBack();
@@ -156,7 +173,7 @@ async function webStep(page, step, url, signal, timeout) {
     requireThat(!response || response.ok(), 'HTTP ' + response?.status());
     return { observed: step.action === 'go' ? '页面已打开' : '页面已刷新' };
   }
-  if (step.action !== 'response') return webControl(page, step, signal, timeout);
+  if (step.action !== 'response') return webControl(page, step, signal, timeout, baseline, controlIds);
   const response = await page.request.fetch(url(step.path), { method: step.method || 'GET',
     ...(step.body !== undefined ? { data: step.body } : {}), maxRedirects: 0, timeout });
   try {
@@ -173,11 +190,46 @@ async function webStep(page, step, url, signal, timeout) {
   } finally { await response.dispose(); }
 }
 
-async function webCases(spec, cases, context, artifacts) {
-  const { chromium } = require('playwright-core');
+// Bind only the selected typed scalar and the response digest. Never copy
+// response bodies, unrelated fields or query strings into the evidence store.
+async function httpContract(test, context, url, timeout, artifacts) {
+  const step = validateContract(test);
+  const started = Date.now();
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]);
+  const response = await fetch(url(step.path), {signal, redirect:'error', headers:{Accept:'application/json'}});
+  const chunks = [];
+  let length = 0;
+  for await (const bytes of response.body || []) {
+    length += bytes.length;
+    requireThat(length <= 1024 * 1024, '接口响应过大');
+    chunks.push(bytes);
+  }
+  requireThat(response.status === step.status, '接口状态码不符合契约，HTTP ' + response.status);
+  const body = Buffer.concat(chunks);
+  let data;
+  try { data = JSON.parse(body); } catch { throw Error('接口未返回有效 JSON'); }
+  const value = data?.[step.field];
+  requireThat(data && typeof data === 'object' && !Array.isArray(data) && Object.hasOwn(data,step.field) &&
+    (value === null || ['string','boolean'].includes(typeof value) || Number.isFinite(value)),
+    '接口未返回约定的标量字段');
+  const status = value === step.value ? 'PASS' : 'FAIL';
+  const lastAssertion = { id:test.id, candidateSha:context.candidateSha, step:1, action:'response', method:'GET',
+    at:new Date(started).toISOString(), durationMs:Date.now()-started, requestHash:revisionFor(step),
+    httpStatus:response.status, bodyHash:hash(body), expected:revisionFor(step.value), observed:revisionFor(value), status };
+  return {id:test.id,status,steps:1,assertions:1,lastAssertion,
+    ...(status === 'FAIL' && {category:'ASSERTION',step:1,action:'response',summary:'接口字段值与获批预期不符'}),
+    capture:{status:'contract',candidateSha:context.candidateSha},
+    trace:artifacts.put('api/steps',[lastAssertion]),log:artifacts.put('test/log',contractLog(lastAssertion))};
+}
+
+async function webCases(spec, cases, context, artifacts, fixture, capture) {
+  // Only the standalone isolated pilot supplies a fixture. No JSON plan or
+  // worker command can request setup hooks, and they never receive assertions.
+  if (fixture) requireThat(!context.tddBaseline && cases.length === 1 &&
+    spec.start?.[1] === 'delivery/examples/independent-pilot.cjs', 'Invalid pilot environment');
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
-  requireThat(cases.length, 'No approved Web cases');
+  requireThat(cases.length || capture, 'No approved Web cases');
   if(origin.port==='0'){
     requireThat(spec.start?.some(arg=>arg.includes('{port}')),'动态端口需要 {port} 占位符');
     const socket=require('node:net').createServer();
@@ -187,7 +239,8 @@ async function webCases(spec, cases, context, artifacts) {
     origin.port=String(socket.address().port);
     await new Promise(resolve=>socket.close(resolve));
   }
-  cases.forEach(validateWeb);
+  const contractOnly = !capture && cases.every(test => test.contractOnly === true);
+  cases.forEach(contractOnly ? validateContract : validateWeb);
   context.signal.throwIfAborted();
   const reachable = () => fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(750) })
     .then(response => { void response.body?.cancel().catch(() => {}); return true; }, () => false);
@@ -211,6 +264,14 @@ async function webCases(spec, cases, context, artifacts) {
       await delay(200, undefined, { signal: context.signal });
     }
     requireThat(!stopped, stopped);
+    if (contractOnly) {
+      const reports = [];
+      for (const test of cases)
+        reports.push(await httpContract(test,context,url,spec.stepTimeoutMs ?? 10000,artifacts));
+      requireThat(!stopped, stopped);
+      return {status:reports.every(row => row.status === 'PASS') ? 'PASS' : 'FAIL',cases:reports};
+    }
+    const { chromium } = require('playwright-core');
     let failure;
     const locations = spec.browserExecutable ? [{ executablePath: spec.browserExecutable }]
       : [{ channel: 'msedge' }, { channel: 'chrome' }, {}];
@@ -219,6 +280,11 @@ async function webCases(spec, cases, context, artifacts) {
       catch (error) { failure = error; }
     }
     if (!browser) throw failure;
+    if(capture){
+      const result=await capture(browser,url);
+      requireThat(!stopped,stopped);
+      return result;
+    }
     const reports = [];
     let screenshotAttempts = 0;
     const normalizedCases=cases.map(normalized);
@@ -229,11 +295,19 @@ async function webCases(spec, cases, context, artifacts) {
       const timeout = spec.stepTimeoutMs ?? 5000;
       const record = caseRecord(test, 'web/steps', artifacts);
       const clients = new Map(), network = [];
-      let page;
+      let page, pageError = false;
       const trail = journal(test, context, artifacts, () => page.screenshot({ timeout: 5000, scale: 'css',
         mask: [page.locator('input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,[contenteditable=true]')] }));
       async function openClient(name, relaunch = false) {
-        if (!clients.has(name)) clients.set(name, await browser.newContext({ serviceWorkers: 'block' }));
+        if (!clients.has(name)) {
+          const client=await browser.newContext({serviceWorkers:'block',viewport:fixture?.viewport,reducedMotion:fixture?.reducedMotion});
+          clients.set(name,client);
+          if (fixture?.prepare && name==='main') {
+            const prior=await client.newPage();
+            prior.setDefaultTimeout(timeout);
+            try { await fixture.prepare(prior,origin.href); } finally { await prior.close(); }
+          }
+        }
         const client = clients.get(name);
         const current = client.pages()[0];
         if (current && !relaunch) return current;
@@ -246,7 +320,7 @@ async function webCases(spec, cases, context, artifacts) {
           if (request.isNavigationRequest() && new URL(request.url()).origin !== origin.origin) return route.abort();
           return route.continue();
         });
-        fresh.on('pageerror', () => trail.log(name + ' pageerror'));
+        fresh.on('pageerror', () => { pageError = true; trail.log(name + ' pageerror'); });
         fresh.on('console', entry => trail.log(name + ' console/' + entry.type()));
         fresh.on('response', response => {
           if (context.traceOnFailure && network.length < 250) {
@@ -294,8 +368,9 @@ async function webCases(spec, cases, context, artifacts) {
           const opening = !clients.has(name) || step.action === 'relaunch';
           page = await openClient(name, step.action === 'relaunch');
           if (opening) await navigate(page);
+          if (fixture?.advance && step.action==='click' && step.testId==='events.sync') await fixture.advance();
           const observation = step.action === 'relaunch' ? { observed: '应用已重启' }
-            : await webStep(page, step, url, context.signal, timeout);
+            : await webStep(page, step, url, context.signal, timeout, context.tddBaseline, spec.controlIds);
           requireThat(new URL(page.url()).origin === origin.origin, '页面离开了受测站点');
           const inspect = controls.includes(step.action) && spec.screenHealth !== false
             ? (bytes, capture, log) => require('./verify/health.cjs').screenHealth(
@@ -324,7 +399,7 @@ async function webCases(spec, cases, context, artifacts) {
           try {
             await observer.route('**/*',route=>new URL(route.request().url()).origin===origin.origin?route.continue():route.abort());
             const response=await observer.goto(target,{timeout:spec.navigationTimeoutMs??15000});
-            const final=await webControl(observer,current,context.signal,timeout);
+            const final=await webControl(observer,current,context.signal,timeout,false,spec.controlIds);
             report.observer={firstPageClosed:page.isClosed(),newBrowserContext:true,http:response?.status(),
               sameUrl:target===observer.url(),control:current.testId,observed:final.observed};
           } catch {report.observer={failed:true};}
@@ -340,6 +415,7 @@ async function webCases(spec, cases, context, artifacts) {
           /net::ERR_CONNECTION_(REFUSED|RESET)|Target page, context or browser has been closed/.test(error.message)) throw error;
         if (['fill', 'select'].includes(current.action)) error.observed = '输入或选择失败，请检查控件状态';
         if (context.traceOnFailure) network.forEach(line => trail.log('network ' + line));
+        if (context.tddBaseline && pageError) error.category = 'PAGE_ERROR';
         await trail.failed(error);
         const row = trail.finish(record.fail(error));
         // Legacy consumers show the first two failure thumbnails. The timeline
@@ -433,6 +509,54 @@ function withCaseReport(result, approved, rows) {
   return { ...result, status, cases };
 }
 
+// A registered pair covers the whole route, not an IR crop. Use the same
+// server lifecycle and clean candidate checkout as the functional checks.
+async function captureTheme(browser,url,pin,signal){
+  const {testId,width,height,theme,route,scene}=pin;
+  const page=await browser.newPage({viewport:{width,height},colorScheme:theme,reducedMotion:'reduce',serviceWorkers:'block'});
+  try{
+    const target=url(route);
+    await page.route('**/*',r=>new URL(r.request().url()).origin===new URL(target).origin?r.continue():r.abort());
+    await page.addInitScript(value=>{
+      localStorage.setItem('devbaton.factory.theme',value);
+      localStorage.setItem('devbaton.theme',value);
+    },theme);
+    const response=await page.goto(target);
+    requireThat(response?.ok(),'无法打开基准页面');
+    const panel=page.getByTestId(testId);
+    await panel.waitFor({state:'visible',timeout:10000});
+    await page.evaluate(()=>document.fonts.ready);
+    let previous;
+    for(let attempt=0;attempt<8;attempt++){
+      await delay(attempt===0?400:150,undefined,{signal});
+      const facts=await panel.evaluate(el=>({
+        observedTheme:el.dataset.appearance,scheme:getComputedStyle(el).colorScheme,
+        width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth||
+          document.body.scrollHeight>innerHeight||document.documentElement.scrollHeight>innerHeight
+      }));
+      const png=await page.screenshot({animations:'disabled'});
+      requireThat(page.url()===target,'实测页面已跳转');
+      if(previous?.equals(png)&&facts.observedTheme===theme&&facts.scheme===theme)
+        return {png,snapshot:{platform:'web',hostPlatform:process.platform,stateName:scene,theme,testId,route,...facts}};
+      previous=png;
+    }
+    throw Error('双主题实测外观不符或页面未稳定');
+  }finally{await page.close()}
+}
+
+async function registeredVisual(config,spec,context,artifacts,request,cases){
+  const {themePin,themeComparison}=require('./verify/theme-baselines.cjs');
+  const pin=themePin(config,spec,request.candidateSha);
+  requireThat(cases.length<=1,'每个视觉状态仅可关联一个用例');
+  await require('./verify/theme-baselines.cjs').verifyThemeHistory(context.cwd,pin.sourceSha,request.candidateSha,config.release?.sourceSha,context.signal);
+  const store=require('./protocol.cjs').artifacts(path.join(config.state,'theme-baselines',config.project,'images'));
+  const truth=store.get(pin.truth);
+  const frame=await webCases(config.checks.functional,[],context,artifacts,undefined,
+    (browser,url)=>captureTheme(browser,url,pin,context.signal));
+  requireThat(revisionFor(themePin(config,spec,request.candidateSha))===revisionFor(pin),'基准审批在采集期间变化');
+  return {...themeComparison(pin,truth,frame.png,frame.snapshot,cases,artifacts),baseline:pin};
+}
+
 async function visual(spec, context, output, artifacts, device, request, cases) {
   const candidate = context.cwd;
   const pins = await visualPins(candidate, request.baseSha, spec, context.signal);
@@ -518,12 +642,14 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
     let device, build, unavailable;
     const qaAgent = request.qaAgent ?? config.qaAgent;
     const includeQA = request.includeQA ?? !!qaAgent;
-    const shared = usesDevice || requested.some(check => ['web', 'quality'].includes(config.checks?.[check]?.mode));
+    const shared = usesDevice || requested.some(check => config.checks?.[check]?.themeBaseline || ['web', 'quality'].includes(config.checks?.[check]?.mode));
     const release = shared ? await reserve(signal) : null;
     try {
       directory = await worktree(config.repo, path.join(stateDir, 'candidates'), key, request.candidateSha, signal);
       const web = config.v3?.platforms?.web;
       const context = { cwd: directory, signal, candidateSha: request.candidateSha,
+        tddBaseline: request.operation === 'tdd-red' && request.mergeVerification?.stage === 'red' &&
+          request.baseSha === request.candidateSha,
         evidence: config.v3 ? { ...config.v3.testing?.evidence,
           ...(request.platform === 'web' && web?.screenshots && { screenshots: web.screenshots }) } : null,
         traceOnFailure: request.platform === 'web' && web?.trace === 'on_failure' };
@@ -601,6 +727,8 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
                 Object.assign(result, unavailable);
               }
             }
+            else if (spec.mode === 'visual' && Object.hasOwn(spec,'themeBaseline'))
+              result=await registeredVisual(config,spec,context,artifacts,request,approved);
             else if (spec.mode === 'visual' || spec.mode === 'builtin-visual') result = await visual(spec, context, output, artifacts,
               device && { ...device, bundle: config.arkui.bundle, ability: config.arkui.ability }, request, approved);
             else if (spec.mode === 'arkui' && spec.installOnly === true) result = { status: 'PASS', hap: device.hap };
@@ -622,6 +750,15 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
             (missingFunctionalCases(approved, [{ check, cases: result.cases }]).length ||
              approved.some(test => !validBlackboxEvidence(test, result.cases.find(row => row.id === test.id), request.platform)))) {
             result = { ...result, status: 'NOT_RUN', summary: 'Approved functional case evidence is missing' };
+          }
+          const contractOnly = approved.some(c => c.contractOnly === true);
+          if(check==='functional' && (request.mergeVerification?.stage==='green' ||
+            (contractOnly && request.baseSha !== request.candidateSha))){
+            // Read both pinned trees. Never accept a path summary supplied by the developer.
+            const changedPaths=await require('./verification-scope.cjs').changedFiles(directory,request.baseSha,request.candidateSha,signal);
+            if (contractOnly) requireThat(require('./verification-scope.cjs').classify(changedPaths) === 'service',
+              '候选改动超出纯接口验证范围');
+            result={...result,changedPaths};
           }
           checks.push(evidence(request, check, result.status, { ...result, ...(needsDevice && device?.hap ? device : {}) }));
         } catch (error) {
@@ -647,7 +784,20 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           ...checks.flatMap(item => item.cases || []).filter(row => row.status === 'BLOCK')
             .map(row => row.id + ' is environment-blocked with proof. Do not claim it passed. Audit remaining cases only.')
         ].join('\n');
-        const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
+        const contractOnly = functional.length && functional.every(c => c.capture?.status === 'contract');
+        const prompt = contractOnly ? [
+          'Independently assess only the approved read-only API contracts. No UI claims or screenshots.',
+          'Check each case goal against the HTTP status, selected field, typed expected value and measured evidence.',
+          'Reject unsupported claims. Return only JSON {"status":"PASS|FAIL","summary":"...","caseId":null}.',
+          JSON.stringify(functional.map(({id,lastAssertion})=>{
+            const test = cases.find(c => c.id === id);
+            const {field,status,value} = validateContract(test);
+            const publicField = /^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(field) && !/token|auth|password|key|cookie|secret|credential/i.test(field);
+            return {id,goal:test.expected,method:'GET',status,observedStatus:lastAssertion.httpStatus,
+              ...(publicField && {field,expectedValue:value}), valueType:value===null?'null':typeof value,
+              typedValueMatched:lastAssertion.expected===lastAssertion.observed};
+          }))
+        ].join('\n') : qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
         // External evidence and visual checks can require tools. Never put them
         // into a text-only session or equate a screenshot digest with an image.
         const packetOnly = perCase && !externalIndex && !prompt.includes('"details":') &&
@@ -696,6 +846,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       const deviceHold = unavailable && rejected?.status === 'UNAVAILABLE'
         ? { code: unavailable.category, message: unavailable.summary } : undefined;
       finalResult = { status: missing.length ? rejected?.status || 'NOT_RUN' : checks.some(check => check.status === 'BLOCK') ? 'BLOCK' : 'PASS', checks, missing, ...deviceHold, ...modelError };
+      if (request.mergeVerification) finalResult.mergeProof = require('./merge-checks.cjs').proof(request, checks);
       return finalResult;
     } finally {
       try {
@@ -709,4 +860,4 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
   };
 }
 
-module.exports = { testing, webCases, resourceQueue, publicChecks, qaFrames, qaScreenshots };
+module.exports = { testing, webCases, captureTheme, resourceQueue, publicChecks, qaFrames, qaScreenshots };

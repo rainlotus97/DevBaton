@@ -123,7 +123,22 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   const { draft, excluded } = selectTasks(saved);
   const info = projectInfo(config);
   const {applicable}=require('./applicability.cjs');
-  const selected=applicable(config,draft,info.requiredChecks);
+  const {verificationScope,changedFiles}=require('./verification-scope.cjs');
+  const changedPaths=candidateSha&&config.repo?await changedFiles(config.repo,draft.baseSha,candidateSha):undefined;
+  info.verificationScope=verificationScope({config,draft,changedPaths});
+  if (draft.cases.some(c => c.contractOnly === true)) {
+    requireThat(info.verificationScope.impact === 'service' && draft.platform === 'web' &&
+      draft.cases.filter(c => c.check === 'functional').every(c => c.contractOnly === true),
+      '纯接口验收仅适用于已核对的无界面服务端范围');
+    for (const test of draft.cases.filter(c => c.contractOnly === true)) {
+      const step = require('./blackbox.cjs').validateContract(test);
+      const operation = draft.openapi?.paths?.[step.path]?.get?.operationId;
+      const linked = draft.behaviors.filter(b => b.cases.includes(test.id));
+      requireThat(operation && linked.length && linked.every(b => b.api.operations?.includes(operation)),
+        test.id + ' 未绑定已批准的 OpenAPI GET 操作');
+    }
+  }
+  const selected=applicable(config,draft,info.requiredChecks,changedPaths);
   const skipped=info.requiredChecks.filter(k=>!selected.includes(k));
   if(skipped.length)Object.assign(info,{requiredChecks:selected,notApplicable:skipped});
   const { project, platform, profile, requiredChecks: checks } = info;
@@ -174,7 +189,7 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
     'Configure a GitHub repository and matching target or choose profile local');
   if (checks.includes('review')) {
     requireThat(info.agents.includes(info.reviewAgent), 'Configure a review agent');
-    requireThat(applicable(config,draft,config.reviewNeeds || []).every(key => key !== 'review' && checks.includes(key)), 'Missing review prerequisite');
+    requireThat(applicable(config,draft,config.reviewNeeds || [],changedPaths).every(key => key !== 'review' && checks.includes(key)), 'Missing review prerequisite');
   }
   if (checks.includes('qa')) requireThat(info.agents.includes(info.qaAgent), 'Configure a QA agent');
   if (development) {
@@ -203,7 +218,8 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
     requireThat(spec.mode !== 'quality', '质量检查不能替代功能验收用例');
     requireThat(spec.mode !== 'arkui-build', 'HAP 编译不能替代功能验收用例');
     if (spec.mode === 'arkui' && spec.uiTest === true) require('./uitest.cjs').validateNative(test);
-    else if (spec.mode === 'web') validateWeb(test);
+    else if (spec.mode === 'web' && test.contractOnly !== true) validateWeb(test);
+    else if (spec.mode === 'web') require('./blackbox.cjs').validateContract(test);
     else if (spec.mode === 'visual') requireThat(test.check !== 'functional', test.id + ': visual checks cannot prove a functional case');
     else if (profile === 'delivery' || spec.report) {
       requireThat(!spec.installOnly && spec.report && spec.command?.length, test.id + ': missing case report binding');
@@ -248,6 +264,14 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
       requireThat(platform === 'web' && url && !url.username && !url.password && url.protocol === 'http:' && ['localhost','127.0.0.1'].includes(url.hostname) &&
         url.port && spec.start?.length && draft.cases.some(test => test.check === check), 'Invalid Web check ' + check);
     } else if (spec.mode === 'visual') {
+      if (Object.hasOwn(spec,'themeBaseline')) {
+        requireThat(draft.cases.filter(c=>c.check===check).length<=1,'每个视觉状态仅可关联一个用例');
+        const pin=require('./verify/theme-baselines.cjs').themePin(config,spec,candidateSha,checks);
+        await commitExists(config.repo,pin.sourceSha);
+        if(candidateSha)await require('./verify/theme-baselines.cjs').verifyThemeHistory(config.repo,pin.sourceSha,candidateSha,config.release?.sourceSha);
+        visualBaselines[check]=pin;
+        continue;
+      }
       if (spec.verifier) requireThat(typeof spec.verifier === 'string' && fs.statSync(spec.verifier, { throwIfNoEntry: false })?.isFile(),
         'Visual verifier is unavailable');
       else require('./verify/visual-capture.cjs').validateVisualSpec(spec, platform, draft.cases.filter(c=>c.check===check));
@@ -286,14 +310,15 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   if(development)risks.enforce(testCoverage);
   const sourceCards=development ? await require('./source-context.cjs').prepare(config.repo,draft) : undefined;
   const settings = settingsFor(config);
+  const mergeVerification = profile === 'delivery' && (config.release?.autoMerge ?? config.github?.autoMerge) === true;
   const planHash = revisionFor([compiled.revision, candidateSha, settings, endpoints, contracts,
-    visualBaselines, autoDraftPR, ...(sourceCards?[sourceCards]:[]), ...(modelRoles ? [modelRoles] : [])]);
+    visualBaselines, autoDraftPR, ...(mergeVerification ? ['merge-checks/v1'] : []), ...(sourceCards?[sourceCards]:[]), ...(modelRoles ? [modelRoles] : [])]);
   const coverage = draft.behaviors.map(behavior => ({
     behavior: behavior.id, tasks: draft.tasks.filter(task => task.behaviors.includes(behavior.id)).map(task => task.id),
     cases: draft.cases.filter(test => behavior.cases.includes(test.id)).map(({ id, check, owner }) => ({ id, check, owner }))
   }));
   const dispatch = require('./dispatch-info.cjs').dispatchInfo(config, development ? draft.tasks : [], checks);
-  return { ...compiled, ...info, dispatch, sourceCards, testCoverage, ...(modelRoles && {modelRoles}), planHash, settings, endpoints, contracts, visualBaselines, coverage, autoDraftPR, excluded };
+  return { ...compiled, ...info, ...(mergeVerification && {mergeVerification}), dispatch, sourceCards, testCoverage, ...(modelRoles && {modelRoles}), planHash, settings, endpoints, contracts, visualBaselines, coverage, autoDraftPR, excluded };
 }
 
 module.exports = { validateAgent, validateArkUI, deviceWarning, plan, projectInfo, settingsFor, validateWeb, visualPins };

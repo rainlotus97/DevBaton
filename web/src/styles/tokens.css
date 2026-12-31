@@ -60,3 +60,12 @@
   --db-red-fg: light-dark(#c83a31, #ff8f85);
   --db-red-border: light-dark(#f6c3bf, #6b2d2a);
 }
+
+:root {
+  --db-focus-accent: light-dark(#365cdb, #ffd066);
+  --db-focus-muted: light-dark(#edf2ff, #3a3326);
+  --db-focus-on: light-dark(#fff, #222011);
+  --db-focus-success: light-dark(#475f89, #63d2ad);
+  --db-focus-border: light-dark(#dce2eb, #30343a);
+  --db-focus-surface: light-dark(#fff, #191b1e);
+}

@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {object,string,integer,record,tool}=require('../mcp.cjs');
 const {requireThat}=require('../protocol.cjs');
+const {publicationAccess}=require('./workflows.cjs');
 const {INBOX}=require('../inbox.cjs');
 const array=items=>({type:'array',items});
 const projectId=string;
@@ -39,7 +40,7 @@ function workspaceTools(registry){
     task:require('./task-tool.cjs').taskTool(scoped,registry),
     open_workspace:tool('打开 DevBaton 工作台或列出可用项目 / Open DevBaton workspace or list available projects.',
       object({projectId,collection:string}),async args=>{
-        const projects=(await registry.list()).map(({binding,...project})=>project);
+        const projects=(await registry.list()).map(({binding,...project})=>binding?{...project,boundWorkspace:true}:project);
         if(args.projectId)requireThat(projects.some(p=>p.id===args.projectId),'未知项目');
         return {projects,...(registry.scope&&{scope:registry.scope}),...args};
       }),
@@ -149,6 +150,8 @@ function workspaceTools(registry){
       {action:{type:'string',enum:actions},describe:{type:'boolean'},input:record},['action'],(p,{action,input={},describe})=>{
         requireThat(actions.includes(action),'未支持的工作流操作');
         requireThat(p.info?.profile!=='inbox','设计项目未连接工作流');
+        if(!describe)requireThat(publicationAccess(registry,p,action,input)!=='denied',
+          '预览、只读或未授权项目不能执行发布操作');
         return describe?p.schema(action):p.call(action,input);
       }),
     setup_project:tool('预览本地 Git 接入。如返回 migration，用户确认后带 migrationDigest 和 apply:true 复制资产并保留原件 / Auto-detect a local Git repository and onboard into DevBaton without YAML.',

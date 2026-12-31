@@ -157,6 +157,7 @@ function notes(rows,label) {
 function planningTools(db, config, blobs, { importComponent, service, verifyComponents, inbox }) {
   db.exec('CREATE TABLE IF NOT EXISTS planning (id TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL)');
   db.exec('CREATE TABLE IF NOT EXISTS document_receipts (draft TEXT PRIMARY KEY, digest TEXT NOT NULL)');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS planning_discussion ON planning(owner,json_extract(body,'$.original.discussion.id'),json_extract(body,'$.original.discussion.version')) WHERE json_extract(body,'$.original.discussion.id') IS NOT NULL");
   const owner = revisionFor([config.project,config.repo,config.platform]);
   const counters=require('./project-usage.cjs');
   counters.init(db,config);
@@ -230,6 +231,12 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
 
     const briefId = randomUUID();
     const original = { note, sources, components, baseSha, ...(draft ? { draftId, version } : {}) };
+    if(input.discussion){
+      const {id:key,version:rev}=input.discussion;
+      requireThat(typeof key==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(key)&&Number.isSafeInteger(rev)&&rev>0&&
+        !draft&&!files.length&&!designs.length&&!input.references,'讨论引用无效');
+      original.discussion={id:key,version:rev};
+    }
     const saved=require('./verify/assets.cjs').manage(db,config,{action:'list'});
     if(saved.suite.cases.length)original.projectCases=blobs.put('planning/project-cases',{revision:saved.revision,cases:saved.suite.cases});
     if (config.caseLibrary) {
@@ -243,7 +250,15 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     const title=original.title=(draft?.title || note.trim().split('\n')[0] || sources[0]?.name || original.references[0].name).slice(0,80);
     const now = new Date().toISOString();
     const item = { briefId, version: 1, title, original, digest: revisionFor(original), messages: [], draftId, draftVersion: draft ? version : undefined, plan: draft, createdAt: now, updatedAt: now };
-    db.prepare('INSERT INTO planning VALUES (?,?,?,?)').run(briefId, owner, 1, json(item));
+    const added=db.prepare('INSERT INTO planning VALUES (?,?,?,?) ON CONFLICT DO NOTHING').run(briefId, owner, 1, json(item));
+    if(!added.changes){
+      const link=original.discussion;
+      const row=link&&db.prepare("SELECT id FROM planning WHERE owner=? AND json_extract(body,'$.original.discussion.id')=? AND json_extract(body,'$.original.discussion.version')=?").get(owner,link.id,link.version);
+      requireThat(row,'需求编号冲突');
+      const current=read({briefId:row.id});
+      requireThat(current.original.note===note,'讨论版本冲突');
+      return current;
+    }
     return item;
   }
   function readSource(item, sourceId, offset = 0, raw = false) {
@@ -430,6 +445,8 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
       card.plan=plan;
       card.edit='当前计划为摘要，依赖可能截断。缺少的行查 index，读取对应行后用 changes 提交完整改动行，未改动行自动保留。';
     }
+    card.skills=require('./studio/requirements.cjs').route(item.plan);
+    card.responsibility='仅负责澄清、依赖与可验证结果。缺预期则返回 openQuestions。只拆一次，开发、验证、独立复核按任务接手。按平台选择实际测试工具，无法执行须报告缺口。';
     if(packet){
       if(card.reuse)card.reuse=card.reuse.replace('读取相关 more','核对内联步骤')+' indexOnly 仅作索引，不能关联。若需这些用例，先让用户选择。';
       requireThat(Buffer.byteLength(json(card))<=48000,'DSH 规划资料过大，请缩小范围或改用可分段读取资料的主 Agent');
@@ -444,9 +461,13 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
     // A progress message with empty changes must not re-submit an old draft.
     if (plan && (!reply.changes || json(plan)!==json(item.plan))) {
       requireThat(typeof plan.title === 'string' && plan.title.trim(), '计划缺少标题');
+      // A planner cannot move the approved baseline on its own. The project
+      // must independently pin an identical full target revision.
+      if(plan.rebaseTo!==undefined)requireThat(/^[0-9a-f]{40}$/.test(plan.rebaseTo)&&
+        plan.rebaseTo===config.release?.planBaseSha,'重新对齐需要与项目固定的目标版本一致');
       const draft = { title:plan.title, behaviors:plan.behaviors, cases:plan.cases, tasks:plan.tasks,
         ...(plan.openapi ? {openapi:plan.openapi} : {}), components:componentsOf(item),
-        project:config.project, platform:config.platform, version:VERSION, baseSha:item.plan?.baseSha || item.original.baseSha,
+        project:config.project, platform:config.platform, version:VERSION, baseSha:plan.rebaseTo || item.plan?.baseSha || item.original.baseSha,
         origin: { briefId:item.briefId, digest:item.digest, turn:item.version + 1 } };
       // Validate the entire proposal even when some work is deferred.
       requireThat(Array.isArray(draft.tasks), '计划缺少任务');
@@ -623,8 +644,18 @@ function planningTools(db, config, blobs, { importComponent, service, verifyComp
         return args.detail?catalog.readDesign(item,args):readSource(item,args.sourceId,args.offset,args.raw);
       }),
     brief_turn:tool('Append a user decision. By default wait for the desktop agent. Only specify a local planner after explicit user selection.',
-      object({...fields,message:string,agent:string,discussOnly:{type:'boolean'},answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
+      object({...fields,title:string,message:string,agent:string,discussOnly:{type:'boolean'},answered:{type:'array',items:string},decisions:{type:'array',items:string},references:{type:'array',items:record},files:{type:'array',items:record},refresh:{type:'boolean'}},key),async args=>{
         const item = idle(args);
+        if(args.title!==undefined){
+          requireThat(Object.keys(args).every(k=>[...key,'title'].includes(k))&&typeof args.title==='string'&&
+            args.title.trim()&&args.title.length<=100&&!/[\r\n]/.test(args.title),'请单独保存有效标题');
+          item.title=args.title.trim();
+          if(item.proposed&&item.plan){
+            item.plan.title=item.title;
+            if(item.plan.origin)item.plan.origin.turn=item.version+1;
+          }
+          return save(item);
+        }
         if (item.draftId) {
           const latest = await service('requirements').call('get_draft',{draftId:item.draftId});
           if (latest.draftVersion !== item.draftVersion) {

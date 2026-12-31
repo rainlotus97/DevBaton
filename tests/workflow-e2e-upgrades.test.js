@@ -158,7 +158,7 @@ test('multi-forge client & mergePullRequest work against mock GitLab and Gitea s
         res.end(JSON.stringify({
           iid: 7, state: 'opened', draft: false, work_in_progress: false,
           has_conflicts: conflict, merge_status: conflict ? 'cannot_be_merged' : 'can_be_merged',
-          sha: 'c'.repeat(40), source_branch: 'codex/run-1', target_branch: 'dev'
+          sha: candidateSha, source_branch: publicationBranch(runId), target_branch: 'dev', diff_refs: { base_sha: baseSha }
         }));
       } else if (req.url.endsWith('/merge_requests') && req.method === 'POST') {
         res.end(JSON.stringify({ iid: 7, web_url: 'https://gitlab.local/org/repo/-/merge_requests/7', draft: true, sha: 'c'.repeat(40) }));
@@ -194,15 +194,18 @@ test('multi-forge client & mergePullRequest work against mock GitLab and Gitea s
     repository: 'org/repo', target: 'dev', candidateSha,
     baseline: { baseSha },
     pr: { status: 'PASS', candidateSha, branch: publicationBranch(runId), number: 7 },
-    decision: { action: 'draft_pr', acceptanceKey: '' }
+    decision: { action: 'draft_pr', target: 'dev', repository: 'org/repo', candidateSha, acceptanceKey: '' }
   };
+  const { store, checks } = require('./merge-evidence-fixture.cjs').installEvidence(t, run);
+  config.checks = checks;
   run.decision.acceptanceKey = acceptanceKey(run);
-  const approval = { confirm: true, runId, number: 7, acceptanceKey: run.decision.acceptanceKey, target: 'dev', repository: 'org/repo', sha: candidateSha };
+  const approval = { confirm: true, baseSha, runId, number: 7, acceptanceKey: run.decision.acceptanceKey, target: 'dev', repository: 'org/repo', sha: candidateSha };
 
-  const bounce = await mergePullRequest(config, run, approval);
+  await assert.rejects(mergePullRequest(config, run, approval), /视觉差异与 TDD/);
+  const bounce = await mergePullRequest(config, run, approval, undefined, store);
   assert.equal(bounce.status, 'return-to-developer');
   conflict = false;
-  const merged = await mergePullRequest(config, run, approval);
+  const merged = await mergePullRequest(config, run, approval, undefined, store);
   assert.equal(merged.status, 'merged');
   assert.equal(merged.sha, 'd'.repeat(40));
   assert.ok(requests.some(r => r.headers['private-token'] === 'gl-secret'));

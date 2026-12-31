@@ -57,6 +57,7 @@ export type RoleModels = Partial<Record<'planner'|'developer'|'qa'|'review', {
   provider:string; model:string; effort:string; binding?:'cli'; multiFile?:boolean;
 }>>;
 export interface ProjectInfo {
+  readOnly?: boolean;
   piLeadModel?:string;
   needsLeadChoice?:boolean;
   hasCaseLibrary?: boolean;
@@ -251,6 +252,9 @@ export interface ArtifactRef {
 }
 
 export interface CheckCaseEvidence {
+  capture?: { candidateSha?: string; initial?: number; reason?: string };
+  frames?: ArtifactRef[];
+  frame?: number;
   steps?:number;
   assertions?:number;
   trace?: ArtifactRef;
@@ -261,10 +265,13 @@ export interface CheckCaseEvidence {
 }
 
 export interface VisualDiffPayload {
+  images?: Partial<Record<'actual' | 'truth' | 'aligned' | 'diff' | 'original', ArtifactRef>>;
   truthSha?: string;
   actualSha?: string;
   diffSha?: string;
   diffPercent?: number;
+  maxDiffPercent?: number;
+  theme?: string;
   similarity?: number;
   truthDataUrl?: string;
   actualDataUrl?: string;
@@ -272,6 +279,9 @@ export interface VisualDiffPayload {
 }
 
 export interface CheckEvidence {
+  images?: VisualDiffPayload['images'];
+  revision?: string;
+  platform?: string;
   assessments?: Array<{id:string;status:string;reason?:string}>;
   context?:{mode?:string};
   findings?: Array<{path?:string;line?:number;summary?:string;severity?:string}>;
@@ -360,6 +370,7 @@ export interface RunSummary {
   phase: string;
   paused?: boolean;
   reason?: string;
+  message?:string;
   hold?: { code?: string; message?: string };
   profile?: string;
   platform?: string;
@@ -377,8 +388,12 @@ export interface RunSummary {
   requiredChecks?: string[];
   qualityChecks?: string[];
   waiting?: { manual?: string[]; scheduled?: string[] };
-  decision?: { action?: string; manual?: boolean };
+  decision?: { action?: string; manual?: boolean; acceptanceKey?: string };
   pr?: { number?: number; url?: string };
+  mergePending?: boolean;
+  dualPassed?: boolean;
+  testingBase?: boolean;
+  mergeResult?: {status?:string};
   createdAt?: string;
   updatedAt?: string;
   tokenSummary?: TokenSummary;
@@ -386,7 +401,27 @@ export interface RunSummary {
   digest?: RunDigest;
 }
 
+export interface MergeCheck {
+  status: 'PASS'|'FAIL'|'PENDING'|'NOT_RUN'|'NOT_APPLICABLE';
+  reason?: string;
+}
+export interface MergeChecks {
+  candidateSha?: string;
+  baseSha: string;
+  round: number;
+  revision: string;
+  eligible: boolean;
+  tdd: MergeCheck & { redIds?: string[]; cases?: number };
+  visual: MergeCheck & { comparisons?: Array<{ check:string; theme?:string; diffPercent:number; maxDiffPercent:number }> };
+}
 export interface RunDetail extends RunSummary {
+  planHash?: string;
+  mergeAuthorization?: {autoMerge:boolean;planHash:string;repository:string;target:string};
+  mergeChecks?: MergeChecks;
+  mergeBase?: string;
+  repository?: string;
+  target?: string;
+  gitHandoff?: {baseSha?:string;candidateSha?:string;target?:string};
   caseExpectations?:Array<{id:string;expected?:string;check:string;owner?:string}>;
   planBehaviors?:BehaviorItem[];
   preflightEvidence?:CheckEvidence[];
@@ -395,7 +430,7 @@ export interface RunDetail extends RunSummary {
   order?: string[];
   tasks?: DraftTask[];
   units?: Record<string, RunUnit>;
-  stageAttempts?: Array<{result?:{checks?:CheckEvidence[]}}>;
+  stageAttempts?: Array<{stage?:string;result?:{checks?:CheckEvidence[]}}>;
   evidence?: CheckEvidence[];
   jobs?: Record<string, {
     state?: string; error?: string;
@@ -404,7 +439,7 @@ export interface RunDetail extends RunSummary {
     status?: string;
     tools?: Array<{ name?: string; status?: string }>;
   }>;
-  events?: Array<{ at: string; kind: string; data?: { unit?: string; status?: string; summary?: string } }>;
+  events?: Array<{ at: string; kind: string; data?: { unit?: string; stage?:string; status?: string; summary?: string; message?:string } }>;
   promptHistory?: Array<{
     role?:string;modelSource?:string;contextMode?:string;reviewMode?:string;promptBytes?:number;packetBytes?:number;inputBytes?:number;indexedRows?:number;proofCount?:number;
     stage?: string;
@@ -494,6 +529,7 @@ export interface WorkbenchStore {
 }
 
 export interface WorkbenchViewDeps {
+  projects?: () => Project[];
   $: (id: string) => HTMLElement | null;
   element: (tag: string, text?: string, className?: string) => HTMLElement;
   call: (name: string, args?: Record<string, unknown>) => Promise<any>;
@@ -513,4 +549,16 @@ export function platformBadge(platform?: string): { label: string; tone: BadgeTo
   if (p === 'ios') return { label: 'iOS', tone: 'sky' };
   if (p === 'generic' || p === 'backend') return { label: '通用服务', tone: 'neutral' };
   return { label: 'Web 前端', tone: 'blue' };
+}
+
+export interface TaskHistory {
+  project:string;
+  draftId:string;
+  taskId:string;
+  current:number|null;
+  rounds:Array<{
+    runId:string; draftVersion?:number; round:number; updatedAt?:string;
+    attemptIds:string[]; candidate?:string; pr?:number; build:string|null; commit?:string;
+    verifiedSource:boolean; checks:Array<{check:string;status:string}>;
+  }>;
 }

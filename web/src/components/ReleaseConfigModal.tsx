@@ -1,7 +1,14 @@
 import React, { useState } from 'react';
 import type { ProjectInfo, WorkbenchViewDeps } from '../types';
 import { bi } from '../lib/i18n';
+import { StudioSelect, StudioSwitch } from './StudioControls';
 import { DetailModal } from './DetailModal';
+
+const radioStyle = (active:boolean):React.CSSProperties => ({
+  appearance:'none', border:'1px solid '+(active?'var(--db-focus-accent)':'var(--muted)'),
+  borderRadius:'50%', padding:2, backgroundClip:'content-box', cursor:'pointer',
+  backgroundColor: active?'var(--db-focus-accent)':'transparent'
+});
 
 export interface ReleaseConfigModalProps {
   open: boolean;
@@ -168,7 +175,7 @@ export const ReleaseConfigModal: React.FC<ReleaseConfigModalProps> = ({
           <legend>{bi('交付方式','Delivery mode')}</legend>
           <div className="db-release-fields">
             {modes.map(([value,label,hint])=><label key={value} data-selected={prMode===value}>
-              <input type="radio" name="release-mode" checked={prMode===value} value={value}
+              <input type="radio" name="release-mode" style={radioStyle(prMode===value)} checked={prMode===value} value={value}
                 aria-label={label} onChange={()=>{
                   setEditPush(false); setPushError(''); setMessage(''); setPrMode(value);
                   if(value!=='draft_pr')setAutoDraftPR(false);
@@ -179,16 +186,12 @@ export const ReleaseConfigModal: React.FC<ReleaseConfigModalProps> = ({
           </div>
         </fieldset>
         {!local && <div className="db-release-fields">
-        <label className="wb-col" style={{ gap: 4 }}>
+        <div className="wb-col" style={{ gap: 4 }}>
           <small>{bi('代码托管平台', 'Forge Provider')}</small>
-          <select disabled={updating} value={provider} onChange={(e) => {setEditPush(false);setProvider(e.target.value);}}>
-            <option value="github">GitHub</option>
-            <option value="gitlab">GitLab</option>
-            <option value="gitee">Gitee (码云)</option>
-            <option value="gitea">Gitea</option>
-            <option value="gerrit">Gerrit</option>
-          </select>
-        </label>
+          <StudioSelect disabled={updating||busy} label={bi('代码托管平台','Forge Provider')} value={provider}
+            onChange={value=>{setEditPush(false);setProvider(value);}}
+            items={['GitHub','GitLab','Gitee','Gitea','Gerrit'].map(label=>({label,value:label.toLowerCase()}))}/>
+        </div>
 
         <label className="wb-col" style={{ gap: 4 }}>
           <small>{bi('仓库路径 (owner/repo)', 'Repository (owner/repo)')}</small>
@@ -213,7 +216,7 @@ export const ReleaseConfigModal: React.FC<ReleaseConfigModalProps> = ({
             </div> : <>
               <div className="wb-actions">
                 {['https','ssh'].map(p=><label key={p}>
-                  <input type="radio" name="push-protocol" value={p} checked={protocol===p}
+                  <input type="radio" name="push-protocol" style={radioStyle(protocol===p)} value={p} checked={protocol===p}
                     disabled={updating} onChange={()=>setProtocol(p)}/>{p.toUpperCase()}
                 </label>)}
                 <small className="wb-sub">{protocol==='ssh'
@@ -296,29 +299,28 @@ export const ReleaseConfigModal: React.FC<ReleaseConfigModalProps> = ({
         </div>
 
         {wantsPR && <>
-          <label className="wb-col" style={{ gap: 4 }}>
+          <div className="wb-col" style={{ gap: 4 }}>
             <small>{bi('合并方式', 'Merge Method')}</small>
-            <select value={mergeMethod} onChange={(e) => setMergeMethod(e.target.value)}>
-              <option value="merge">Merge Commit</option>
-              <option value="squash">Squash</option>
-              <option value="rebase">Rebase</option>
-            </select>
-          </label>
-
-
-        <div className="wb-actions" style={{ gap: 16 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-            <input type="checkbox" disabled={prMode!=='draft_pr'} checked={autoDraftPR} onChange={(e) => setAutoDraftPR(e.target.checked)} />
-            <span>{bi('自动提交草稿 PR', 'Auto PR')}</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-            <input type="checkbox" disabled={['local_branch','push'].includes(prMode)} checked={autoMerge} onChange={(e) => setAutoMerge(e.target.checked)} />
-            <span>{bi('允许自动合入非保护分支', 'Auto Merge (non-protected)')}</span>
-          </label>
-        </div>
-
+            <StudioSelect value={mergeMethod} label={bi('合并方式','Merge Method')} onChange={setMergeMethod} disabled={busy}
+              items={[{value:'merge',label:'Merge Commit'},{value:'squash',label:'Squash'},{value:'rebase',label:'Rebase'}]}/>
+          </div>
+          <div className="wb-actions" style={{gap:16}}>
+            {prMode==='draft_pr' && <label style={{display:'flex',alignItems:'center',gap:8}}>
+              <StudioSwitch label={bi('自动提交草稿 PR','Auto draft PR')} checked={autoDraftPR} onChange={setAutoDraftPR} disabled={busy}/>
+              {bi('自动提交草稿 PR','Auto draft PR')}
+            </label>}
+            <label style={{display:'flex',alignItems:'center',gap:8}}>
+              <StudioSwitch label={bi('允许自动合入非保护分支','Allow auto merge on unprotected branches')}
+                checked={autoMerge} onChange={setAutoMerge} disabled={busy}/>
+              {bi('允许自动合入非保护分支','Allow auto merge on unprotected branches')}
+            </label>
+          </div>
+          <small className="wb-sub">{prMode==='ready_pr' && provider==='github'
+            ? bi('开工时单独授权本轮计划。TDD、适用的契约与深浅色检查、独立评审和仓库 CI 全部通过后自动合入，再由你体验并归档。',
+              'Authorize this plan at start. TDD, applicable contracts and theme checks, independent reviews and CI must pass before merging. Try the result before archiving.')
+            : bi('自动提交草稿不授权合入。无人值守流程需要 GitHub 正式 PR 和本轮计划授权。',
+              'Draft creation never authorizes merging. Unattended delivery requires a ready GitHub PR and approval for this plan.')}</small>
         </>}
-        {wantsPR && <small className="wb-sub">{bi('自动提交草稿会在满足条件后发起提审。自动合入还需满足仓库权限、审核与分支保护要求。','Automatic draft submission creates the PR when eligible. Merge still depends on permissions, review and branch protection.')}</small>}
         {message && <p className="wb-sub" style={{ margin: 0 }}>{message}</p>}
       </div>
     </DetailModal>
