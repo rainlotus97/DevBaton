@@ -508,3 +508,12 @@ body:has(.fb-root){overflow:hidden}
 @media(max-width:800px){.fb-root .fb-head>strong,.fb-root .fb-head .fb-line svg,.fb-root .fb-node i,.fb-root .fb-find{display:none}.fb-root .fb-head{gap:3px}.fb-root .fb-head button{font-size:12px;padding:6px}.fb-root .fb-edges{opacity:.65}.fb-root .fb-note{font-size:11px}.fb-root .fb-node strong{font-size:12px}}
 
 .fb-root .fb-displaytools {display:none}
+.fb-root .fb-history{display:grid;gap:12px;border-radius:12px;background:var(--paper);border:1px solid var(--line);padding:16px;margin-top:16px}
+.fb-history>div{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
+.fb-history>div>*{overflow-wrap:anywhere}
+.fb-root .fb-history span,.fb-root .fb-history code{font-size:13px;color:var(--dim)}
+.fb-history .fb-rounds{gap:6px}.fb-history .fb-rounds button{background:var(--soft)}
+.fb-history .fb-rounds button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+.fb-root .fb-history div:first-child button{margin-left:auto}
+.fb-root .fb-note>small{min-width:0}
+@media(max-width:1120px){.fb-root .fb-note>small,.fb-root [data-testid="factory.source"]{display:none}.fb-root .fb-head .studio-picker{max-width:15vw}}

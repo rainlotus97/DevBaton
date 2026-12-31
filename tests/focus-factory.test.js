@@ -86,3 +86,79 @@ test('C65 C66 project-scoped selection and filter restore on reload, deletion do
   await p.waitForFunction(()=>document.querySelector('[data-testid="task.selected"]')?.textContent==='无');
   assert.equal(await q('task.detail').textContent(),'已清空');
 });
+
+async function receiptBoard(t){
+  const ui=await board(t,{tickets:0});
+  const {p,q}=ui;
+  await p.route('**/studio/project',async route=>{
+    const {projectId,action,args}=route.request().postDataJSON();
+    assert.equal(projectId,'projectA');
+    assert.equal(action,'task.history');
+    assert.equal(args.runId,'R');
+    const rounds=args.taskId==='legacy'?[{round:1,runId:'R',build:null,verifiedSource:false}]:[
+      {round:1,runId:'first',build:'441',verifiedSource:true,draftVersion:7},
+      {round:2,runId:'R',build:'443',verifiedSource:true,draftVersion:8}
+    ];
+    await route.fulfill({json:{project:projectId,taskId:args.taskId,draftId:'D28',briefId:'R28',
+      current:rounds.length,rounds,sessionId:'S28'}});
+  });
+  await p.evaluate(()=>{
+    window.originCalls=[];
+    window.addEventListener('devbaton:discuss',e=>originCalls.push(e.detail));
+    window.flow={...flow,tasks:[{id:'legacy',title:'旧数据'},{id:'T02',title:'归档附带构建'}],
+      units:{legacy:{state:'RUNNING'},T02:{state:'PASS'}}};
+  });
+  await q('events.sync').click();
+  await q('task.legacy').waitFor();
+  return ui;
+}
+test('C01 C62 switch build history without changing current round, then resume only the linked session',async t=>{
+  const {q,p}=await receiptBoard(t);
+  await q('task.T02').click();
+  await q('task.receipts').click();
+  assert.equal(await q('task.brief').textContent(),'R28');
+  assert.equal(await q('task.rounds').textContent(),'2');
+  await q('round.1').click();
+  assert.equal(await q('build.id').textContent(),'441');
+  assert.equal(await q('round.current').textContent(),'2');
+  await q('round.2').click();
+  assert.equal(await q('task.build').textContent(),'443');
+  await q('task.origin').click();
+  assert.deepEqual(await p.evaluate(()=>originCalls),[{projectId:'projectA',session:'S28'}]);
+  assert.equal(await p.getByRole('dialog').count(),0);
+});
+test('C02 unverified legacy sources offer no acceptance and foreign records never render',async t=>{
+  const {q,p}=await receiptBoard(t);
+  await q('task.legacy').click();
+  assert.equal(await q('build.state').textContent(),'未验证');
+  assert.equal(await q('accept.confirm').isDisabled(),true);
+  await q('task.history').click();
+  assert.equal(await q('build.id').textContent(),'—');
+  await p.keyboard.press('Escape');
+  await p.route('**/studio/project',route=>route.fulfill({json:{project:'other',taskId:'T02',current:3,
+    rounds:[{runId:'R',round:3,build:'forbidden',verifiedSource:true}],sessionId:'hidden'}}));
+  await q('task.T02').click();
+  await q('task.history').click();
+  await q('history.retry').waitFor();
+  assert.equal(await q('task.origin').count(),0);
+  assert.doesNotMatch(await p.getByRole('dialog').textContent(),/forbidden/);
+});
+
+test('C63 demo is isolated and live task count, selection and discussion origin survive exit',async t=>{
+  const {q,p}=await board(t,{tickets:5,flow:false});
+  await q('task.K').click();
+  await p.evaluate(()=>{
+    window.discussionCalls=[];
+    window.addEventListener('devbaton:discuss',e=>discussionCalls.push(e.detail));
+  });
+  await q('demo.play').click();
+  assert.equal(await q('merge.submit').isDisabled(),true);
+  await p.keyboard.press('/');
+  assert.equal(await p.evaluate(()=>discussionCalls.length),0);
+  await q('demo.exit').click();
+  assert.equal(await q('factory.liveCount').textContent(),'7');
+  assert.equal(await q('factory.source').textContent(),'真实项目');
+  assert.equal(await q('task.selected').textContent(),'K');
+  await q('talk.open').click();
+  assert.equal(await p.evaluate(()=>discussionCalls[0].projectId),'projectA');
+});

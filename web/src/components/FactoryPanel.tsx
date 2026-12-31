@@ -13,7 +13,7 @@ type Snapshot = Pick<WorkflowSnapshot,'info'|'runs'|'briefs'|'drafts'> & {ticket
 export type Source = { project: Project; wf: WorkflowClient; initial: Snapshot; refresh?:()=>Promise<Snapshot>; ticket?:(id:string)=>Promise<TaskRecord>;
   newTask?:()=>void;
   open: (kind: FactoryItem['kind'],id: string, note?: string) => void };
-export type PanelProps = { source?: Source; close?: () => void; projects?:Project[];
+export type PanelProps = { previewOnly?:boolean; source?: Source; close?: () => void; projects?:Project[];
   choose?:(id:string)=>void; startOnBoard?:boolean; startRunId?:string };
 const colors = ['var(--planner)','var(--developer)','var(--tester)','var(--reviewer)','var(--release)'];
 const groups: Group[] = ['all','delivery','checks','attention'];
@@ -240,7 +240,7 @@ export function FactoryPanel(props:PanelProps){
   if(props.source&&props.startOnBoard)return <FactoryStudio key={props.source.project.id} {...props} source={props.source}/>;
   return <Overview {...props}/>;
 }
-function Overview({source,close,projects,choose,startOnBoard,startRunId}:PanelProps) {
+function Overview({source,close,projects,choose,startOnBoard,startRunId,previewOnly}:PanelProps) {
   const [theme,setTheme]=useState<Theme>(initialTheme);
   const dialog=useRef<HTMLDialogElement>(null);
   const search=useRef<HTMLInputElement>(null);
@@ -300,7 +300,7 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId}:PanelPr
   function show(g?:Group,r?:number,key='') {setGroup(g);setRole(r);setFocus(key);setQuery('');}
   const toggle=()=>{show();setDemo(!demo);pause(matchMedia('(prefers-reduced-motion: reduce)').matches);};
   const cancel=()=>{if(query)setQuery('');else if(group)show();else close?.();};
-  return createPortal(<dialog className="ff-shell" ref={dialog} data-testid="factory.panel" data-appearance={theme} data-paused={demo && paused}
+  return createPortal(<dialog className="ff-shell" ref={dialog} data-testid={previewOnly?'demo.panel':'factory.panel'} data-appearance={theme} data-paused={demo && paused}
     aria-label={bi('软件工厂','Software factory')} style={{'--zoom-from':origin} as React.CSSProperties}
     onCancel={e=>{e.preventDefault();if(!creating)cancel();}}
     onKeyDown={e=>{if(!creating && (e.metaKey || e.ctrlKey) && e.key==='k'){e.preventDefault();search.current?.focus();}}}
@@ -330,7 +330,8 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId}:PanelPr
         {demo?bi('返回项目','Exit demo'):bi('动效演示','Play demo')}</button>}
       {demo&&<button className="ff-switch ff-demo" onClick={()=>pause(!paused)} data-testid="factory.pause">
         <Icon name={paused?'play':'pause'}/>{paused?bi('继续','Play'):bi('暂停','Pause')}</button>}
-      {close&&<button data-testid="factory.close" aria-label={bi('关闭工厂','Close factory')} onClick={close}><Icon name="close"/></button>}
+      {previewOnly&&<button type="button" data-testid="merge.submit" className="ff-switch" disabled title={bi('演示不会改变项目','Demo never changes the project')}>{bi('合入 PR','Merge PR')}</button>}
+      {close&&<button data-testid={previewOnly?'demo.exit':'factory.close'} aria-label={previewOnly?bi('退出演示','Exit demo'):bi('关闭工厂','Close factory')} onClick={close}>{previewOnly?bi('退出演示','Exit demo'):<Icon name="close"/>}</button>}
     </header>
     <div className="ff-body">
       <nav>{([['grid',undefined,bi('总览','Map')],['board','all',bi('看板','Board')],['alert','attention',w.groups[3]]] as const).map(([icon,g,title])=>
