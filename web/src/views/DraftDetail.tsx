@@ -371,6 +371,12 @@ export const DraftDetail: React.FC<DraftDetailProps> = ({
           <span className={`db-badge ${badgeTone}`} data-testid="pool.state">{badgeLabel}</span>
         </div>
 
+        <small className="wb-sub db-clamp-2">
+          任务 <span data-testid="plan.taskCount">{draft.tasks?.length??0}</span>
+          {' · 并行 ' }<span data-testid="plan.parallel">{waves.filter(w=>w.length>1).map(w=>w.map(t=>t.id).join('、')).join(' / ')||'无'}</span>
+          {' · 活跃运行 '}<span data-testid="plan.active">{runs.filter(r=>r.draftId===draftId && r.draftVersion===draftVersion && !['complete','cancelled','failed','archived'].includes(r.phase)).length}</span>
+          {' · UI 指导 '}<span data-testid="skills.ui">{draft.behaviors?.some(b=>b.ui?.kind&&b.ui.kind!=='none')?'已启用':'不适用'}</span>
+        </small>
         {briefMeta && (
           <small className="wb-sub db-clamp-2" title={briefMeta.title}>
             {`${bi('来源需求 · ', 'Brief · ')}${briefMeta.title}`}

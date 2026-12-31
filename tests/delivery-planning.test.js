@@ -483,3 +483,16 @@ test('desktop proposal usage is saved exactly once with a versioned reply',async
   assert.equal(report.stages.planner.models['desktop · desktop-a'].total,1250);
   assert.equal(report.total.attempts,1);
 });
+
+test('concurrent handoff of the same discussion revision creates one brief, title edits are version locked',async t=>{
+ const {call}=await setup(t);
+ const input={note:'同一需求',discussion:{id:'test-session',version:3}};
+ const [a,b]=await Promise.all([call('create_brief',{input}),call('create_brief',{input})]);
+ assert.equal(a.briefId,b.briefId);
+ const next=await call('brief_turn',{...key(a),title:'新版'});
+ assert.equal(next.title,'新版');
+ assert.equal(next.version,2);
+ await assert.rejects(call('brief_turn',{...key(b),title:'过期'}),/已更新/);
+ await assert.rejects(call('create_brief',{input:{...input,note:'不同资料'}}),/版本冲突/);
+ assert.equal((await call('list_briefs')).briefs.length,1);
+});
