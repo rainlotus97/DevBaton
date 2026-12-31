@@ -1,0 +1,114 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const {DatabaseSync}=require('node:sqlite');
+const {id,artifacts,requireThat,revisionFor}=require('../protocol.cjs');
+const {commitExists}=require('../git.cjs');
+const {decodePng}=require('../../packages/verifier/png-diff.js');
+
+const themes=['dark','light'];
+const labels={dark:'深色',light:'浅色'};
+const empty=()=>({revision:0,versions:[],history:[]});
+const isActor=a=>typeof a.actor==='string'&&a.actor.trim()&&a.actor.length<=128;
+function capture(args,store) {
+  const {route,scene,sourceSha,images}=args;
+  requireThat(typeof route==='string'&&/^\/(?!\/)[^#\\\s]{0,500}$/.test(route)&&
+    typeof scene==='string'&&scene.trim()&&scene.length<=140,'无效的页面或场景');
+  requireThat(Array.isArray(images)&&images.length>0&&images.length<=2,'需要原始截图');
+  const pair={},problems=[];
+  let width,height;
+  for(const image of images) {
+    const {png,theme,observedTheme}=image;
+    requireThat(themes.includes(theme)&&Buffer.isBuffer(png)&&png.length>=33&&png.length<=12*1024*1024&&
+      png.readUInt32BE(16)*png.readUInt32BE(20)<=16777216,'截图格式或尺寸无效');
+    const frame=decodePng(png);
+    width??=frame.width;height??=frame.height;
+    if(width!==frame.width||height!==frame.height)problems.push('视口不一致');
+    if(theme!==observedTheme||pair[theme])continue;
+    pair[theme]=store.put('image/png',png);
+  }
+  for(const theme of themes)if(!pair[theme])problems.unshift('缺少'+labels[theme]);
+  if(pair.dark&&pair.dark.sha256===pair.light?.sha256)problems.push('深浅截图重复');
+  const group=revisionFor([route,scene,width,height]);
+  return {route,scene,width,height,group,sourceSha,pair,issue:problems[0]||null};
+}
+
+function compare(doc,args,store){
+  const {active,selected,history}=describe(doc,args.id,{},store,false);
+  requireThat(selected&&selected.id===active&&args.digest===history.at(-1)?.digest&&
+    args.digest===revisionFor(selected),'参照版本冲突');
+  requireThat(selected.sourceSha!==args.sourceSha,'不能用同一提交作为候选和参照');
+  const actual=capture(args,store);
+  requireThat(!actual.issue&&actual.group===selected.group,actual.issue||'参照与候选视口或场景不同');
+  const comparisons=themes.map(theme=>require('./visual-gate.cjs').runBuiltinVisualGate({
+    truthPng:store.get(selected.pair[theme]),actualPng:store.get(actual.pair[theme]),
+    snapshot:{platform:'web',theme,stateName:actual.scene},
+    state:actual.scene,kind:'regression',artifacts:store
+  }));
+  const result={version:active,digest:args.digest,baselineSha:selected.sourceSha,candidateSha:actual.sourceSha,
+    status:comparisons.every(c=>c.status==='PASS')?'PASS':'FAIL',comparisons};
+  return {...result,receipt:store.put('visual/theme-comparison',result)};
+}
+function read(db,project) {
+  const doc=db.prepare('SELECT body FROM theme_registry WHERE project=?').get(project);
+  return doc?JSON.parse(doc.body):empty();
+}
+function describe(doc,key,access,store,preview){
+  const selected=key?doc.versions.find(v=>v.id===key):doc.versions.at(-1);
+  requireThat(!key||selected,'没有该项目的基准版本');
+  const history=doc.history.filter(h=>h.group===selected?.group);
+  const active=history.at(-1)?.id??null,previous=history.at(-2)?.id??null;
+  const result={...doc,selected,active,previous,history,canManage:access.canManage===true&&!!isActor(access)};
+  // Only the currently inspected image pair is sent to the local preview.
+  if(preview&&selected)result.preview=Object.fromEntries(Object.entries(selected.pair).map(([theme,ref])=>
+    [theme,'data:image/png;base64,'+store.get(ref).toString('base64')]));
+  return result;
+}
+
+// Access is supplied by the trusted host, never read from a browser request.
+// A capturer can stage frames but promotion is a separate, revision-locked operation.
+function createBaselines({project,repo,state}) {
+  id(project,'project');
+  const root=path.join(state,'theme-baselines',project);
+  const store=artifacts(path.join(root,'images'));
+  return async (action,args={},access={})=>{
+    requireThat(['baseline.list','baseline.preview','baseline.stage','baseline.confirm','baseline.restore','baseline.verify','baseline.compare'].includes(action),
+      '未知的基准操作');
+    const stage=action==='baseline.stage';
+    const approve=action==='baseline.confirm'||action==='baseline.restore';
+    const worker=stage||action==='baseline.compare';
+    if(worker||approve)requireThat(isActor(access)&&(worker?access.canStage===true:access.canManage===true),'没有基准管理权限');
+    if(worker)await commitExists(repo,args.sourceSha);
+    fs.mkdirSync(root,{recursive:true,mode:0o700});
+    const db=new DatabaseSync(path.join(root,'registry.sqlite'));
+    try{
+      db.exec('PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS theme_registry(project TEXT PRIMARY KEY,body TEXT NOT NULL)');
+      if(stage||approve)db.exec('BEGIN IMMEDIATE');
+      const doc=read(db,project),at=new Date().toISOString();
+      if(action==='baseline.compare')return compare(doc,args,store);
+      let key=args.id;
+      if(stage){
+        key='B'+(doc.versions.length+1);
+        doc.versions.push({...capture(args,store),id:key,actor:access.actor,at});
+      }
+      if(approve){
+        requireThat(args.revision===doc.revision,'版本冲突，请重新查看参照');
+        requireThat(typeof key==='string'&&key,'请选择参照版本');
+        const {selected,previous,active}=describe(doc,key,access,store,false);
+        requireThat(!selected.issue,selected.issue);
+        requireThat(key!==active,'此版本已生效');
+        if(action==='baseline.restore')requireThat(key===previous,'只能回退到上一历史版本');
+        for(const theme of themes)store.get(selected.pair[theme]);
+        doc.history.push({id:key,group:selected.group,previous:active,actor:access.actor,at,action,
+          sourceSha:selected.sourceSha,digest:revisionFor(selected)});
+      }
+      if(stage||approve){
+        doc.revision++;
+        db.prepare('INSERT OR REPLACE INTO theme_registry(project,body) VALUES(?,?)').run(project,JSON.stringify(doc));
+        db.exec('COMMIT');
+      }
+      return describe(doc,key,access,store,action==='baseline.preview'||action==='baseline.verify');
+    } finally {db.close();}
+  };
+}
+module.exports={createBaselines};

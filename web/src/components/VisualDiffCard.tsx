@@ -72,12 +72,12 @@ export function useAsset(ref: ArtifactRef | undefined, read?: ReadArtifact, json
 function StructureRecord({ record, read, label }: { record: ArtifactRef; read: ReadArtifact; label: string }) {
   const [open, setOpen] = useState(false);
   const data = useAsset(open ? record : undefined, read, true);
-  return <details onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{label}</summary>
+  return <div>
+    <button type="button" className="subtle" aria-expanded={open} onClick={()=>setOpen(!open)}>{label} {open?'−':'+'}</button>
     {open && <pre style={{ maxHeight: 320, overflow: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
       {data?.text || (data?.error ? bi('结构工件读取失败', 'Artifact unavailable') : bi('加载中…', 'Loading…'))}
     </pre>}
-  </details>;
+  </div>;
 }
 
 function Slider({ left, right }: { left: string; right: string }) {
@@ -90,7 +90,14 @@ function Slider({ left, right }: { left: string; right: string }) {
     <div className="wb-sub" style={{ display: 'flex', justifyContent: 'space-between' }}>
       <span>{bi('设计基准', 'Reference')}</span><span>{bi('实际组件', 'Actual')}</span>
     </div>
-    <div data-testid="visual.mask" style={{ position: 'relative', touchAction: 'pan-y', cursor: 'ew-resize', userSelect: 'none' }}
+    <div data-testid="visual.mask" role="slider" tabIndex={0} aria-valuenow={split}
+      aria-label={bi('拖动对比设计与实际','Compare reference and actual')} aria-valuemin={0} aria-valuemax={100}
+      onKeyDown={e=>{
+        const moves:Record<string,number>={ArrowLeft:split-1,ArrowDown:split-1,ArrowRight:split+1,ArrowUp:split+1,Home:0,End:100,PageUp:split+10,PageDown:split-10};
+        if(!Object.hasOwn(moves,e.key))return;
+        e.preventDefault();e.stopPropagation();setSplit(Math.max(0,Math.min(100,moves[e.key])));
+      }}
+      style={{ position: 'relative', touchAction: 'pan-y', cursor: 'ew-resize', userSelect: 'none' }}
       onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); move(e); }}
       onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) move(e); }}>
       <img alt={bi('实际组件', 'Actual')} src={right} draggable={false} style={{ width: '100%', display: 'block' }} />
@@ -99,8 +106,15 @@ function Slider({ left, right }: { left: string; right: string }) {
       <span style={{ position: 'absolute', top: 0, left: split + '%', bottom: 0, borderLeft: '2px solid white',
         boxShadow: '0 0 3px #0c223b' }} />
     </div>
-    <input aria-label={bi('拖动对比设计与实际', 'Compare reference and actual')} style={{ width: '100%', margin: '6px 0' }}
-      type="range" min="0" max="100" value={split} onChange={e => setSplit(Number(e.currentTarget.value))} />
+    <div aria-hidden="true" style={{height:15,margin:'4px 6px',paddingTop:6,cursor:'ew-resize',touchAction:'pan-y'}}
+      onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);move(e)}}
+      onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId))move(e)}}>
+      <div style={{height:3,background:'var(--line)',borderRadius:2}}>
+      <div style={{width:split+'%',height:3,borderRadius:2,background:'var(--db-blue-fg)',position:'relative'}}>
+        <i style={{display:'block',position:'absolute',right:-5,top:-4,width:11,height:11,borderRadius:10,background:'var(--db-blue-fg)'}}/>
+      </div>
+      </div>
+    </div>
   </div>;
 }
 
@@ -188,11 +202,11 @@ export function VisualDiffCard(props: VisualDiffCardProps) {
     {expanded && <>
       <div className="wb-card-head">
         <span className="wb-sub">{v.algorithm}</span>
-        {!!history.length && <select aria-label={bi('历史版本', 'History')} value={index} onChange={e => setIndex(Number(e.target.value))}>
-          {attempts.map((a, i) => <option key={i} value={i}>
-            {i ? bi('历史版本 ', 'Previous ') + i : bi('当前版本', 'Current')} · {a.status} · {a.algorithm}
-          </option>)}
-        </select>}
+        {!!history.length && <div role="listbox" aria-label={bi('历史版本', 'History')} style={{display:'flex',gap:5,flexWrap:'wrap'}}>
+          {attempts.map((a,i)=><button type="button" role="option" key={i} aria-selected={index===i}
+            data-testid={'visual.version.'+i} onClick={()=>setIndex(i)} className={index===i?'db-badge blue':'subtle'}
+            title={a.algorithm}>{i ? bi('历史版本 ', 'Previous ') + i : bi('当前版本', 'Current')} · {a.status}</button>)}
+        </div>}
       </div>
       {v.regions?.map(r => <div key={r.id} className="wb-card-head"><span>{r.id}</span>
         <span className={'db-badge ' + (r.passed ? 'green' : 'red')}>{r.passed ? 'PASS' : 'FAIL'} · {r.edgeCheck && <>{bi('原始 ', 'Raw ')}{r.diffPercent}% · {bi('已核验文字边缘 ', 'Verified text edges ')}{r.edgeCheck.edges}px · {bi('剩余 ', 'Residual ')}</>}{r.edgeCheck?.residualPercent ?? r.diffPercent}% / {r.maxDiffPercent}%</span></div>)}
