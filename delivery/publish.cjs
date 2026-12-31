@@ -281,7 +281,17 @@ function gitHubPublisher(config) {
 // This endpoint is deliberately separate from draft creation. Every call is bound to
 // the previously published branch, its unchanged destination and an explicit user choice.
 const merging = new Set();
-async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(25000)) {
+function requireMergeChecks(config, run, artifacts) {
+  const result = require('./merge-checks.cjs').evaluate(config, run, artifacts);
+  const complete = (run.requiredChecks || []).every(name => {
+    const rows = run.evidence.filter(c=>c.check===name);
+    return rows.length===1 && rows[0].status==='PASS' && !verifyGate(run,rows,[name]).length;
+  });
+  check(result.eligible && complete, 'MERGE_CHECKS_REQUIRED',
+    '自动合入须同时通过视觉差异与 TDD 验收 · ' + (result.tdd.reason || result.visual.reason || '请重新验证本次提交'));
+}
+
+async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(25000), artifacts) {
   check(gates.mergeAllowed(run),'BLOCK_PENDING','补测通过前不能合入');
   const settings = {...config.github,...config.release};
   const { candidateSha, repository, target, pr, decision } = run;
@@ -300,6 +310,8 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
     approval.acceptanceKey === decision.acceptanceKey && approval.target === target &&
     approval.repository === repository && approval.sha === candidateSha && approval.baseSha === run.baseline.baseSha,
     'MERGE_AUTHORIZATION_REQUIRED','合并需单独确认当前已发布的 PR、候选与目标分支');
+  check(!isProtectedBranch(target, policy.protectedBranches), 'PROTECTED_BRANCH', '受保护分支 ' + target + ' 禁止自动合并');
+  requireMergeChecks(config, run, artifacts);
   const key = [repository,pr.number].join('#');
   check(!merging.has(key),'MERGE_IN_PROGRESS','正在核对该 PR，请勿重复操作');
   merging.add(key);
@@ -347,6 +359,7 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
     if (status !== 'ready') return {status};
     const changed = state(await current());
     if (changed) return {status:changed};
+    requireMergeChecks(config, run, artifacts);
     try {
       const mergeMethod = ['merge', 'squash', 'rebase'].includes(settings.mergeMethod) ? settings.mergeMethod : 'merge';
       const result = await call(route + '/merge',{method:'PUT',body:JSON.stringify({sha:candidateSha,merge_method:mergeMethod})});
@@ -360,10 +373,10 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
   } finally { merging.delete(key); }
 }
 
-async function mergePullRequest(config, run, approval, signal = AbortSignal.timeout(25000)) {
+async function mergePullRequest(config, run, approval, signal = AbortSignal.timeout(25000), artifacts) {
   check(gates.mergeAllowed(run),'BLOCK_PENDING','补测通过前不能合入');
   const policy = policyFor(config);
-  if (policy.provider === 'github') return mergeGitHub(config, run, approval, signal);
+  if (policy.provider === 'github') return mergeGitHub(config, run, approval, signal, artifacts);
   const settings = { ...(config.github || {}), ...(config.release || {}) };
   const { candidateSha, repository, target, pr, decision } = run;
   const branch = publicationBranch(run.id, decision, config);
@@ -371,17 +384,25 @@ async function mergePullRequest(config, run, approval, signal = AbortSignal.time
     'PROTECTED_BRANCH', '受保护分支 ' + target + ' 禁止自动合并');
   check(policy.autoMerge && config.profile === 'delivery' && run.profile === 'delivery' &&
     run.phase === 'complete' && !run.paused && !run.testOnly && decision?.action === 'draft_pr' &&
-    pr?.status === 'PASS' && pr.candidateSha === candidateSha && pr.number > 0 &&
+    pr?.status === 'PASS' && pr.candidateSha === candidateSha && pr.branch === branch && pr.number > 0 &&
+    Number.isSafeInteger(pr.number) && decision.acceptanceKey === acceptanceKey(run) &&
+    decision.target === target && decision.repository === repository && decision.candidateSha === candidateSha &&
+    settings.repository === repository && settings.target === target && approval?.baseSha === run.baseline.baseSha &&
     approval?.confirm === true && approval.runId === run.id && approval.number === pr.number &&
     approval.acceptanceKey === decision.acceptanceKey && approval.target === target &&
     approval.repository === repository && approval.sha === candidateSha,
     'MERGE_AUTHORIZATION_REQUIRED', '合并需单独确认当前已发布的 PR/MR、候选与目标分支');
+  requireMergeChecks(config, run, artifacts);
   const forge = createForgeClient(policy.provider, settings, branch, run, signal);
   const state = await forge.getState(pr.number);
   if (state.merged) return { status: 'already-merged' };
   if (!state.open || state.draft) return { status: 'waiting' };
+  check(state.headSha === candidateSha && state.headRef === branch && state.baseRef === target,
+    'PR_CHANGED', '远端候选或分支已变化');
+  if (state.baseSha !== approval.baseSha) return { status: 'base-changed' };
   if (state.conflict) return { status: 'return-to-developer' };
   if (!state.mergeable) return { status: 'waiting' };
+  requireMergeChecks(config, run, artifacts);
   const res = await forge.merge(pr.number, candidateSha);
   return res.merged ? { status: 'merged', sha: res.sha } : { status: 'waiting' };
 }

@@ -105,10 +105,11 @@ function inspectControl(nodes, action) {
   return { ...detail, value: '唯一可见' };
 }
 
-async function webControl(page, step, signal, timeout) {
+async function webControl(page, step, signal, timeout, baseline = false) {
   const locator = page.getByTestId(step.testId);
   const end = performance.now() + timeout;
   const comparing = controls.includes(step.action) && step.action !== 'visible';
+  let previous, stableSince;
   for (;;) {
     signal.throwIfAborted();
     const { masked, reason, value, ...detail } = await locator.evaluateAll(inspectControl, step.action);
@@ -137,14 +138,23 @@ async function webControl(page, step, signal, timeout) {
         return { observed: value, ...detail };
       } catch (error) { throw Object.assign(error, { detail }); }
     }
-    if (remaining <= 0) throw Object.assign(new Error('等待控件超时'), {
-      name: 'TimeoutError', observed: reason ?? value, detail
-    });
+    // Only the pre-development measurement distinguishes a stable observed
+    // mismatch from an absent, ambiguous or still-changing control.
+    if (baseline && comparing && !reason && value !== undefined) {
+      if (previous !== value) stableSince = performance.now();
+      previous = value;
+    } else previous = undefined;
+    if (remaining <= 0) {
+      const mismatch = previous !== undefined && performance.now() - stableSince >= 100;
+      throw Object.assign(new Error(mismatch ? '基线断言不符' : '等待控件超时'), {
+        name: mismatch ? 'AssertionError' : 'TimeoutError', observed: reason ?? value, detail
+      });
+    }
     await delay(Math.min(remaining, 60), undefined, { signal });
   }
 }
 
-async function webStep(page, step, url, signal, timeout) {
+async function webStep(page, step, url, signal, timeout, baseline) {
   if (step.action === 'back') {
     const before = page.url();
     const response = await page.goBack();
@@ -156,7 +166,7 @@ async function webStep(page, step, url, signal, timeout) {
     requireThat(!response || response.ok(), 'HTTP ' + response?.status());
     return { observed: step.action === 'go' ? '页面已打开' : '页面已刷新' };
   }
-  if (step.action !== 'response') return webControl(page, step, signal, timeout);
+  if (step.action !== 'response') return webControl(page, step, signal, timeout, baseline);
   const response = await page.request.fetch(url(step.path), { method: step.method || 'GET',
     ...(step.body !== undefined ? { data: step.body } : {}), maxRedirects: 0, timeout });
   try {
@@ -229,7 +239,7 @@ async function webCases(spec, cases, context, artifacts) {
       const timeout = spec.stepTimeoutMs ?? 5000;
       const record = caseRecord(test, 'web/steps', artifacts);
       const clients = new Map(), network = [];
-      let page;
+      let page, pageError = false;
       const trail = journal(test, context, artifacts, () => page.screenshot({ timeout: 5000, scale: 'css',
         mask: [page.locator('input:not([type=checkbox],[type=radio],[type=button],[type=submit]),textarea,[contenteditable=true]')] }));
       async function openClient(name, relaunch = false) {
@@ -246,7 +256,7 @@ async function webCases(spec, cases, context, artifacts) {
           if (request.isNavigationRequest() && new URL(request.url()).origin !== origin.origin) return route.abort();
           return route.continue();
         });
-        fresh.on('pageerror', () => trail.log(name + ' pageerror'));
+        fresh.on('pageerror', () => { pageError = true; trail.log(name + ' pageerror'); });
         fresh.on('console', entry => trail.log(name + ' console/' + entry.type()));
         fresh.on('response', response => {
           if (context.traceOnFailure && network.length < 250) {
@@ -295,7 +305,7 @@ async function webCases(spec, cases, context, artifacts) {
           page = await openClient(name, step.action === 'relaunch');
           if (opening) await navigate(page);
           const observation = step.action === 'relaunch' ? { observed: '应用已重启' }
-            : await webStep(page, step, url, context.signal, timeout);
+            : await webStep(page, step, url, context.signal, timeout, context.tddBaseline);
           requireThat(new URL(page.url()).origin === origin.origin, '页面离开了受测站点');
           const inspect = controls.includes(step.action) && spec.screenHealth !== false
             ? (bytes, capture, log) => require('./verify/health.cjs').screenHealth(
@@ -340,6 +350,7 @@ async function webCases(spec, cases, context, artifacts) {
           /net::ERR_CONNECTION_(REFUSED|RESET)|Target page, context or browser has been closed/.test(error.message)) throw error;
         if (['fill', 'select'].includes(current.action)) error.observed = '输入或选择失败，请检查控件状态';
         if (context.traceOnFailure) network.forEach(line => trail.log('network ' + line));
+        if (context.tddBaseline && pageError) error.category = 'PAGE_ERROR';
         await trail.failed(error);
         const row = trail.finish(record.fail(error));
         // Legacy consumers show the first two failure thumbnails. The timeline
@@ -524,6 +535,8 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       directory = await worktree(config.repo, path.join(stateDir, 'candidates'), key, request.candidateSha, signal);
       const web = config.v3?.platforms?.web;
       const context = { cwd: directory, signal, candidateSha: request.candidateSha,
+        tddBaseline: request.operation === 'tdd-red' && request.mergeVerification?.stage === 'red' &&
+          request.baseSha === request.candidateSha,
         evidence: config.v3 ? { ...config.v3.testing?.evidence,
           ...(request.platform === 'web' && web?.screenshots && { screenshots: web.screenshots }) } : null,
         traceOnFailure: request.platform === 'web' && web?.trace === 'on_failure' };
@@ -696,6 +709,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       const deviceHold = unavailable && rejected?.status === 'UNAVAILABLE'
         ? { code: unavailable.category, message: unavailable.summary } : undefined;
       finalResult = { status: missing.length ? rejected?.status || 'NOT_RUN' : checks.some(check => check.status === 'BLOCK') ? 'BLOCK' : 'PASS', checks, missing, ...deviceHold, ...modelError };
+      if (request.mergeVerification) finalResult.mergeProof = require('./merge-checks.cjs').proof(request, checks);
       return finalResult;
     } finally {
       try {

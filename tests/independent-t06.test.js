@@ -196,6 +196,7 @@ console.log(JSON.stringify({session_id:'dev-settings',result:'changed'}));`);
   assert.equal(calls.filter(x=>x==='test').length,2);
   assert.equal(state.evidence.find(x=>x.check==='qa').status,'PASS');
   assert.equal(state.evidence.find(x=>x.check==='review').status,'PASS');
+  assert.equal(state.evidence.find(x=>x.check==='review').findings[0].severity,'note');
   assert.equal(state.decision,undefined);
   assert.ok(!calls.includes('publish'));
 });

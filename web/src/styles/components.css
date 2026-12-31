@@ -58,6 +58,11 @@
 }
 
 /* Desktop Viewport Lock: eliminate outer whole-page vertical scrolling & align column heights */
+.db-merge-checks {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:none;
+  font-size:13px; padding:0 2px;
+}
+.db-merge-checks .wb-sub { flex:1 1 200px; overflow-wrap:anywhere; }
 .db-page-fill {
   display: flex;
   flex-direction: column;

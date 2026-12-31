@@ -1,0 +1,87 @@
+import type { RunSummary, TaskRecord, WorkflowSnapshot } from '../types';
+import { bi, labelPhase } from './i18n';
+
+export const lanes = ['plan','build','verify','attention','end'] as const;
+export type Lane = typeof lanes[number];
+export type Group = 'all' | 'delivery' | 'checks' | 'attention';
+export type FactoryItem = {
+  key: string; id: string; kind: 'brief' | 'draft' | 'run' | 'tickets'; ticket?:TaskRecord; title: string;
+  lane: Lane; role: number; label: string; checkOnly?: boolean;
+  run?: RunSummary; progress?: number; stageProgress?: number; updatedAt?: string; version?: number;
+  follows?: string[];
+};
+
+export function laneOf(run: RunSummary): Lane {
+  if (run.phase === 'complete') return run.mergePending ? 'attention' : 'end';
+  if (run.testingBase) return 'verify';
+  if (run.paused || run.hold || run.reason || run.waiting?.manual?.length || run.waitingForCandidate ||
+    ['PAUSED','AWAITING_ACCEPTANCE','WAITING_CANDIDATE'].includes(run.deliveryStatus || '') ||
+    ['manual','awaiting_acceptance'].includes(run.phase)) return 'attention';
+  if (run.waiting?.scheduled?.length || run.deliveryStatus === 'SCHEDULED' || run.phase === 'preflight') return 'plan';
+  if (['develop','integrate'].includes(run.phase)) return 'build';
+  if (['review','test','publish'].includes(run.phase)) return 'verify';
+  return 'attention';
+}
+
+export function phaseLabel(run: RunSummary) {
+  if (run.testingBase) return bi('验证开发前基线','Testing approved base');
+  if (run.phase === 'complete') {
+    if(run.mergePending) return 'PR #'+run.pr?.number+' · '+(run.dualPassed?bi('待合入核对','Check merge'):bi('验收未通过','Checks blocked'));
+    if(['merged','already-merged'].includes(run.mergeResult?.status||''))return bi('已合入','Merged');
+    if (run.closed || run.decision?.action === 'closed') return bi('已终止','Closed');
+    if (run.manualAccepted || run.deliveryStatus === 'ARCHIVED') return bi('已归档','Archived');
+    return bi('运行结束','Finished');
+  }
+  if (run.phase === 'manual' && run.localCheckStatus === 'RUNNING') return bi('本地检查中','Checking locally');
+  if (run.phase === 'manual' || run.phase === 'awaiting_acceptance') return labelPhase(run.phase);
+  if (run.waitingForCandidate || run.deliveryStatus === 'WAITING_CANDIDATE') return bi('待提交候选','Awaiting candidate');
+  if (run.waiting?.manual?.length) return bi('待放行','Awaiting start');
+  if (run.deliveryStatus === 'AWAITING_ACCEPTANCE') return labelPhase('awaiting_acceptance');
+  if (run.paused || run.reason || run.hold || run.deliveryStatus === 'PAUSED') return bi('已暂停','Paused');
+  if (run.waiting?.scheduled?.length || run.deliveryStatus === 'SCHEDULED') return bi('已预约','Scheduled');
+  return labelPhase(run.phase);
+}
+
+export function factoryItems({runs,drafts,briefs,tickets=[]}: Pick<WorkflowSnapshot,'runs'|'drafts'|'briefs'> & {tickets?:TaskRecord[]}) {
+  const linked = new Set(drafts.map(d => d.briefId));
+  const cards: FactoryItem[] = briefs.filter(b => !linked.has(b.id)).map(b => ({
+    key: 'brief-' + b.id, kind: 'brief', id: b.id, title: b.title || b.planTitle || b.id,
+    label: b.proposed ? bi('待确认提案','Proposed') : bi('需求讨论','Brief'), lane: 'plan', role: 0, updatedAt:b.updatedAt, version:b.version
+  }));
+  // A run keeps its own identity across retries. Only the first matching
+  // delivery can take over a draft or its brief, never a test-only run.
+  const pending = new Map(drafts.map(d => [d.id,d]));
+  const fromBrief = (id?:string) => id ? ['brief-' + id] : [];
+  for (const r of runs) {
+    const checkOnly = r.testOnly || r.profile === 'candidate';
+    const draft = !checkOnly && r.draftId && pending.get(r.draftId);
+    let follows: string[] | undefined;
+    if (draft && draft.version === r.draftVersion) {
+      follows = ['draft-' + draft.id, ...fromBrief(draft.briefId)];
+      pending.delete(draft.id);
+    }
+    const role = r.phase === 'review' ? 3 : r.testingBase || r.phase === 'test' || r.phase === 'preflight' ? 2 :
+      ['develop','integrate'].includes(r.phase) ? 1 : 4;
+    cards.push({key:'run-' + r.id, follows, kind:'run', id:r.id, run:r, title:r.title || r.id, lane:laneOf(r), role, checkOnly,
+      label:(r.simulation ? bi('演练 · ','Simulation · ') : '') + phaseLabel(r)});
+  }
+  for (const d of pending.values()) {
+    cards.push({key:'draft-' + d.id, follows:fromBrief(d.briefId), kind:'draft', id:d.id, title:d.title || d.id,
+      lane:'plan', role:0, label:bi('待排期','Pending') + ' · v' + d.version, updatedAt:d.updatedAt, version:d.version});
+  }
+  for(const ticket of tickets) {
+    if(ticket.draftId)continue;
+    const lane:Lane = ticket.status==='doing'?'build':ticket.status==='verify'?'attention':ticket.status==='done'?'end':'plan';
+    const label = lane==='build'?bi('处理中','In progress'):lane==='attention'?bi('待验收','Needs review'):
+      lane==='end'?bi('已完成','Done'):bi('待开始','To do');
+    cards.push({key:'tickets-'+ticket.taskId,id:ticket.taskId,kind:'tickets',ticket,title:ticket.title || ticket.note || ticket.taskId,
+      label,lane,role:lane==='plan'?0:lane==='build'?1:lane==='attention'?2:4,updatedAt:ticket.updatedAt,version:ticket.version});
+  }
+  return cards;
+}
+
+export function inGroup(card: FactoryItem, group: Group) {
+  if (group === 'attention') return card.lane === 'attention';
+  if (group === 'checks') return !!card.checkOnly;
+  return group === 'all' || !card.checkOnly;
+}

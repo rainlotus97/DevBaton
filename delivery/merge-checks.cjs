@@ -1,0 +1,151 @@
+'use strict';
+
+const { createHash } = require('node:crypto');
+const { VERSION, SHA, HASH, requireThat, artifactRef, hash, json, revisionFor } = require('./protocol.cjs');
+const { checkedTrace, isBlackbox } = require('./blackbox.cjs');
+const { runBuiltinVisualGate } = require('./verify/visual-gate.cjs');
+
+// Bind a tester receipt to the exact dispatch. QA and review are separately
+// authorized by the normal delivery gates. A generic PASS has no such receipt.
+function proof(req, checks) {
+  const scope = ['merge-checks/v1', req.runId, req.jobKey, req.revision, req.platform,
+    req.baseSha, req.candidateSha, req.mergeVerification, req.cases];
+  return Object.fromEntries(checks.filter(c => c.check !== 'qa').map(c => [c.check, revisionFor([scope, c])]));
+}
+
+function receipt(run, attempt, name, red = false) {
+  const candidateSha = red ? run.baseline.baseSha : run.candidateSha;
+  const round = red ? 1 : run.round;
+  const rows = attempt?.result?.checks?.filter(c => c.check === name);
+  const row = rows?.[0];
+  requireThat(rows?.length === 1 && attempt.jobId && attempt.round === round && !attempt.stopped &&
+    attempt.candidateSha === candidateSha && row.version === VERSION && row.platform === run.platform &&
+    row.revision === run.revision && row.candidateSha === candidateSha, '检查回执与当前提交不符');
+  const req = { runId: run.id, jobKey: attempt.jobId, revision: run.revision, platform: run.platform, candidateSha,
+    baseSha: run.baseline.baseSha, mergeVerification: { planHash: run.planHash, stage: red ? 'red' : 'green', round },
+    cases: red ? run.baseline.cases.filter(c => c.check === 'functional') : run.baseline.cases };
+  requireThat(attempt.result.mergeProof?.[name] === proof(req, [row])[name], '缺少本次计划的测试回执');
+  if (!red) {
+    const current = run.evidence.filter(c => c.check === name);
+    requireThat(current.length === 1 && revisionFor(current[0]) === revisionFor(row), '候选证据已变化');
+  }
+  return row;
+}
+
+function functional(run, attempt, store, red) {
+  const cases = run.baseline.cases.filter(c => c.check === 'functional');
+  const row = receipt(run, attempt, 'functional', red);
+  requireThat(cases.length && row.cases?.length === cases.length, '功能用例覆盖不完整');
+  const failed = [];
+  for (const test of cases) {
+    const matches = row.cases.filter(c => c.id === test.id);
+    const item = matches[0];
+    requireThat(matches.length === 1 && item.capture?.status === 'captured', '功能用例缺少截图');
+    const failure = red && item.status === 'FAIL';
+    checkedTrace(test, item, run.platform, store, row.candidateSha, failure);
+    if (failure) failed.push(test.id);
+  }
+  requireThat(row.status === (failed.length ? 'FAIL' : 'PASS'), '功能结论与断言不一致');
+  return failed;
+}
+
+function read(store, ref, type) {
+  requireThat(artifactRef(ref).type === type, '证据类型不符');
+  return store.get(ref);
+}
+
+// Re-run the configured comparison without modifying the evidence store.
+const digestStore = { put(type, data) {
+  return { version: VERSION, type, sha256: Buffer.isBuffer(data) ? hash(data) : revisionFor(data) };
+} };
+
+function visual(run, attempt, store, name, spec) {
+  const row = receipt(run, attempt, name);
+  const cases = run.baseline.cases.filter(c => c.check === name);
+  requireThat(row.status === 'PASS' && !row.notApplicable && cases.length <= 1 &&
+    (row.cases || []).length === cases.length && cases.every(c => row.cases[0].id === c.id && row.cases[0].status === 'PASS'),
+    '视觉检查未全部通过');
+  const ir = read(store, row.baseline.ir, 'ir2/document');
+  const truthPng = read(store, row.baseline.truth, 'image/png');
+  for (const [key, bytes] of Object.entries({ ir, truth: truthPng })) {
+    const pin = run.visualBaselines[name][key];
+    const actual = createHash(pin.length === 64 ? 'sha256' : 'sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+    requireThat(pin === actual, '视觉基准与审批版本不符');
+  }
+  requireThat(artifactRef(row.images.truth).sha256 === row.baseline.truth.sha256, '基准截图不匹配');
+  const actualPng = read(store, row.images.actual, 'image/png');
+  const external = !!spec.verifier;
+  let snapshot, theme;
+  if (external) {
+    const report = JSON.parse(read(store, row.report, 'visual/report'));
+    requireThat(report.status === 'PASS' && !report.cases?.some(c => c.status !== 'PASS'), '外部视觉检查未通过');
+    theme = report.theme;
+    requireThat((spec.theme === undefined || theme === spec.theme) &&
+      (spec.state === undefined || (report.stateName ?? report.state) === spec.state), '外部截图状态或外观不符');
+  } else {
+    snapshot = JSON.parse(read(store, row.snapshot, 'visual/snapshot'));
+    requireThat(snapshot.platform === run.platform && snapshot.stateName === (spec.state ?? 'default') &&
+      ((run.platform !== 'web' && spec.theme === undefined) || snapshot.theme === (spec.theme ?? 'light')), '截图状态或外观不符');
+    theme = snapshot.theme;
+    read(store, row.structure, 'visual/structure');
+    read(store, row.images.diff, 'image/png');
+  }
+  const result = runBuiltinVisualGate({ ...spec, truthPng, actualPng, irJson: external ? undefined : JSON.parse(ir),
+    snapshot, cases, artifacts: digestStore, outputDir: undefined });
+  requireThat(result.status === 'PASS', '视觉差异超出阈值');
+  if (!external && row.original) {
+    read(store, row.original, 'image/png');
+    result.images.original = row.original;
+  }
+  if (!external) requireThat(json(result.visualDiff) === json(row.visualDiff) && json(result.images) === json(row.images) &&
+    json(result.structure) === json(row.structure), '视觉差异与实测结果不符');
+  return { check: name, theme, diffPercent: result.metrics.diffPercent,
+    maxDiffPercent: result.metrics.maxDiffPercent };
+}
+
+function evaluate(config, run, store) {
+  const { round, revision, candidateSha } = run;
+  const baseSha = run.baseline?.baseSha;
+  const stages = run.stageAttempts || [];
+  const red = stages.find(a => a.stage === 'tdd-red');
+  const green = stages.findLast(a => a.stage === 'test' && a.round === round && a.candidateSha === candidateSha);
+  const result = { round, revision, candidateSha, baseSha, eligible: false };
+  const pending = { status: 'PENDING', reason: '等待本轮候选验证' };
+  const missing = { status: 'NOT_RUN', reason: '当前计划未启用双验收' };
+  const fail = reason => ({ status: 'FAIL', reason });
+  if (run.mergeVerification !== true || !HASH.test(run.planHash) || !SHA.test(baseSha)) {
+    return { ...result, tdd: missing, visual: missing };
+  }
+  const required = run.requiredChecks || [];
+  const visuals = required.filter(name => config.checks?.[name]?.mode === 'visual');
+  const tddCheck = () => {
+    if (!required.includes('functional') || !isBlackbox(config.checks?.functional, run.platform))
+      return fail('缺少可执行的功能用例');
+    if (!red) return { status: 'PENDING', reason: '等待开发前基线测试' };
+    if (red.status === 'PASS') return fail('基线已通过，未复现失败');
+    if (red.status !== 'FAIL' || red.result?.status !== 'FAIL' || stages.indexOf(red) !== stages.findIndex(a => a.stage !== 'preflight'))
+      return fail('开发前未取得有效红灯');
+    let redIds;
+    try { redIds = functional(run, red, store, true); }
+    catch { return fail('基线断言、截图或步骤记录无效'); }
+    if (!redIds.length) return fail('没有可复核的失败断言');
+    if (!green) return { ...pending, redIds };
+    try { functional(run, green, store, false); }
+    catch { return { ...fail('候选用例未全绿或证据不完整'), redIds }; }
+    return { status: 'PASS', redIds, cases: run.baseline.cases.filter(c => c.check === 'functional').length };
+  };
+  result.tdd = tddCheck();
+  if (!visuals.length) result.visual = fail('未配置视觉基准检查');
+  else if (!green) result.visual = pending;
+  else {
+    try {
+      const comparisons = visuals.map(name => visual(run, green, store, name, config.checks[name]));
+      result.visual = { status: 'PASS', comparisons };
+    } catch { result.visual = fail('视觉差异未通过或证据不完整'); }
+  }
+  result.eligible = result.tdd.status === 'PASS' && result.visual.status === 'PASS' &&
+    SHA.test(candidateSha) && candidateSha !== baseSha && green?.status === 'PASS' && green.result?.status === 'PASS';
+  return result;
+}
+
+module.exports = { proof, evaluate };

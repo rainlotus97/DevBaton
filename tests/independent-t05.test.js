@@ -83,10 +83,11 @@ test('explicit approval checks remote SHA, reviews and CI, reconciles a lost mer
   const { once } = require('node:events');
   const { acceptanceKey } = require('../delivery/protocol.cjs');
   const { mergeGitHub } = require('../delivery/publish.cjs');
-  const sha='a'.repeat(40), baseSha='b'.repeat(40), repository='demo/fixture', target='main';
+  const sha='a'.repeat(40), baseSha='b'.repeat(40), repository='demo/fixture', target='dev';
   const run={id:'run-merge',profile:'delivery',phase:'complete',candidateSha:sha,baseline:{baseSha},
     target,repository,planHash:'c'.repeat(64),evidence:[],round:1,
     pr:{status:'PASS',candidateSha:sha,branch:'codex/run-merge',number:8}};
+  const {store,checks}=require('./merge-evidence-fixture.cjs').installEvidence(t,run);
   const key=acceptanceKey(run);
   run.decision={action:'draft_pr',acceptanceKey:key,candidateSha:sha,target,repository};
   const approval={confirm:true,runId:run.id,sha,baseSha,number:8,target,repository,acceptanceKey:key};
@@ -110,11 +111,12 @@ test('explicit approval checks remote SHA, reviews and CI, reconciles a lost mer
   server.listen(0,'127.0.0.1');await once(server,'listening');
   process.env.DBT_FIXTURE_TOKEN='fixture';
   t.after(()=>{server.close();server.closeAllConnections();delete process.env.DBT_FIXTURE_TOKEN});
-  const config={profile:'delivery',github:{api:'http://127.0.0.1:'+server.address().port,repository,target,
+  const config={profile:'delivery',checks,github:{api:'http://127.0.0.1:'+server.address().port,repository,target,
     testRemote:os.tmpdir(),tokenEnv:'DBT_FIXTURE_TOKEN',autoMerge:true}};
-  const runOnce=async()=> (await mergeGitHub(config,run,approval)).status;
+  const runOnce=async()=> (await mergeGitHub(config,run,approval,undefined,store)).status;
   for(const changed of [{confirm:false},{number:7},{sha:baseSha},{baseSha:sha},{target:'old'},{acceptanceKey:'stale'}])
     await assert.rejects(mergeGitHub(config,run,{...approval,...changed}),/单独确认/);
+  await assert.rejects(mergeGitHub(config,run,approval), /视觉差异与 TDD/);
   assert.equal(reads,0);
   assert.equal(await runOnce(),'waiting');
   pr.draft=false;pr.mergeable=false;assert.equal(await runOnce(),'return-to-developer');

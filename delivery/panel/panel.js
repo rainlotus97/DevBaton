@@ -612,18 +612,22 @@ function prStatus(run) {
   const repository = run.repository || run.acceptance?.repository;
   const target = run.target || run.acceptance?.target;
   section.append(node('p', [repository, target].filter(Boolean).join(' → ') || '缺少仓库或目标分支', 'code'));
+  if (run.mergeChecks) {
+    const { tdd, visual } = run.mergeChecks;
+    section.append(node('p', ['TDD · ' + (tdd.reason || tdd.status), '视觉差异 · ' + (visual.reason || visual.status)].join(' / ')));
+  }
   if (published) {
     const link = node('a', (simulation ? '本机演练 ' : '') + 'Draft PR #' + run.pr.number);
     link.href = run.pr.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     section.append(link);
-    if (run.mergeBase && run.decision?.action === 'draft_pr') {
+    if ((run.mergeBase || run.mergeResult) && run.decision?.action === 'draft_pr') {
       const receipt = run.mergeResult?.status;
       const labels = { 'return-to-developer':'合并冲突，请交回开发并重新验证', 'base-changed':'目标分支已有变更，请重新验证',
         'already-merged':'已合并', merged:'已合并', waiting:'等待退出草稿、通过检查和审批' };
       if (receipt) section.append(traceId(node('p',labels[receipt] || '等待人工核对'),'release.state'));
-      if (!['merged','already-merged'].includes(receipt)) section.append(traceId(button('核对并合并 PR',async () => {
+      if (run.mergeBase && run.mergeChecks?.eligible && !['merged','already-merged'].includes(receipt)) section.append(traceId(button('核对并合并 PR',async () => {
         if (!confirm(['仅在审批和检查通过后合并本次 GitHub PR，操作会修改目标分支。',repository+' #'+run.pr.number,
           '目标 '+target+' @ '+run.mergeBase,'候选 '+run.candidateSha].join('\n'))) return;
         await call('merge_pr',{runId:run.id,repository,target,number:run.pr.number,sha:run.candidateSha,
