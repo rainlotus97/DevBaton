@@ -191,7 +191,8 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     <section role="dialog" aria-modal="true" aria-label="需求讨论" className={'qd'+(expanded?' expanded':'')}
       onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();e.stopPropagation();const fs=Array.from(e.dataTransfer.files);
         if(!running&&row&&fs.length)enqueue(()=>attach(fs))}}>
-      <div className="qd-head"><strong>需求讨论</strong><small>{projectId}</small><span className="qd-push"/>
+      <div className="qd-head"><strong>需求讨论</strong><small>{projectId}</small>
+        {row&&<small data-testid="talk.currentId" title={row.id} style={{maxWidth:'9ch',overflow:'hidden',textOverflow:'ellipsis'}}>{row.id}</small>}<span className="qd-push"/>
         <button onClick={()=>enqueue(()=>choose())} disabled={pending}>＋ 新讨论</button>
         <button data-testid="talk.expand" onClick={()=>{sessionStorage.setItem('db.wide.'+projectId,expanded?'0':'1');expand(!expanded)}}>{expanded?'收起':'展开'}</button>
         <button aria-label="关闭" onClick={dismiss}>×</button></div>
