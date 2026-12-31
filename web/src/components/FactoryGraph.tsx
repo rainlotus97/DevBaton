@@ -328,7 +328,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
                 onClick={()=>{if(selected?.key===c.key)showDetails(true);else select(c)}}>
                 <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{compactId(id)}</span>{c.unitId&&<span>{parent?.title}</span>}</small>
                 <strong>{c.title}</strong>
-                <span><i/>{c.label}<span className="fb-spacer"/><small>{c.worker||''}</small></span>
+                <span><i/>{c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label}<span className="fb-spacer"/><small>{c.worker||''}</small></span>
               </button>;
             })}
             {!rows.length&&<div className="fb-empty">{bi('暂无任务','No tasks')}</div>}
