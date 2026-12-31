@@ -133,7 +133,10 @@ function validateBaseline(draft) {
   const paths = [];
   for (const task of draft.tasks) {
     for (const scope of task.paths || []) {
-      requireThat(typeof scope === 'string' && scope.length && !/^[./]|[\\:\x00]/.test(scope) &&
+      requireThat(typeof scope === 'string' && scope.length &&
+        (!scope.startsWith('.') || /^\.github\/workflows\/[a-z0-9_-]+\.ya?ml$/.test(scope) ||
+          /^\.agents\/skills\/[a-z0-9_-]+\/(?:SKILL\.md|agents\/openai\.yaml)$/.test(scope)) &&
+        !/^[/]|[\\:\x00]/.test(scope) &&
         !scope.split('/').some(part => !part || part === '.' || part === '..'), `${task.id}: invalid write scope`);
       const folded = scope.normalize('NFC').toLowerCase();
       requireThat(!paths.some(([other, owner]) => owner !== task.id &&
