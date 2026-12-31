@@ -38,7 +38,7 @@ async function fixture(t, service = false) {
       res.end(JSON.stringify(hub.approved ? [{user:{id:2},state:'APPROVED',commit_id:candidateSha}] : []));
     } else if(route.endsWith('/status')) res.end(JSON.stringify({sha:candidateSha,total_count:0}));
     else if(route.endsWith('/check-runs')) res.end(JSON.stringify({total_count:1,
-      check_runs:[{head_sha:hub.ci,status:'completed',conclusion:'success'}]}));
+      check_runs:[{head_sha:hub.ci,status:'completed',conclusion:hub.conclusion||'success'}]}));
     else res.end(JSON.stringify(pr));
   });
   server.listen(0,'127.0.0.1');
@@ -161,5 +161,28 @@ test('reconcile the deployment SHA only from a verified merged GitHub PR',async 
   const state=await merge();
   assert.equal(state.code,'PR_CHANGED');
   assert.equal(state.sha,undefined);
+  assert.equal(hub.writes.length,0);
+});
+
+test('automatic merge reports verified head drift, missing reviews, failing CI and revoked policy separately',async t=>{
+  const {publish,merge,hub,config,run}=await fixture(t);
+  publish();
+  hub.pr.mergeable_state='blocked';
+  hub.approved=false;
+  assert.deepEqual(await merge(),{status:'waiting',code:'REVIEW_REQUIRED'});
+  hub.approved=true;
+  hub.conclusion='failure';
+  assert.deepEqual(await merge(),{status:'waiting',code:'CI_FAILED'});
+  hub.ci='f'.repeat(40);
+  assert.deepEqual(await merge(),{status:'waiting',code:'CI_PENDING'});
+  hub.ci=run.candidateSha;
+  hub.conclusion='success';
+  assert.equal((await merge()).status,'waiting');
+  hub.pr.head.sha='d'.repeat(40);
+  assert.deepEqual(await merge(),{status:'waiting',code:'PR_CHANGED',observedHead:hub.pr.head.sha});
+  hub.pr.head.repo.full_name='other/project';
+  assert.equal((await merge()).observedHead,undefined);
+  config.release.autoMerge=false;
+  assert.deepEqual(await merge(),{status:'authorization-required',code:'MERGE_AUTHORIZATION_REQUIRED'});
   assert.equal(hub.writes.length,0);
 });

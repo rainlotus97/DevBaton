@@ -358,7 +358,7 @@ function validPolicyDecision(config, run) {
 // Call again after all asynchronous GitHub reads and immediately before PUT.
 async function autoMergeAfterPublish(config, run, artifacts, signal, current = () => true) {
   const guard = () => validPolicyDecision(config,run) && current() === true;
-  if (!guard()) return {status:'authorization-required'};
+  if (!guard()) return {status:'authorization-required',code:'MERGE_AUTHORIZATION_REQUIRED'};
   if (['merged','already-merged'].includes(run.mergeResult?.status)) {
     const {sha} = run.mergeResult;
     return {status:'already-merged', ...(SHA.test(sha) && {sha})};
@@ -370,7 +370,10 @@ async function autoMergeAfterPublish(config, run, artifacts, signal, current = (
     return await mergeGitHub(config,run,approval,signal,artifacts);
   } catch (error) {
     const code = error.verdict?.code;
-    if (['PR_CHANGED','MERGE_IN_PROGRESS'].includes(code)) return {status:'waiting',code};
+    if (['PR_CHANGED','MERGE_IN_PROGRESS'].includes(code)) {
+      const {observedHead}=error.verdict;
+      return {status:'waiting',code,...(observedHead && {observedHead})};
+    }
     throw error;
   }
 }
@@ -404,9 +407,14 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
     const route = '/pulls/' + pr.number;
     async function current() {
       const item = await call(route);
-      check(item?.number === pr.number && item.head?.sha === candidateSha && item.head.ref === branch &&
-        item.base?.ref === target && item.head.repo?.full_name === repository && item.base.repo?.full_name === repository,
+      check(item?.number === pr.number && item.head?.ref === branch &&
+        item.base?.ref === target && item.head.repo?.full_name === repository && item.base.repo?.full_name === repository &&
+        typeof item.head.sha === 'string' && SHA.test(item.head.sha) && !/^0+$/.test(item.head.sha),
         'PR_CHANGED','PR 已变化，请重新核对');
+      if (item.head.sha !== candidateSha) {
+        const message='PR 头已变化，请重新核对';
+        throw Object.assign(Error(message),{verdict:{code:'PR_CHANGED',message,status:'REVIEW',observedHead:item.head.sha}});
+      }
       return item;
     }
     function state(item) {
@@ -421,7 +429,10 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
     }
     const first = await current();
     const hold = state(first);
-    if (hold) return hold;
+    // A blocked ready PR can still expose why it is waiting. Reading the
+    // supporting records cannot override the host's mergeability verdict.
+    if (hold && !(approval.guard && hold.status==='waiting' && first.state==='open' &&
+      first.draft===false && first.mergeable_state==='blocked')) return hold;
     const commits = '/commits/' + candidateSha;
     const [reviews, runs, statuses] = await Promise.all([
       call(route + '/reviews?per_page=100'),
@@ -435,19 +446,30 @@ async function mergeGitHub(config, run, approval, signal = AbortSignal.timeout(2
       if (!review.user?.id || !['APPROVED','CHANGES_REQUESTED','DISMISSED'].includes(review.state)) continue;
       latest.set(review.user.id,review);
     }
-    const approved = [...latest.values()].some(row => row.state === 'APPROVED' && row.commit_id === candidateSha &&
+    const approved = !!first.user?.id && [...latest.values()].some(row => row.state === 'APPROVED' && row.commit_id === candidateSha &&
       row.user.id !== first.user?.id) && ![...latest.values()].some(row => row.state === 'CHANGES_REQUESTED');
     const pass = Array.isArray(runs.check_runs) && runs.total_count === runs.check_runs.length &&
       runs.check_runs.every(row => row.head_sha === candidateSha && row.conclusion === 'success' && row.status === 'completed') &&
       statuses.sha === candidateSha && (statuses.total_count === 0 || statuses.state === 'success') &&
       (runs.total_count > 0 || statuses.total_count > 0);
+    if (approval.guard) {
+      if (!approval.guard()) return {status:'authorization-required',code:'MERGE_AUTHORIZATION_REQUIRED'};
+      if (!approved) return {status:'waiting',code:'REVIEW_REQUIRED'};
+      if (!pass) {
+        const failed=(statuses.sha===candidateSha && statuses.total_count>0 && ['failure','error'].includes(statuses.state)) ||
+          (Array.isArray(runs.check_runs) && runs.check_runs.some(row=>row.head_sha===candidateSha &&
+            row.status==='completed' && ['failure','timed_out','cancelled','action_required','startup_failure'].includes(row.conclusion)));
+        return {status:'waiting',code:failed?'CI_FAILED':'CI_PENDING'};
+      }
+      if (hold) return hold;
+    }
     const status = mergeDecision(policy,{sha:candidateSha, repository,target,number:pr.number,
       draft:false,open:true,approved,checks:pass?'PASS':'BLOCKED',mergeable:true},approval);
     if (status !== 'ready') return {status};
     const changed = state(await current());
     if (changed) return changed;
     if (approval.guard) {
-      if (!approval.guard()) return {status:'authorization-required'};
+      if (!approval.guard()) return {status:'authorization-required',code:'MERGE_AUTHORIZATION_REQUIRED'};
       policyEvidence(config,run,artifacts);
     } else requireMergeChecks(config, run, artifacts);
     try {
