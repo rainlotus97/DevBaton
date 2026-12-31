@@ -156,10 +156,30 @@ test('demo keeps its selected card in sync through a resize, pause and resume', 
   const selected=page.locator('[data-card][aria-pressed=true]');
   const id=await tracking.getAttribute('data-id');
   await page.locator('.ff-zoom').evaluate(el=>el.getAnimations().forEach(a=>a.finish()));
+  // Viewport changes are delivered by Chromium, not by the Playwright clock.
+  // Wait for the real resize handler before advancing its measurement frame.
+  await page.evaluate(()=>{
+    window.resized=new Promise(resolve=>window.addEventListener('resize',()=>resolve(),{once:true}));
+  });
   await page.setViewportSize({width:1320,height:860});
+  await page.evaluate(()=>window.resized);
   await page.clock.runFor(64);
+  // The compositor uses wall time. Hold an actual animated card at mid-flight
+  // so even a busy runner must exercise cancellation before natural completion.
+  await page.evaluate(()=>{
+    const observer=new MutationObserver(()=>{
+      const card=document.querySelector('.ff-flight');
+      const animation=card?.getAnimations()[0];
+      if (!animation) return;
+      observer.disconnect();
+      animation.pause();
+      animation.currentTime=animation.effect.getTiming().duration/2;
+      card.dataset.midflight='true';
+    });
+    observer.observe(document.body,{childList:true,subtree:true});
+  });
   await page.clock.fastForward(1550);
-  await page.locator('.ff-flight').waitFor();
+  await page.locator('.ff-flight[data-midflight]').waitFor();
   await page.getByTestId('factory.pause').click();
   assert.equal(await page.locator('.ff-flight').count(),0);
   await page.clock.fastForward(1550);
