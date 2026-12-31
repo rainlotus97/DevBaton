@@ -126,6 +126,18 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   const {verificationScope,changedFiles}=require('./verification-scope.cjs');
   const changedPaths=candidateSha&&config.repo?await changedFiles(config.repo,draft.baseSha,candidateSha):undefined;
   info.verificationScope=verificationScope({config,draft,changedPaths});
+  if (draft.cases.some(c => c.contractOnly === true)) {
+    requireThat(info.verificationScope.impact === 'service' && draft.platform === 'web' &&
+      draft.cases.filter(c => c.check === 'functional').every(c => c.contractOnly === true),
+      '纯接口验收仅适用于已核对的无界面服务端范围');
+    for (const test of draft.cases.filter(c => c.contractOnly === true)) {
+      const step = require('./blackbox.cjs').validateContract(test);
+      const operation = draft.openapi?.paths?.[step.path]?.get?.operationId;
+      const linked = draft.behaviors.filter(b => b.cases.includes(test.id));
+      requireThat(operation && linked.length && linked.every(b => b.api.operations?.includes(operation)),
+        test.id + ' 未绑定已批准的 OpenAPI GET 操作');
+    }
+  }
   const selected=applicable(config,draft,info.requiredChecks,changedPaths);
   const skipped=info.requiredChecks.filter(k=>!selected.includes(k));
   if(skipped.length)Object.assign(info,{requiredChecks:selected,notApplicable:skipped});
@@ -206,7 +218,8 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
     requireThat(spec.mode !== 'quality', '质量检查不能替代功能验收用例');
     requireThat(spec.mode !== 'arkui-build', 'HAP 编译不能替代功能验收用例');
     if (spec.mode === 'arkui' && spec.uiTest === true) require('./uitest.cjs').validateNative(test);
-    else if (spec.mode === 'web') validateWeb(test);
+    else if (spec.mode === 'web' && test.contractOnly !== true) validateWeb(test);
+    else if (spec.mode === 'web') require('./blackbox.cjs').validateContract(test);
     else if (spec.mode === 'visual') requireThat(test.check !== 'functional', test.id + ': visual checks cannot prove a functional case');
     else if (profile === 'delivery' || spec.report) {
       requireThat(!spec.installOnly && spec.report && spec.command?.length, test.id + ': missing case report binding');

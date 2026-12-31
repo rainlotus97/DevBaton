@@ -70,3 +70,79 @@ test('read actual names from pinned git objects including removed and renamed pa
    assert.deepEqual(await changedFiles(dir,from,await git(dir,['rev-parse','HEAD'])),['server.js','theme.css']);
  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('C46 explicit service-only contract: real GET with typed red/green, no page, replay against approved scope',async t=>{
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {git}=require('../delivery/git.cjs');
+ const {testing}=require('../delivery/testing.cjs');
+ const {VERSION,artifacts}=require('../delivery/protocol.cjs');
+ const {evaluate}=require('../delivery/merge-checks.cjs');
+ const {plan}=require('../delivery/plan.cjs');
+ const {validateWeb,validBlackboxEvidence}=require('../delivery/blackbox.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'contract-only-'));
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const repo=path.join(root,'repo'), store=artifacts(path.join(root,'artifacts'));
+ fs.mkdirSync(path.join(repo,'api'),{recursive:true});
+ await git(repo,['init','-q']);
+ async function commit(value) {
+   fs.writeFileSync(path.join(repo,'api/tasks.js'),`
+     require('node:http').createServer((req,res)=>{
+       if(req.url!=='/tasks'){res.statusCode=404;return res.end();}
+       res.setHeader('Content-Type','application/json');
+       res.end(JSON.stringify({count:${JSON.stringify(value)},secret:'NEVER COPY BODY'}));
+     }).listen(Number(process.argv[2]),'127.0.0.1');`);
+   await git(repo,['add','api/tasks.js']);await git(repo,['commit','-qm','set count']);
+   return git(repo,['rev-parse','HEAD']);
+ }
+ const baseSha=await commit('1'), candidateSha=await commit(1);
+ const project='contract',platform='web';
+ const spec={mode:'web',origin:'http://127.0.0.1:0',start:['node','api/tasks.js','{port}'],browserExecutable:'/missing'};
+ const cfg={...config,project,platform,repo,profile:'delivery',target:'dev',
+   defaultAgent:'dev',reviewAgent:'review',agents:{dev:{provider:'codex'},review:{provider:'codex'}},
+   release:{autoMerge:true,repository:'isolated/example',target:'dev'},checks:{...config.checks,functional:spec}};
+ const test={...service.cases[0],contractOnly:true,id:'C',owner:'T',expected:'count is numeric 1'};
+ const baseline={project,platform,version:VERSION,baseSha,openapi:{paths:{'/tasks':{get:{operationId:'tasks'}}}},
+   tasks:[{id:'T',title:'Return typed count',paths:['api/tasks.js'],behaviors:['B']}],
+   behaviors:[{id:'B',requirement:'Read typed count',flow:'GET tasks',api:{decision:'change',operations:['tasks']},
+     ui:{kind:'none'},cases:['C']}],cases:[test]};
+ const compile=draft=>plan(cfg,draft,undefined,s=>s,stage=>({call:async()=>({version:VERSION,stage,project,platform,checks:['functional'],contract:stage})}));
+ assert.throws(()=>validateWeb(test),/页面断言/);
+ const {revision,planHash,requiredChecks}=await compile(baseline);
+ assert.deepEqual(requiredChecks,['functional','review']);
+ for(const change of [{contractOnly:false},{steps:[{...test.steps[0],method:'PATCH'}]},
+   {steps:[{...test.steps[0],field:undefined}]},{steps:[{...test.steps[0],path:'/unapproved'}]}]){
+   await assert.rejects(compile({...baseline,cases:[{...test,...change}]}));
+ }
+ await assert.rejects(compile({...baseline,tasks:[{...baseline.tasks[0],paths:['web/page.tsx']}]}));
+ const run={id:'contract-test',platform,baseline,planHash,revision,requiredChecks,mergeVerification:true,candidateSha,round:1,stageAttempts:[]};
+ const execute=testing(cfg,path.join(root,'state'),store);
+ for(const red of [true,false]){
+   const jobId=red?'base':'candidate',sha=red?baseSha:candidateSha;
+   const request={project,platform,version:VERSION,baseSha,candidateSha:sha,revision,runId:run.id,jobKey:jobId,
+     checks:['functional'],cases:[test],includeQA:false,operation:red?'tdd-red':'test',
+     mergeVerification:{planHash,round:1,stage:red?'red':'green'}};
+   const result=await execute(request,{key:jobId,signal:AbortSignal.timeout(16000)});
+   assert.equal(result.status,red?'FAIL':'PASS',JSON.stringify(result));
+   const row=result.checks[0].cases[0];
+   assert.equal(row.capture.status,'contract');
+   assert.equal(row.frames,undefined);
+   assert.equal(row.trace.type,'api/steps');
+   assert.doesNotMatch(store.get(row.trace).toString(),/NEVER COPY BODY/);
+   assert.equal(checkedTrace(test,row,platform,store,sha,red)[0].action,'response');
+   assert.throws(()=>checkedTrace(test,row,platform,store,red?candidateSha:baseSha,red));
+   assert.throws(()=>checkedTrace({...test,steps:[{...test.steps[0],path:'/different'}]},row,platform,store,sha,red));
+   assert.equal(validBlackboxEvidence({...test,contractOnly:false},row,platform),false);
+   run.stageAttempts.push({jobId,candidateSha:sha,round:1,status:result.status,stage:request.operation,result});
+   if(!red)run.evidence=structuredClone(result.checks);
+ }
+ const invalid=await execute({project,platform,version:VERSION,baseSha,candidateSha:baseSha,revision,runId:run.id,jobKey:'invalid',
+   checks:['functional'],cases:[{...test,steps:[{...test.steps[0],field:'missing'}]}],includeQA:false,operation:'tdd-red',
+   mergeVerification:{planHash,round:1,stage:'red'}},{key:'invalid',signal:AbortSignal.timeout(16000)});
+ assert.equal(invalid.status,'UNAVAILABLE','a missing field cannot serve as an observed red value');
+ const result=evaluate(cfg,run,store);
+ assert.equal(result.eligible,true,JSON.stringify(result));
+ assert.equal(result.contract.status,'PASS');
+ assert.equal(result.visual.status,'NOT_APPLICABLE');
+ run.baseline.behaviors[0].ui={kind:'modify_page',route:'/'};
+ assert.equal(evaluate(cfg,run,store).eligible,false);
+});

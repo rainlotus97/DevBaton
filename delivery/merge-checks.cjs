@@ -41,7 +41,8 @@ function functional(run, attempt, store, red) {
   for (const test of cases) {
     const matches = row.cases.filter(c => c.id === test.id);
     const item = matches[0];
-    requireThat(matches.length === 1 && item.capture?.status === 'captured', '功能用例缺少截图');
+    const contract = test.contractOnly === true;
+    requireThat(matches.length === 1 && item.capture?.status === (contract ? 'contract' : 'captured'), '功能用例缺少对应证据');
     const failure = red && item.status === 'FAIL';
     checkedTrace(test, item, run.platform, store, row.candidateSha, failure);
     if (failure) failed.push(test.id);
@@ -139,6 +140,8 @@ function evaluate(config, run, store) {
   const changedPaths = green?.result?.checks?.find(row => row.check === 'functional')?.changedPaths;
   const scope = verificationScope({ draft:run.baseline, platform:run.platform, config:{...config, requiredChecks:required},
     changedPaths:green ? changedPaths ?? [] : undefined });
+  if (scope.impact !== 'service' && run.baseline.cases.some(test => test.contractOnly === true))
+    result.tdd = fail('纯接口证据不能代替页面断言');
   const measured = Array.isArray(changedPaths) && changedPaths.length > 0;
   if (scope.contract === 'REQUIRED') {
     result.contract = !scope.contractCases.length ? fail('缺少接口契约的实际响应断言')

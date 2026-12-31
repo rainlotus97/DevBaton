@@ -3,13 +3,13 @@ const { createHash } = require('node:crypto');
 const { validateArkUI, deviceWarning, visualPins } = require('./plan.cjs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { id, requireThat, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
+const { id, requireThat, hash, revisionFor, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
 const jobs = require('./jobs.cjs');
 const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { invokeAgent } = require('./worker.cjs');
 const { quality } = require('./quality.cjs');
 const { journal, blockCase } = require('./verify/steps.cjs');
-const { normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
+const { validateContract, contractLog, normalized, controls, brief, caseRecord, isBlackbox, validBlackboxEvidence, validateWeb } = require('./blackbox.cjs');
 const { qaPrompt } = require('./context.cjs');
 
 // Visual requirements can be stated in any language. Offer the same
@@ -183,8 +183,39 @@ async function webStep(page, step, url, signal, timeout, baseline) {
   } finally { await response.dispose(); }
 }
 
+// Bind only the selected typed scalar and the response digest. Never copy
+// response bodies, unrelated fields or query strings into the evidence store.
+async function httpContract(test, context, url, timeout, artifacts) {
+  const step = validateContract(test);
+  const started = Date.now();
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(timeout)]);
+  const response = await fetch(url(step.path), {signal, redirect:'error', headers:{Accept:'application/json'}});
+  const chunks = [];
+  let length = 0;
+  for await (const bytes of response.body || []) {
+    length += bytes.length;
+    requireThat(length <= 1024 * 1024, '接口响应过大');
+    chunks.push(bytes);
+  }
+  requireThat(response.status === step.status, '接口状态码不符合契约，HTTP ' + response.status);
+  const body = Buffer.concat(chunks);
+  let data;
+  try { data = JSON.parse(body); } catch { throw Error('接口未返回有效 JSON'); }
+  const value = data?.[step.field];
+  requireThat(data && typeof data === 'object' && !Array.isArray(data) && Object.hasOwn(data,step.field) &&
+    (value === null || ['string','boolean'].includes(typeof value) || Number.isFinite(value)),
+    '接口未返回约定的标量字段');
+  const status = value === step.value ? 'PASS' : 'FAIL';
+  const lastAssertion = { id:test.id, candidateSha:context.candidateSha, step:1, action:'response', method:'GET',
+    at:new Date(started).toISOString(), durationMs:Date.now()-started, requestHash:revisionFor(step),
+    httpStatus:response.status, bodyHash:hash(body), expected:revisionFor(step.value), observed:revisionFor(value), status };
+  return {id:test.id,status,steps:1,assertions:1,lastAssertion,
+    ...(status === 'FAIL' && {category:'ASSERTION',step:1,action:'response',summary:'接口字段值与获批预期不符'}),
+    capture:{status:'contract',candidateSha:context.candidateSha},
+    trace:artifacts.put('api/steps',[lastAssertion]),log:artifacts.put('test/log',contractLog(lastAssertion))};
+}
+
 async function webCases(spec, cases, context, artifacts) {
-  const { chromium } = require('playwright-core');
   const origin = new URL(spec.origin);
   requireThat(origin.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(origin.hostname), 'Use a loopback test origin');
   requireThat(cases.length, 'No approved Web cases');
@@ -197,7 +228,8 @@ async function webCases(spec, cases, context, artifacts) {
     origin.port=String(socket.address().port);
     await new Promise(resolve=>socket.close(resolve));
   }
-  cases.forEach(validateWeb);
+  const contractOnly = cases.every(test => test.contractOnly === true);
+  cases.forEach(contractOnly ? validateContract : validateWeb);
   context.signal.throwIfAborted();
   const reachable = () => fetch(origin, { redirect: 'manual', signal: AbortSignal.timeout(750) })
     .then(response => { void response.body?.cancel().catch(() => {}); return true; }, () => false);
@@ -221,6 +253,14 @@ async function webCases(spec, cases, context, artifacts) {
       await delay(200, undefined, { signal: context.signal });
     }
     requireThat(!stopped, stopped);
+    if (contractOnly) {
+      const reports = [];
+      for (const test of cases)
+        reports.push(await httpContract(test,context,url,spec.stepTimeoutMs ?? 10000,artifacts));
+      requireThat(!stopped, stopped);
+      return {status:reports.every(row => row.status === 'PASS') ? 'PASS' : 'FAIL',cases:reports};
+    }
+    const { chromium } = require('playwright-core');
     let failure;
     const locations = spec.browserExecutable ? [{ executablePath: spec.browserExecutable }]
       : [{ channel: 'msedge' }, { channel: 'chrome' }, {}];
@@ -636,9 +676,13 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
              approved.some(test => !validBlackboxEvidence(test, result.cases.find(row => row.id === test.id), request.platform)))) {
             result = { ...result, status: 'NOT_RUN', summary: 'Approved functional case evidence is missing' };
           }
-          if(check==='functional'&&request.mergeVerification?.stage==='green'){
+          const contractOnly = approved.some(c => c.contractOnly === true);
+          if(check==='functional' && (request.mergeVerification?.stage==='green' ||
+            (contractOnly && request.baseSha !== request.candidateSha))){
             // Read both pinned trees. Never accept a path summary supplied by the developer.
             const changedPaths=await require('./verification-scope.cjs').changedFiles(directory,request.baseSha,request.candidateSha,signal);
+            if (contractOnly) requireThat(require('./verification-scope.cjs').classify(changedPaths) === 'service',
+              '候选改动超出纯接口验证范围');
             result={...result,changedPaths};
           }
           checks.push(evidence(request, check, result.status, { ...result, ...(needsDevice && device?.hap ? device : {}) }));
@@ -665,7 +709,20 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           ...checks.flatMap(item => item.cases || []).filter(row => row.status === 'BLOCK')
             .map(row => row.id + ' is environment-blocked with proof. Do not claim it passed. Audit remaining cases only.')
         ].join('\n');
-        const prompt = qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
+        const contractOnly = functional.length && functional.every(c => c.capture?.status === 'contract');
+        const prompt = contractOnly ? [
+          'Independently assess only the approved read-only API contracts. No UI claims or screenshots.',
+          'Check each case goal against the HTTP status, selected field, typed expected value and measured evidence.',
+          'Reject unsupported claims. Return only JSON {"status":"PASS|FAIL","summary":"...","caseId":null}.',
+          JSON.stringify(functional.map(({id,lastAssertion})=>{
+            const test = cases.find(c => c.id === id);
+            const {field,status,value} = validateContract(test);
+            const publicField = /^[a-zA-Z][a-zA-Z0-9_]{0,47}$/.test(field) && !/token|auth|password|key|cookie|secret|credential/i.test(field);
+            return {id,goal:test.expected,method:'GET',status,observedStatus:lastAssertion.httpStatus,
+              ...(publicField && {field,expectedValue:value}), valueType:value===null?'null':typeof value,
+              typedValueMatched:lastAssertion.expected===lastAssertion.observed};
+          }))
+        ].join('\n') : qaPrompt(qaRequest, checks, artifacts, instructions, perCase);
         // External evidence and visual checks can require tools. Never put them
         // into a text-only session or equate a screenshot digest with an image.
         const packetOnly = perCase && !externalIndex && !prompt.includes('"details":') &&

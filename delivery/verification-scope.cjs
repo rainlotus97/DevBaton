@@ -69,4 +69,4 @@ function acceptReceipt(state,row) {
     ['candidateSha','revision','planHash','round'].every(k=>state[k]===row?.[k]),'版本冲突');
   return row;
 }
-module.exports={verificationScope,verifyDevice,acceptReceipt,changedFiles};
+module.exports={classify,verificationScope,verifyDevice,acceptReceipt,changedFiles};
