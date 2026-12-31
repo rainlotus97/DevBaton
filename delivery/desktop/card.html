@@ -592,7 +592,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <button type="button" id="newBinding" class="subtle"></button>
     <button type="button" id="newWorkflow" class="subtle"></button>
   </div>
-  <form id="bindingForm" hidden>
+  <form id="bindingForm" novalidate hidden>
     <small id="bindingHint"></small>
     <label for="directory" data-i18n="dlg.dirLabel">本机目录</label>
     <input id="directory" data-testid="bindings.directory" autocomplete="off" spellcheck="false" placeholder="输入本机绝对路径" data-i18n-placeholder="dlg.dirPh">
@@ -601,7 +601,7 @@ footer{justify-content:space-between;flex-wrap:wrap}
     <div id="migrationSource" hidden><label for="sourceProject">迁移临时项目（保留原件）</label><select id="sourceProject"></select></div>
     <p id="migrationPreview" role="status" hidden></p>
     <label class="setup-publish"><input type="checkbox" id="onboardPublish"><span id="onboardPublishText">新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）</span></label>
-    <footer><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
+    <footer><button type="button" class="subtle" id="checkRepo" data-testid="bindings.choose">检查目录</button><button type="button" id="onboardRepo" data-testid="bindings.onboard" data-i18n="dlg.onboardRepo">接入为执行项目</button><button id="saveBinding" data-i18n="dlg.saveBinding">保存绑定</button></footer>
   </form>
   <span id="bindingStatus" data-testid="bindings.status" role="status"></span>
 </dialog>

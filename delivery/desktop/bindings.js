@@ -27,6 +27,7 @@ export function enableBindings($,element,initial,mac){
   const source=$('sourceProject'),preview=$('migrationPreview');
   function resetMigration(){
     migration=undefined;
+    $('onboardRepo').disabled=false;
     preview.hidden=true;
     $('onboardRepo').textContent=bi('检查并接入','Check and connect');
   }
@@ -46,6 +47,8 @@ export function enableBindings($,element,initial,mac){
     $('onboardPublish').checked=false;
     $('onboardPublish').parentElement.hidden=!connect;
     $('onboardRepo').hidden=!connect;
+    $('checkRepo').hidden=!connect;
+    $('checkRepo').textContent=bi('检查目录','Check folder');
     $('saveBinding').hidden=connect;
     $('bindingHint').textContent=connect
       ?bi('为新的 Git 仓库启动执行器，默认仅本地交付。','Start a runner for a new Git repository. Delivery stays local by default.')
@@ -120,7 +123,7 @@ export function enableBindings($,element,initial,mac){
       message(saved||(!choices.length?bi('请先创建或接入项目。','Create or connect a project first.'):''));
       if(change?.projectId){
         const link=element('a',bi('打开项目 ↗','Open project ↗'));
-        link.href='/?view=home&projectId='+encodeURIComponent(change.projectId);
+        link.href='/?view=factory&projectId='+encodeURIComponent(change.projectId);
         status.append(' ',link);
       }
     }catch(e){
@@ -153,7 +156,9 @@ export function enableBindings($,element,initial,mac){
     refresh({directory,projectId:project.value});
   };
   $('onboardPublishText').textContent=bi('新接入时启用 GitHub 提审（需 github.com 的 origin，仍需授权）','Enable PRs for a new project with a GitHub.com origin. Authorization required.');
-  $('onboardRepo').onclick=async()=>{
+  $('checkRepo').onclick=()=>checkDirectory(true);
+  $('onboardRepo').onclick=()=>checkDirectory(false);
+  async function checkDirectory(inspectOnly){
     const directory=field.value.trim();
     if(!/^(\/|[a-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/i.test(directory)){
       message('DB-DIR-001 · '+bi('请先输入本机 Git 仓库的绝对路径。','Enter an absolute local Git repository path first.'),true);
@@ -161,7 +166,7 @@ export function enableBindings($,element,initial,mac){
     }
     if(pending)return;
     pending=dialog.inert=true;
-    message(bi('正在检测仓库并启动执行服务…','Detecting repository and starting runner…'));
+    message(bi('正在检测仓库…','Checking repository…'));
     try{
       const send=async apply=>{
       const res=await fetch('/onboard-project',{
@@ -174,8 +179,17 @@ export function enableBindings($,element,initial,mac){
       if(!res.ok||data.error)throw Error(data.error||bi('接入失败','Onboarding failed'));
       return data;
       };
-      if(!migration){
+      if(!migration||inspectOnly){
         const check=await send(false);
+        if(inspectOnly){
+          resetMigration();
+          message(check.alreadyRegistered?bi('已识别项目，可直接打开。','Project found. Ready to open.'):bi('目录可用，尚未接入。','Folder available. Not connected yet.'));
+          return;
+        }
+        if(check.alreadyRegistered&&check.projectId){
+          location.assign('/?view=factory&projectId='+encodeURIComponent(check.projectId));
+          return;
+        }
         if(check.migration){
           migration=check.migration;
           const {sourceLabel,tasks,events,designs,briefs,documents}=migration;
@@ -195,13 +209,14 @@ export function enableBindings($,element,initial,mac){
       pending=dialog.inert=false;
       await refresh();
       const next=new URL('/',location.origin);
-      next.searchParams.set('view','home');
+      next.searchParams.set('view',$('onboardPublish').checked?'home':'factory');
       next.searchParams.set('projectId',data.projectId);
       if($('onboardPublish').checked)next.searchParams.set('setup','release');
       location.assign(next.toString());
       return;
     }catch(e){
       resetMigration();
+      $('onboardRepo').disabled=inspectOnly||/拒绝访问|EACCES|EPERM|permission denied/i.test(e.message);
       message(e.name==='TimeoutError'?bi('接入超时，请检查仓库后重试。','Onboarding timed out. Check the repository and try again.'):e.message,true);
     }finally{
       pending=dialog.inert=false;
@@ -233,7 +248,11 @@ export function enableBindings($,element,initial,mac){
     }
     if(sourceId)showForm('connect',rows.find(r=>r.projectId===sourceId)?.directory||'',sourceId);
     else if(directory)showForm('bind',directory,project.value);
-    else if(!rows.length)showForm('connect');
+    else {
+      const id=new URLSearchParams(location.search).get('projectId');
+      const matches=rows.filter(r=>r.projectId===id&&projectRows.some(p=>p.id===id&&p.profile!=='inbox'));
+      showForm('connect',matches.length===1?matches[0].directory:'');
+    }
   };
   dialog.addEventListener('upgrade',event=>open('',event.detail));
   $('openBindings').hidden=false;
