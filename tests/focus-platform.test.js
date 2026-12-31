@@ -52,5 +52,6 @@ test('desktop project services never promote browser frames, even with forged ma
   await assert.rejects(service.call('review.save',{cross:true}),/权限/);
 });
 test('workbench embeds custom discussion styles even when the card bundle excludes css',()=>{
-  assert.ok(require('../delivery/desktop.cjs').html().includes('.qd-layer{'));
+  const html=require('../delivery/desktop.cjs').html();
+  for(const style of ['.qd-layer{','.studio-picker{'])assert.ok(html.includes(style));
 });
