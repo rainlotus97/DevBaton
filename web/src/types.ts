@@ -401,7 +401,7 @@ export interface RunSummary {
 }
 
 export interface MergeCheck {
-  status: 'PASS'|'FAIL'|'PENDING'|'NOT_RUN';
+  status: 'PASS'|'FAIL'|'PENDING'|'NOT_RUN'|'NOT_APPLICABLE';
   reason?: string;
 }
 export interface MergeChecks {
