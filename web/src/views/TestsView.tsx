@@ -45,7 +45,8 @@ function latestForDraft(runs: RunSummary[], draftId: string, version?: number, h
 }
 
 type Trial={key:string;requests:number;persisted:number;sameId?:boolean;id?:string|number};
-type Platforms={mac:boolean;windows:boolean;complete:boolean};
+type Platforms={mac:boolean;windows:boolean;complete:boolean;
+  bridge?:{mac:boolean;windows:boolean;sha:string;url:string}};
 function ProjectChecks({project}:{project:Project}){
   const [panel,open]=useState<'api'|'platform'>();
   const [trial,setTrial]=useState<Trial>(),[first,setFirst]=useState<Trial['id']>();
@@ -82,7 +83,9 @@ function ProjectChecks({project}:{project:Project}){
   const platform=bi('平台凭证','Platform evidence'),api=bi('接口对照','API control');
   return <>
     {project.preview&&<button type="button" data-testid="trial.api" onClick={()=>load('trial.api')}>{api}</button>}
-    <button type="button" data-testid="coverage.audit" onClick={()=>load('coverage.audit')}>{platform}</button>
+    <button type="button" data-testid="coverage.audit"
+      title={bi('核对本机凭证及已配置仓库的 GitHub Actions 记录','Check local receipts and GitHub Actions for the configured repository')}
+      onClick={()=>load('coverage.audit')}>{platform}</button>
     {panel&&createPortal(<DetailModal open onClose={close} subtitle={project.id} title={panel==='api'?api:platform} footer={<>
       <button type="button" onClick={close}>{bi('关闭','Close')}</button>
       {panel==='api'&&trial&&<>
@@ -108,7 +111,16 @@ function ProjectChecks({project}:{project:Project}){
           {bi('。本次仅验证接口写入。',' · API persistence only.')}</p>
       </>}
       {panel==='platform'&&proof&&<>
-        <p>{bi('核对桌面系统的运行凭证。浏览器测试与隔离演示不计入平台验收。','Desktop receipts are required. Browser checks and preview runs do not count.')}</p>
+        <strong>{bi('项目桥接与 Chromium','Project bridge and Chromium')}</strong>
+        {proof.bridge?<div className="wb-summary-bar">
+          macOS <strong data-testid="bridge.mac">{state(proof.bridge.mac)}</strong>
+          Windows <strong data-testid="bridge.windows">{state(proof.bridge.windows)}</strong>
+          <a href={proof.bridge.url} target="_blank" rel="noopener noreferrer">
+            GitHub Actions · {proof.bridge.sha.slice(0,8)}
+          </a>
+        </div>:<p className="wb-sub">{bi('当前提交没有可核实的集成记录。','No verifiable integration record for this commit.')}</p>}
+        <p className="wb-sub">{bi('集成测试仅覆盖部分功能，未测试原生窗口、安装或签名。','Integration tests exclude native windows, installation and signing.')}</p>
+        <strong>{bi('原生桌面验收','Native desktop verification')}</strong>
         <div className="wb-summary-bar">macOS <strong data-testid="platform.mac">{state(proof.mac)}</strong>
           Windows <strong data-testid="platform.windows">{state(proof.windows)}</strong></div>
         {!complete&&<p className="wb-sub">{bi('双平台证据尚不完整，暂不能完成核对。','Both platform receipts are required.')}</p>}

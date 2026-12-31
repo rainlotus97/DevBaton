@@ -127,7 +127,8 @@ function createService(ctx){
     const covers=platform=>!!report?.candidateSha&&report.project===project&&
       report.rows?.some(row=>row.platform===platform&&row.sha===report.candidateSha&&row.verified===true)===true;
     const mac=covers('darwin'),windows=covers('win32');
-    return {mac,windows,complete:mac&&windows};
+    const bridge=await require('./project-ci.cjs').projectChecks(ctx);
+    return {mac,windows,complete:mac&&windows,...(bridge?{bridge}:{})};
   }
   return async(name,args)=>{
     if(['trial.api','api.send','api.retry'].includes(name))return apiTrial(name,args);
