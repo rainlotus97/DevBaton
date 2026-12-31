@@ -77,3 +77,19 @@ test('取消和错误时不输出 CLI 私有数据',async()=>{
   const res=await runNative(turn,{...ctx,onEvent:e=>events.push(e)});
   assert.doesNotMatch(JSON.stringify({events,res}),/sk-difficult/);
 });
+
+test('C20 错线程的工具进度不能进入当前会话，已核实的进度正常显示',async()=>{
+  const turn={engine:'codex',thread:'S28',text:'继续'};
+  const events=[];
+  await assert.rejects(runNative(turn,{...fake({data:line('codex','other')}),onEvent:e=>events.push(e)}),/线程/);
+  assert.equal(events.some(e=>e.type==='tool'),false);
+  await runNative(turn,{...fake(),onEvent:e=>events.push(e)});
+  assert.equal(events.some(e=>e.type==='tool'&&e.name==='command_execution'),true);
+});
+
+test('C20 终态后的额外回复不得伪装为正确的唯一消息',async()=>{
+  const data=line('codex')+JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'终态后消息'}});
+  const events=[];
+  await assert.rejects(runNative({engine:'codex',thread:'S28',text:'继续'},{...fake({data}),onEvent:e=>events.push(e)}),/完整/);
+  assert.equal(events.some(e=>e.type==='text'),false);
+});

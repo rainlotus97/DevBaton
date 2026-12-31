@@ -84,6 +84,36 @@ function prepare(turn,cap) {
     '--tools','Read,Grep,Glob',...(thread?['--resume',thread]:[])],input:prompt};
 }
 
+function packetId(engine,msg) {
+  return engine==='codex'?msg.thread_id:engine==='agy'?msg.result?.conversation_id:msg.session_id;
+}
+
+// Tool names and status are also session data. Do not forward even those
+// until an unambiguous session ID has been observed in the CLI stream.
+function progressFor(turn,tools) {
+  let buffer='',thread,stopped=false;
+  return chunk=>{
+    if(stopped)return;
+    const lines=(buffer+chunk).split(/\r?\n/);
+    buffer=lines.pop();
+    if(buffer.length>1024*1024){buffer='';stopped=true;return;}
+    for(const line of lines){
+      if(!line.trim())continue;
+      const msg=readJSON(line);
+      if(!msg||typeof msg!=='object'){stopped=true;return;}
+      const id=packetId(turn.engine,msg);
+      if(id!=null){
+        if(!validThread(id)||(turn.thread&&turn.thread!==id)||(thread&&thread!==id)){stopped=true;return;}
+        thread=id;
+      }
+      if(msg.type==='turn.completed'||msg.type==='turn.failed'||msg.type==='result'||msg.event==='result'){
+        stopped=true;return;
+      }
+      if(thread)tools.write(line+'\n');
+    }
+  };
+}
+
 // Treat the final response as a protocol record, not a successful transport exit.
 // A stale or different thread must not emit text into the current discussion.
 function resultFor(turn,stdout) {
@@ -91,9 +121,9 @@ function resultFor(turn,stdout) {
   for(const line of stdout.split(/\r?\n/)) {
     if(!line.trim())continue;
     const msg=readJSON(line);
-    requireThat(msg&&typeof msg==='object','原生执行器回复不完整');
+    requireThat(!completed&&msg&&typeof msg==='object','原生执行器回复不完整');
     const packet=turn.engine==='agy'?msg.result:msg;
-    const id=turn.engine==='codex'?msg.thread_id:turn.engine==='agy'?packet?.conversation_id:msg.session_id;
+    const id=packetId(turn.engine,msg);
     if(id!=null){
       requireThat(validThread(id)&&(!turn.thread||turn.thread===id)&&(!thread||thread===id),'原会话线程不一致，已暂停');
       thread=id;
@@ -132,7 +162,7 @@ async function runNative(turn,{cwd,signal,onEvent=()=>{},execute=runProcess}={})
   onEvent({type:'status',text:turn.thread?'正在续接原会话':'正在生成'});
   let out;
   try {
-    out=await execute(turn.engine,args,{cwd,input,signal,timeout:300000,onStdout:tools.write,maxCapture:4*1024*1024});
+    out=await execute(turn.engine,args,{cwd,input,signal,timeout:300000,onStdout:progressFor(turn,tools),maxCapture:4*1024*1024});
   } catch {
     signal?.throwIfAborted();
     throw Error('执行器连接失败，请核实原会话后重试');
