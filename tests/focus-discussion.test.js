@@ -187,3 +187,27 @@ test('C08 历史文件已撤销，重新关联即拒绝，不再次调用执行�
  assert.equal(calls.length,1);
  assert.deepEqual(d.call('talk.get',{id:first.id}).files,[]);
 });
+
+test('project discussions keep blank starts local and show named drafts, never session IDs',async t=>{
+ const {page,q,d}=await browserUI(t);
+ const old=d.call('talk.create',{engine:'codex'});
+ d.call('talk.create',{engine:'codex'});
+ await page.evaluate(()=>window.discuss());
+ await q('talk.input').waitFor();
+ await page.waitForFunction(()=>!document.querySelector('textarea').disabled);
+ assert.doesNotMatch(await page.locator('.qd').innerText(),/[\da-f]{8}-[\da-f]{4}-/i);
+ await q('talk.new').click();
+ assert.equal(d.call('talk.list').length,2);
+ await q('talk.input').fill('修复列表过滤条件');
+ await q('talk.new').click();
+ await q('talk.expand').click();
+ const history=page.locator('.qd-history [data-session]');
+ await history.first().waitFor();
+ assert.equal(await history.count(),1);
+ assert.match(await history.first().textContent(),/修复列表过滤条件/);
+ await history.first().click();
+ await page.waitForFunction(()=>document.querySelector('textarea').value==='修复列表过滤条件');
+ assert.ok(d.call('talk.get',{id:old.id}));
+ await page.keyboard.press('Escape');
+ await page.locator('.qd').waitFor({state:'hidden'});
+});

@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import React, { useEffect, useState } from 'react';
 import type {
   BadgeTone,
@@ -112,6 +113,17 @@ export const PlanView: React.FC<PlanViewProps> = ({
 }) => {
   const [settings,setSettings]=useState(false);
   const [factory,setFactory]=useState(false);
+  const [editor,edit]=useState<{kind:'brief'|'draft';id:string;project:string}>();
+  useEffect(()=>{
+    edit(undefined);
+    if(!project?.online||!pollEnabled)return;
+    const prepared=(event:Event)=>{
+      const {projectId,briefId}=(event as CustomEvent).detail||{};
+      if(projectId===project.id&&briefId){deps.store.state.planSelection={kind:'brief',id:briefId};edit({project:project.id,kind:'brief',id:briefId});}
+    };
+    window.addEventListener('devbaton:prepared',prepared);
+    return ()=>window.removeEventListener('devbaton:prepared',prepared);
+  },[project?.id,project?.online,pollEnabled]);
   const [factoryNote,setFactoryNote]=useState('');
   useEffect(()=>{if(!pollEnabled)setFactory(false);},[pollEnabled]);
   const [loading, setLoading] = useState(true);
@@ -165,7 +177,7 @@ export const PlanView: React.FC<PlanViewProps> = ({
 
       {
         const factoryButton=document.createElement('button');
-        factoryButton.textContent=bi('软件工厂','Software factory');
+        factoryButton.textContent=bi('DevBaton','DevBaton');
         factoryButton.dataset.testid='factory.open';
         factoryButton.className='subtle';
         factoryButton.onclick=()=>setFactory(true);
@@ -270,9 +282,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
   const factoryPanel = (factory || directFactory) && pollEnabled && <FactoryPanel key={"factory:"+project.id}
     projects={deps.projects?.()} choose={id=>{setFactory(false);deps.go(id?'factory':'home',id);}}
     startRunId={linkedRun} startOnBoard={directFactory}
-    close={()=>{setFactory(false);if(directFactory)deps.go('home',project.id);}}
+    close={directFactory&&!inbox?undefined:()=>{setFactory(false);if(directFactory)deps.go('home',project.id);}}
     source={{project, initial:snap,
-      newTask:()=>{setFactory(false);deps.go('task',project.id);},
+      newTask:()=>{
+        sessionStorage.setItem('db.newTask',project.id);
+        deps.go('factory',project.id);
+      },
       ticket:taskId=>deps.call('task',{projectId:project.id,action:'get',taskId}),
       wf:inbox ? {...deps.wf,invoke:async(projectId,action,input)=>{
         if(action!=='get_brief')throw Error('Unsupported local operation');
@@ -288,6 +303,9 @@ export const PlanView: React.FC<PlanViewProps> = ({
         return {...data,tickets:records.items||[]};
       },
       open:(kind,id,note)=>{
+        if(directFactory&&(kind==='brief'||kind==='draft')){
+          deps.store.state.planSelection={kind,id};edit({project:project.id,kind,id});return;
+        }
         setFactory(false);
         if(directFactory) deps.go('plan',project.id);
         if(kind==='tickets') {deps.tasks(project.id,id);return;}
@@ -296,6 +314,27 @@ export const PlanView: React.FC<PlanViewProps> = ({
         reload();
       }}}/>;
 
+  if(directFactory&&pollEnabled){
+    const refreshEditor=()=>{
+      const sel=deps.store.state.planSelection;
+      if(sel?.kind==='draft'&&sel.id&&sel.id!=='__new__')edit({project:project.id,kind:'draft',id:sel.id});
+      else if(sel?.kind==='run')edit(undefined);
+      reload();
+    };
+    return <>{factoryPanel}
+      {editor&&editor.project===project.id&&createPortal(
+        <div className="db-planner" role="dialog" aria-modal="true" aria-label={bi('需求与计划','Requirements and plan')}
+          onKeyDown={e=>{if(!e.defaultPrevented&&e.key==='Escape'){e.stopPropagation();edit(undefined)}}}>
+          <div className="db-plan-head"><button autoFocus type="button" onClick={()=>edit(undefined)}>‹ {bi('返回看板','Back')}</button>
+            <b>{editor.kind==='brief'?bi('整理需求','Requirements'):bi('实施计划','Plan')}</b><span>{project.label}</span></div>
+          <div className="db-plan-body">
+            {editor.kind==='brief'?<BriefStudio key={editor.id} project={project} briefId={editor.id} info={info} deps={deps} onReload={refreshEditor}/>:
+              <DraftDetail key={editor.id} project={project} draftId={editor.id} info={info} runs={runs} draftsMeta={drafts}
+                briefsMeta={briefs} deps={deps} onReload={refreshEditor}/>}
+          </div>
+        </div>,document.body)}
+    </>;
+  }
   const hasSidebar =
     (sel?.kind === 'run' && runs.some(r=>r.id===sel.id)) ||
     openBriefs.length > 0 ||

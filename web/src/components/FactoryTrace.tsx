@@ -72,10 +72,11 @@ function Execution({run,unit}:{run:RunDetail;unit?:string}){
     state:data?.status||(/FAIL|ERROR/.test(kind)?'FAIL':undefined),detail:data?.summary||data?.message||
       [data?.stage,data&&'caseId' in data&&typeof data.caseId==='string'?data.caseId:undefined,state(data?.status)].filter(Boolean).join(' · ')
   }));
-  const summary=unit?units[0]?.[1].attempts?.at(-1)?.result?.summary:run.digest?.headline;
+  const summary=unit?units[0]?.[1].attempts?.at(-1)?.result?.summary:undefined;
   return <>
     <Facts rows={[
       [bi('执行进度','Tasks complete'),all.length?completed+' / '+all.length:undefined],
+      [bi('检查通过','Checks passed'),!unit&&run.digest?.checksTotal?String(run.digest.checksPassed??0)+' / '+run.digest.checksTotal:undefined],
       [bi('执行者','Executor'),unit?agent(units[0]?.[1].agent||picked?.agent):undefined],
       [bi('前置任务','Prerequisites'),picked?.dependsOn?.join(' · ')],
       [bi('候选提交','Candidate'),run.candidateSha?.slice(0,10)],

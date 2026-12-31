@@ -17,7 +17,7 @@ const commands = [
   ['brief', '需求规划', 'Plan from a brief'], ['tasks', '任务记录', 'Task history'], ['assets', '设计资源', 'Design assets'],
   ['workflow', '项目交付', 'Project delivery'], ['status', '交付状态', 'Progress'],
   ['test', '测试中心', 'Test center'],
-  ['factory', '软件工厂 · 任务、验收与合入', 'Software factory · tasks, evidence and merge checks'],
+  ['factory', 'DevBaton · 任务、验收与合入', 'DevBaton · tasks, evidence and merge checks'],
   ['verify', '跨平台功能验收', 'Select platform and verify evidence'],
   ['web', 'Web 页面与组件验收', 'Browser and component tests'],
   ['board', '鸿蒙设备验收', 'OpenHarmony and HarmonyOS'],

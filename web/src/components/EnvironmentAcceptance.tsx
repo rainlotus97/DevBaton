@@ -158,7 +158,7 @@ function Pending({projectId,runId,status,result,error,busy,close,refresh,choose}
     {waiting?<div className="ea-wait" role="status"><Glyph name="retry"/>正在核对本轮交付</div>:<>
       <div className="ea-overview-body">
         <div className="ea-flow">
-          <h2 title={s?.title}>{s?.title||'交付进度'}</h2>
+          <h2 title={s?.title}>{s?.title?.replace(/^DevBaton 桌面软件工厂 · /,'')||'交付进度'}</h2>
           {s?.candidate&&<code title={s.candidate}>{s.candidate.slice(0,10)}</code>}
           <ol>{stages.map((stage,i)=><li key={stage.label} data-state={stage.done?'done':i===current?'current':'waiting'}>
             <i>{stage.done?<Glyph name="tick"/>:i+1}</i>

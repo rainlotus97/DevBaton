@@ -16,7 +16,7 @@ const help = `DevBaton · Delivery workspace / 软件交付工作台
   workflow    Project delivery / 项目交付    status     Progress / 交付状态
   test        Test center / 测试中心         testui     Export UI tests / 导出 UI 测试
   review      Review / 评审                  pr         Pull requests / 合并请求
-  factory     Software factory / 软件工厂
+  factory     DevBaton
   settings    Folder bindings / 目录绑定     plan       Task planning / 任务编排
   help        Command guide / 命令面板       read       Read handoff as JSON / 读取交接
 

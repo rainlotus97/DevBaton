@@ -196,7 +196,7 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
       if(kind==='settings')remember(settingsKey,detail.tab||'appearance');
       else remember(settingsKey);
       if(kind==='acceptance'&&!detail.runId){
-        notify('请先在工厂选中已合入的任务。');return;
+        notify('请先在看板选中一条运行记录。');return;
       }
       notify('');
       open(old=>old?.kind==='discuss'&&kind==='discuss'?old:{kind,detail});
@@ -230,7 +230,10 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
         if(!reply.briefId)throw Error('未取得新需求的版本');
         if(new URLSearchParams(location.search).get('projectId')!==projectId)return;
         remember(talkKey);
-        location.assign('/?'+new URLSearchParams({view:'plan',projectId,brief:reply.briefId}));
+        if(new URLSearchParams(location.search).get('view')==='factory'){
+          close();
+          window.dispatchEvent(new CustomEvent('devbaton:prepared',{detail:{projectId,briefId:reply.briefId}}));
+        }else location.assign('/?'+new URLSearchParams({view:'plan',projectId,brief:reply.briefId}));
       }catch(e){notify(e instanceof Error?e.message:'整理失败，请保留草稿重试')}
     }}/>}
     {layer?.kind==='settings'&&<StudioSettings key={projectId} projectId={projectId} tab={info?.tab} runId={info?.runId||runId} close={close}/>}

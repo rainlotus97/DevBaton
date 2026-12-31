@@ -46,8 +46,8 @@ function Appearance(){
   }
   return <>
     <div className="ss-content">
-      <div className="ss-line"><strong>工厂主题</strong><small>当前 · <span data-testid="theme.active">{modes[saved]}</span></small></div>
-      <div className="ss-themes" role="listbox" aria-label="选择工厂主题">
+      <div className="ss-line"><strong>外观主题</strong><small>当前 · <span data-testid="theme.active">{modes[saved]}</span></small></div>
+      <div className="ss-themes" role="listbox" aria-label="选择外观主题">
         {(Object.keys(modes) as Theme[]).map(t=><button key={t} role="option" aria-selected={theme===t}
           data-testid={'theme.'+t} onClick={()=>{setTheme(t);show('')}}>
           <span className={'ss-sample '+t} aria-hidden="true">
@@ -59,7 +59,7 @@ function Appearance(){
           </span><span>{modes[t]}</span>
         </button>)}
       </div>
-      <div className="ss-line"><div><strong>自动进入展示</strong><p>空闲时收起导航，保留工厂流转。输入、拖放或运行中暂停计时。</p></div>
+      <div className="ss-line"><div><strong>自动进入展示</strong><p>空闲时收起导航，保留任务流转。输入、拖放或运行中暂停计时。</p></div>
         <StudioSelect label="自动展示等待时间" value={delay} items={delays} onChange={v=>{setDelay(v);show('')}}/></div>
       <div className="ss-hint"><kbd>F</kbd> 切换展示 <kbd>/</kbd> 开始讨论 <kbd>Esc</kbd> 返回</div>
     </div>
