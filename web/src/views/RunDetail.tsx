@@ -368,7 +368,9 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         onSelectStage={handleSelectStage}
       />
 
-      {gate && <div className="db-merge-checks" data-testid="run.mergeChecks">
+      {['merged','already-merged'].includes(run.mergeResult?.status||'')&&
+        <TrialEntry key={run.id} projectId={project.id} runId={run.id}/>}
+      {gate && <div className="db-merge-checks"  data-testid="run.mergeChecks">
         <strong>{mergeState(run)}</strong>
         {([['TDD',gate.tdd],[bi('视觉差异','Visual diff'),gate.visual]] as const).map(([name,check])=>
           <span key={name} className={'db-badge '+(check.status==='PASS'?'green':check.status==='FAIL'?'red':'')}>
@@ -669,3 +671,27 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     </div>
   );
 };
+
+
+function TrialEntry({projectId,runId}:{projectId:string;runId:string}){
+  const [state,update]=useState<{status:string;archiveCount:number;repairCount:number;taskId?:string}>();
+  const [active,setActive]=useState(false);
+  useEffect(()=>{
+    const report=(event:Event)=>{
+      const detail=(event as CustomEvent).detail;
+      if(detail?.projectId===projectId&&detail.runId===runId){update(detail);setActive(false)}
+    };
+    window.addEventListener('devbaton:acceptance-state',report);
+    return ()=>window.removeEventListener('devbaton:acceptance-state',report);
+  },[projectId,runId]);
+  if(active)return null;
+  return <section className="db-merge-checks">
+    <strong>合入后验收</strong>
+    <span data-testid="accept.status">{state?.status||'待核对构建'}</span>
+    {state&&<small>归档 <span data-testid="archive.count">{state.archiveCount}</span> · 返修 <span data-testid="repair.count">{state.repairCount}</span></small>}
+    <button data-testid="accept.open" onClick={()=>{
+      setActive(true);
+      window.dispatchEvent(new CustomEvent('devbaton:acceptance',{detail:{projectId,runId,taskId:state?.taskId}}));
+    }}>打开验收环境</button>
+  </section>;
+}
