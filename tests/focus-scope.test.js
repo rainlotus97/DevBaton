@@ -103,6 +103,13 @@ test('C31 an isolated UI Test receipt for an emulator cannot attest physical har
 test('C33 actual impact may only add requirements and unknown changes cannot exempt visual checks',()=>{
  for(const paths of [['api/tasks.js','shared/theme.css'],['apps/ui.css'],['shared/lib.js'],['api/../api/a.js'],[],['api/tasks.js','unknown']]){
    const v=verificationScope({config,draft:service,changedPaths:paths});
+   if(v.impact==='unknown'){
+     assert.equal(v.visual,'UNVERIFIED');
+     assert.deepEqual(v.themes,[]);
+     assert.match(v.blockers.join(),/待核对/);
+     assert.deepEqual(applicable(config,service,config.requiredChecks,paths),config.requiredChecks);
+     continue;
+   }
    assert.equal(v.visual,'REQUIRED');
    assert.deepEqual(applicable(config,service,config.requiredChecks,paths),config.requiredChecks);
    assert.deepEqual(v.themes,['light','dark']);
@@ -231,12 +238,13 @@ test('a UI change cannot mask API contract requirements in the approved or measu
    const draft={behaviors:[{ui:{kind:'modify_page'}}],tasks:[{paths:approved}],
      cases:[{id:'C1',check:'functional',steps:[{action:'text',testId:'tasks',value:'ready'}]}]};
    const missing=verificationScope({config,draft,changedPaths});
-   assert.equal(missing.visual,'REQUIRED');
+   assert.equal(missing.visual,changedPaths.includes('shared/tool.js')?'UNVERIFIED':'REQUIRED');
    assert.equal(missing.contract,'REQUIRED');
    assert.match(missing.blockers.join(),/接口契约/);
    draft.cases[0].steps.unshift(service.cases[0].steps[0]);
    const covered=verificationScope({config,draft,changedPaths});
    assert.deepEqual(covered.contractCases,['C1']);
+   if(changedPaths.includes('shared/tool.js')){assert.match(covered.blockers.join(),/待核对/);continue;}
    assert.deepEqual(covered.blockers,[]);
    assert.deepEqual(covered.themes,['light','dark']);
  }
@@ -269,4 +277,35 @@ test('mixed API and UI changes cannot merge on valid TDD and paired pixels alone
   assert.equal(result.visual.status,'PASS');
   assert.equal(result.contract.status,'FAIL');
   assert.equal(result.eligible,false);
+});
+
+test('P02 selects script, docs, tests and behavior checks without visual fallbacks',()=>{
+ const cfg={...config,verification:{paths:{'web/keys.ts':'interaction'}},
+   requiredChecks:[...config.requiredChecks,'proofs'],checks:{...config.checks,
+     proofs:{command:['node','check'],report:'report.json',observes:{sideEffect:'effect',examples:'example',links:'links',suite:'tests'}}}};
+ const draft={behaviors:[{ui:{kind:'modify_page'}}],
+   tasks:[{id:'T1',paths:['cli/export.js','docs/guide.md']},{id:'T2',dependsOn:['T1'],paths:['web/keys.ts','tests/export.js']}],
+   cases:[{id:'keys',check:'functional',owner:'T2',steps:[{action:'text',testId:'result',value:'saved'}]},
+     ...['effect','example','links','tests'].map(id=>({id,check:'proofs',owner:id==='tests'?'T2':'T1'}))]};
+ const scope=verificationScope({draft,config:cfg});
+ assert.deepEqual(scope.blockers,[]);
+ assert.deepEqual(scope.tasks[1].dependsOn,['T1']);
+ assert.equal(scope.probes.length,4);
+ assert.deepEqual(applicable(cfg,draft,cfg.requiredChecks),['functional','review','proofs']);
+ draft.cases.pop();
+ assert.match(verificationScope({draft,config:cfg}).blockers.join(),/suite/);
+});
+test('P02 shared CSS restores affected scenes and API mutations require readback',()=>{
+ const cfg={...config,verification:{scenes:{'shared/theme.css':['light','dark']}}};
+ const draft=structuredClone(service);
+ const step=draft.cases[0].steps[0];
+ step.method='PATCH';
+ const changedPaths=['shared/theme.css'];
+ const inspect=()=>verificationScope({draft,config:cfg,changedPaths});
+ assert.match(inspect().blockers.join(),/持久化/);
+ draft.cases[0].steps.push({...step,method:'GET'});
+ assert.deepEqual(inspect().blockers,[]);
+ assert.deepEqual(inspect().visualChecks,['light','dark']);
+ changedPaths.push('shared/other.css');
+ assert.match(inspect().blockers.join(),/other.css/);
 });

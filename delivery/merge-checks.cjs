@@ -208,6 +208,19 @@ function evaluate(config, run, store) {
   const changedPaths = green?.result?.checks?.find(row => row.check === 'functional')?.changedPaths;
   const scope = verificationScope({ draft:run.baseline, platform:run.platform, config:{...config, requiredChecks:required},
     changedPaths:green ? changedPaths ?? [] : undefined });
+  result.scope=scope;
+  if (green && scope.probes.length) {
+    try {
+      for (const probe of scope.probes) {
+        const row=receipt(run,green,probe.check);
+        requireThat(row.status==='PASS'&&row.exitCode===0&&
+          row.cases?.filter(c=>c.id===probe.id).length===1&&row.cases.find(c=>c.id===probe.id).status==='PASS',
+          '缺少实测证据：'+probe.need);
+        read(store,row.log,'test/log');
+      }
+      result.probes={status:'PASS',cases:scope.probes.length};
+    } catch(error) { result.probes=fail(error.message); }
+  }
   if (scope.impact !== 'service' && run.baseline.cases.some(test => test.contractOnly === true))
     result.tdd = fail('纯接口证据不能代替页面断言');
   const measured = Array.isArray(changedPaths) && changedPaths.length > 0;
@@ -216,10 +229,10 @@ function evaluate(config, run, store) {
       : !green ? pending : result.tdd.status === 'PASS' ? {status:'PASS', cases:scope.contractCases.length}
       : fail('接口契约未通过复验');
   }
-  if (scope.impact === 'service' && measured && result.tdd.status === 'PASS') {
+  if (scope.visual === 'NOT_APPLICABLE' && measured && result.tdd.status === 'PASS') {
     result.visual = {status:'NOT_APPLICABLE', reason:scope.reason};
   } else if (scope.impact === 'unknown') result.visual = fail(scope.reason);
-  else if (scope.impact === 'service') result.visual = pending;
+  else if (scope.visual === 'NOT_APPLICABLE') result.visual = pending;
   else if (scope.blockers.some(reason => reason.includes('视觉'))) {
     result.visual = fail(scope.blockers.find(reason => reason.includes('视觉')));
   } else if (!green) result.visual = pending;
@@ -243,7 +256,7 @@ function evaluate(config, run, store) {
   if (green && !measured) result.tdd = fail('缺少候选提交的完整改动清单');
   const device=deviceEvidence(config,run,result,store);
   if(device)result.device=device;
-  result.eligible = (!device||device.status==='PASS') && !scope.blockers.length && result.tdd.status === 'PASS' &&
+  result.eligible = (!device||device.status==='PASS') && !scope.blockers.length && (!result.probes||result.probes.status==='PASS') && result.tdd.status === 'PASS' &&
     ['PASS','NOT_APPLICABLE'].includes(result.visual.status) && (!result.contract || result.contract.status === 'PASS') &&
     SHA.test(candidateSha) && candidateSha !== baseSha && green?.status === 'PASS' && green.result?.status === 'PASS';
   return result;

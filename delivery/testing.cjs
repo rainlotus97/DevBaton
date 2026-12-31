@@ -5,6 +5,7 @@ const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { id, requireThat, hash, revisionFor, executionRequest, evidence, existingInside, verifyGate, missingFunctionalCases } = require('./protocol.cjs');
 const jobs = require('./jobs.cjs');
+const { createBrowserSession } = require('../packages/verifier/browser');
 const { git, worktree, removeWorktree, commitExists } = require('./git.cjs');
 const { invokeAgent } = require('./worker.cjs');
 const { quality } = require('./quality.cjs');
@@ -252,7 +253,7 @@ async function webCases(spec, cases, context, artifacts, fixture, capture) {
   const probe = require('./pilot-evidence.cjs').probe(spec,context);
   const server = execute(probe.command, { ...probe.context, signal: controller.signal, timeout: context.endurance?86400000:600000 }, { port: origin.port })
     .then(value => { stopped = brief(value.stderr || 'Web process exited', 400); }).catch(error => { stopped = error.message; });
-  let browser;
+  const session = context.browserSession ?? createBrowserSession();
   function url(relative) {
     const target = new URL(relative, origin);
     requireThat(target.origin === origin.origin, 'Test must use the configured origin');
@@ -271,15 +272,7 @@ async function webCases(spec, cases, context, artifacts, fixture, capture) {
       requireThat(!stopped, stopped);
       return {status:reports.every(row => row.status === 'PASS') ? 'PASS' : 'FAIL',cases:reports};
     }
-    const { chromium } = require('playwright-core');
-    let failure;
-    const locations = spec.browserExecutable ? [{ executablePath: spec.browserExecutable }]
-      : [{ channel: 'msedge' }, { channel: 'chrome' }, {}];
-    for (const settings of locations) {
-      try { browser = await chromium.launch({ ...settings, headless: true }); break; }
-      catch (error) { failure = error; }
-    }
-    if (!browser) throw failure;
+    const browser = await session.get(spec.browserExecutable);
     if(capture){
       const result=await capture(browser,url);
       requireThat(!stopped,stopped);
@@ -434,9 +427,8 @@ async function webCases(spec, cases, context, artifacts, fixture, capture) {
     return { status, cases: reports };
   } finally {
     controller.abort();
-    if (browser) await browser.close();
     context.signal.removeEventListener('abort', cancel);
-    await server;
+    await Promise.all([server, context.browserSession ? undefined : session.close()]);
   }
 }
 
@@ -509,39 +501,99 @@ function withCaseReport(result, approved, rows) {
   return { ...result, status, cases };
 }
 
-// A registered pair covers the whole route, not an IR crop. Use the same
-// server lifecycle and clean candidate checkout as the functional checks.
+// Observe the rendered scene, never the label entered in the registry.
+function observeScene(el){
+  const visible=e=>e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})&&e.getClientRects().length;
+  const identify=e=>e.dataset.testid||e.id||e.getAttribute('aria-label')||e.getAttribute('role')||e.tagName;
+  const find=selector=>Array.from(document.querySelectorAll(selector)).filter(visible);
+  const selected=find('[aria-selected="true"],[aria-current]:not([aria-current="false"]),[aria-pressed="true"],[role="tab"][data-state="active"],select')
+    .map(e=>[identify(e),e.tagName==='SELECT'?e.value:e.innerText?.trim().slice(0,100)]);
+  const dialogs=find('dialog[open],[role="dialog"],[aria-modal="true"],[role="menu"],[popover]:popover-open').map(identify);
+  const loading=find('[aria-busy="true"],[data-loading="true"],[data-skeleton],.skeleton,[role="progressbar"]:not([aria-valuenow])').length>0;
+  const r=el.getBoundingClientRect();
+  const box=Object.fromEntries(['x','y','width','height'].map(k=>[k,Math.round(r[k]*devicePixelRatio)]));
+  return {observedTheme:el.dataset.appearance,scheme:getComputedStyle(el).colorScheme,
+    width:innerWidth,height:innerHeight,dpr:devicePixelRatio,locale:navigator.language,
+    fixedTime:new Date().toISOString(),route:location.pathname+location.search+location.hash,
+    testId:el.dataset.testid,box,visible:!!visible(el),loading,dialogs,selected,
+    state:el.dataset.visualState||el.dataset.layout||selected[0]?.[0]||null,
+    fixture:el.dataset.visualFixture||null,project:el.dataset.project||null,
+    overflow:document.documentElement.scrollWidth>innerWidth||document.body.scrollHeight>innerHeight||
+      document.documentElement.scrollHeight>innerHeight};
+}
+
 async function captureTheme(browser,url,pin,signal){
-  const {testId,width,height,theme,route,scene}=pin;
-  const page=await browser.newPage({viewport:{width,height},colorScheme:theme,reducedMotion:'reduce',serviceWorkers:'block'});
-  try{
-    const target=url(route);
-    await page.route('**/*',r=>new URL(r.request().url()).origin===new URL(target).origin?r.continue():r.abort());
-    await page.addInitScript(value=>{
-      localStorage.setItem('devbaton.factory.theme',value);
-      localStorage.setItem('devbaton.theme',value);
-    },theme);
-    const response=await page.goto(target);
-    requireThat(response?.ok(),'无法打开基准页面');
-    const panel=page.getByTestId(testId);
-    await panel.waitFor({state:'visible',timeout:10000});
-    await page.evaluate(()=>document.fonts.ready);
-    let previous;
-    for(let attempt=0;attempt<8;attempt++){
-      await delay(attempt===0?400:150,undefined,{signal});
-      const facts=await panel.evaluate(el=>({
-        observedTheme:el.dataset.appearance,scheme:getComputedStyle(el).colorScheme,
-        width:innerWidth,height:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth||
-          document.body.scrollHeight>innerHeight||document.documentElement.scrollHeight>innerHeight
-      }));
-      const png=await page.screenshot({animations:'disabled'});
-      requireThat(page.url()===target,'实测页面已跳转');
-      if(previous?.equals(png)&&facts.observedTheme===theme&&facts.scheme===theme)
-        return {png,snapshot:{platform:'web',hostPlatform:process.platform,stateName:scene,theme,testId,route,...facts}};
-      previous=png;
-    }
-    throw Error('双主题实测外观不符或页面未稳定');
-  }finally{await page.close()}
+  const {sceneMismatch}=require('./verify/theme-baselines.cjs');
+  const {decodePng,cropCapture}=require('../packages/verifier/png-diff.js');
+  const {testId,theme,route}=pin;
+  const recipe=pin.reference?.recipe??{width:pin.width,height:pin.height,dpr:pin.dpr??1,
+    locale:pin.locale??'zh-CN',fixedTime:pin.fixedTime??'2025-01-01T00:00:00.000Z',
+    actions:pin.actions??[],component:pin.component===true,regions:pin.regions??[]};
+  const {width,height,dpr,locale,fixedTime,actions,component}=recipe;
+  requireThat(width>0&&height>0&&dpr>0&&width*height*dpr*dpr<=16777216&&Array.isArray(actions)&&actions.length<=32,
+    '截图范围或操作无效');
+  async function shoot(attempt){
+    signal?.throwIfAborted();
+    const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:dpr,locale,timezoneId:'UTC',
+      colorScheme:theme,reducedMotion:'reduce',serviceWorkers:'block'});
+    const stop=()=>page.close().catch(()=>{});
+    signal?.addEventListener('abort',stop,{once:true});
+    try{
+      page.setDefaultTimeout(10000);
+      const target=url(route);
+      await page.clock.setFixedTime(new Date(fixedTime));
+      await page.context().route('**/*',r=>new URL(r.request().url()).origin===new URL(target).origin?r.continue():r.abort());
+      await page.context().routeWebSocket('**/*',ws=>ws.close());
+      const responses=[];
+      page.on('response',r=>{
+        if(['fetch','xhr'].includes(r.request().resourceType()))
+          responses.push(r.body().then(body=>[new URL(r.url()).pathname,r.status(),hash(body)]).catch(()=>null));
+      });
+      await page.addInitScript(value=>{
+        localStorage.setItem('devbaton.factory.theme',value);
+        localStorage.setItem('devbaton.theme',value);
+      },theme);
+      const response=await page.goto(target);
+      requireThat(response?.ok(),'无法打开基准页面');
+      for(const id of actions){
+        requireThat(typeof id==='string'&&id.trim(),'需要稳定的操作标识');
+        await page.getByTestId(id).click();
+      }
+      const panel=page.getByTestId(testId);
+      await panel.waitFor({state:'visible'});
+      await page.evaluate(()=>document.fonts.ready);
+      async function inspect(){
+        const result=await panel.evaluate(observeScene);
+        const data=await Promise.all(responses);
+        requireThat(data.every(Boolean),'场景数据未就绪');
+        result.data=revisionFor(data.sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
+        return result;
+      }
+      let previous;
+      for(let i=0;i<8;i++){
+        await delay(i===0?250:120,undefined,{signal});
+        const before=await inspect();
+        const raw=await page.screenshot({animations:'disabled',caret:'hide'});
+        const after=await inspect();
+        requireThat(page.url()===target,'实测页面已跳转');
+        if(previous?.equals(raw)&&revisionFor(before)===revisionFor(after)){
+          const png=component?cropCapture(decodePng(raw),before.box):raw;
+          const snapshot={platform:'web',hostPlatform:process.platform,browser:browser.version(),recipe,
+            theme,before,after,attempt,stateName:before.state,locale:before.locale,sha256:hash(png)};
+          return {png,snapshot,theme,observedTheme:before.observedTheme};
+        }
+        previous=raw;
+      }
+      throw Error('双主题实测外观不符或页面未稳定');
+    }finally{signal?.removeEventListener('abort',stop);await page.close()}
+  }
+  // A fresh context also resets browser storage and deterministic inputs.
+  for(let attempt=1;attempt<=2;attempt++){
+    try {
+      const frame=await shoot(attempt);
+      if(attempt===2||!sceneMismatch(pin,frame.snapshot,frame.png))return frame;
+    } catch(error){signal?.throwIfAborted();if(attempt===2)throw error;}
+  }
 }
 
 async function registeredVisual(config,spec,context,artifacts,request,cases){
@@ -643,11 +695,12 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
     const qaAgent = request.qaAgent ?? config.qaAgent;
     const includeQA = request.includeQA ?? !!qaAgent;
     const shared = usesDevice || requested.some(check => config.checks?.[check]?.themeBaseline || ['web', 'quality'].includes(config.checks?.[check]?.mode));
+    const browserSession = createBrowserSession();
     const release = shared ? await reserve(signal) : null;
     try {
       directory = await worktree(config.repo, path.join(stateDir, 'candidates'), key, request.candidateSha, signal);
       const web = config.v3?.platforms?.web;
-      const context = { cwd: directory, signal, candidateSha: request.candidateSha,
+      const context = { cwd: directory, signal, browserSession, candidateSha: request.candidateSha,
         tddBaseline: request.operation === 'tdd-red' && request.mergeVerification?.stage === 'red' &&
           request.baseSha === request.candidateSha,
         evidence: config.v3 ? { ...config.v3.testing?.evidence,
@@ -767,6 +820,7 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
           checks.push(evidence(request, check, 'UNAVAILABLE', { category, summary: brief(error.message, 500) }));
         }
       }
+      await browserSession.close();
       let modelError;
       if (includeQA && qaAgent && !verifyGate(request, checks, requested).length) {
         const beforeQA = await git(directory, ['status', '--porcelain', '-z'], signal, true);
@@ -850,7 +904,8 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
       return finalResult;
     } finally {
       try {
-        if (directory) await removeWorktree(config.repo, directory);
+        try { await browserSession.close(); }
+        finally { if (directory) await removeWorktree(config.repo, directory); }
       } catch (error) {
         if (finalResult) finalResult.cleanupWarning = error.message;
         else process.stderr.write(`Test checkout cleanup: ${error.message}\n`);

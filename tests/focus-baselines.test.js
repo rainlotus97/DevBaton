@@ -7,7 +7,17 @@ const {createBaselines}=require('../delivery/verify/theme-baselines.cjs');
 const {encodePng}=require('../packages/verifier/png-diff.js');
 const mgr={actor:'owner',canManage:true};
 const capturer={actor:'worker',canStage:true};
-const image=(shade,theme)=>({theme,observedTheme:theme,png:encodePng(4,3,Buffer.alloc(4*3*4,shade))});
+function stamped(theme,png,route='/?view=factory'){
+ const {hash,revisionFor}=require('../delivery/protocol.cjs');
+ const width=png.readUInt32BE(16),height=png.readUInt32BE(20);
+ const recipe={width,height,dpr:1,locale:'zh-CN',fixedTime:'2025-01-01T00:00:00.000Z',actions:[],component:false,regions:[]};
+ const before={width,height,dpr:1,locale:recipe.locale,fixedTime:recipe.fixedTime,state:'summary',testId:'panel',route,
+   visible:true,observedTheme:theme,scheme:theme,loading:false,overflow:false,dialogs:[],selected:[],
+   box:{x:0,y:0,width,height},data:revisionFor([])};
+ return {theme,observedTheme:theme,png,snapshot:{platform:'web',hostPlatform:process.platform,browser:'fixture',recipe,
+   theme,before,after:before,stateName:before.state,sha256:hash(png)}};
+}
+const image=(shade,theme)=>stamped(theme,encodePng(4,3,Buffer.alloc(4*3*4,shade)));
 const pair=(n=0)=>[image(16+n,'dark'),image(220+n,'light')];
 async function setup(t){
  const state=fs.mkdtempSync(path.join(os.tmpdir(),'baselines-'));
@@ -64,7 +74,7 @@ test('C36 read-only, forged roles and stale clients cannot change the active ver
 });
 test('separate routes and measurement sizes cannot overwrite each other',async t=>{
  const {service,stage}=await setup(t);
- const b=await stage(pair(3),{route:'/?view=tests'});
+ const b=await stage(pair(3).map(({theme,png})=>stamped(theme,png,'/?view=tests')),{route:'/?view=tests'});
  assert.equal(b.active,null);
  await service('baseline.confirm',{id:b.selected.id,revision:b.revision},mgr);
  assert.equal((await service('baseline.list',{id:'B1'})).active,'B1');
@@ -163,10 +173,17 @@ async function exerciseMerge(t,debug){
  const {evaluate}=require('../delivery/merge-checks.cjs');
  const {VERSION,artifacts,revisionFor}=require('../delivery/protocol.cjs');
  // Independent design swatches, never copied from the tested application.
- const frames=['dark','light'].map(theme=>{
-   const n=theme==='dark'?16:220;
-   return {theme,observedTheme:theme,png:encodePng(640,400,Buffer.alloc(640*400*4,Buffer.from([n,n,n,255])))};
- });
+ const browser=await require('../packages/verifier/browser').launchBrowser(require('playwright-core').chromium);
+ const frames=[];
+ try{
+   for(const theme of ['dark','light']){
+     const n=theme==='dark'?16:220;
+     const frame=stamped(theme,encodePng(640,400,Buffer.alloc(640*400*4,Buffer.from([n,n,n,255]))));
+     frame.snapshot.browser=browser.version();
+     Object.assign(frame.snapshot.before,{fixture:null,project:null});
+     frames.push(frame);
+   }
+ }finally{await browser.close()}
  const staged=await service('baseline.stage',{...input,images:frames},capturer);
  const {history}=await service('baseline.confirm',{id:'B2',revision:staged.revision},mgr);
  const {digest}=history.at(-1);
@@ -177,7 +194,7 @@ async function exerciseMerge(t,debug){
    day:{...spec,theme:'light'},night:{...spec,theme:'dark'}}};
  fs.writeFileSync(path.join(repo,'site.cjs'),"require('node:http').createServer((req,res)=>{res.setHeader('Content-Type','text/html');res.end(require('fs').readFileSync('index.html'))}).listen(+process.argv[2],'127.0.0.1')");
  async function page(text){
-   fs.writeFileSync(path.join(repo,'index.html'),`<!doctype html><style>body{background:#dcdcdc;color-scheme:light}${debug?'body:after{content:"";position:fixed;inset:95% 0 0;background:red}':''}@media(prefers-color-scheme:dark){body{background:#101010;color-scheme:dark}}</style><main data-testid="panel">${text}</main><script>document.querySelector('main').dataset.appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'</script>`);
+   fs.writeFileSync(path.join(repo,'index.html'),`<!doctype html><style>body{margin:0;background:#dcdcdc;color-scheme:light}${debug?'body:after{content:"";position:fixed;inset:95% 0 0;background:red}':''}@media(prefers-color-scheme:dark){body{background:#101010;color-scheme:dark}}</style><main data-testid="panel" style="height:100vh" data-visual-state="summary">${text}</main><script>document.querySelector('main').dataset.appearance=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'</script>`);
    await git(repo,['add','.']);await git(repo,['commit','-qm',text]);return git(repo,['rev-parse','HEAD']);
  }
  const baseSha=await page('old'),candidateSha=await page('new');
@@ -185,15 +202,21 @@ async function exerciseMerge(t,debug){
    {id:'label',check:'functional',owner:'T1',expected:'new',steps:[{action:'text',testId:'panel',value:'new'}]}]};
  const store=artifacts(path.join(state,'proof'));
  const perform=testing(config,path.join(state,'test'),store);
+ const launch=t.mock.method(require('playwright-core').chromium,'launch');
  const visualBaselines=Object.fromEntries(['day','night'].map(k=>[k,themePin(config,config.checks[k],candidateSha)]));
  const run={baseline,candidateSha,visualBaselines,id:'demo',project:'demo',revision:revisionFor(baseline),platform:'web',
    requiredChecks:config.requiredChecks,mergeVerification:true,planHash:revisionFor(visualBaselines),round:1,stageAttempts:[]};
  for(const red of [true,false]){
    const key=red?'red':'green',stage=red?'tdd-red':'test',sha=red?baseSha:candidateSha;
+   const previous=launch.mock.callCount();
    const result=await perform({version:VERSION,jobKey:key,project:'demo',runId:run.id,operation:stage,revision:run.revision,
      baseSha,candidateSha:sha,platform:'web',cases:baseline.cases,checks:red?['functional']:config.requiredChecks,
      mergeVerification:{stage:key,round:1,planHash:run.planHash}},{key,signal:AbortSignal.timeout(30000)});
    assert.equal(result.status,red?'FAIL':'PASS',JSON.stringify(result.checks.map(c=>c.summary)));
+   const browsers=(await Promise.allSettled(launch.mock.calls.slice(previous).map(call=>call.result)))
+     .filter(attempt=>attempt.status==='fulfilled').map(attempt=>attempt.value);
+   assert.equal(browsers.length,1,'one browser for the candidate, including both theme checks');
+   assert.equal(browsers[0].isConnected(),false,'a completed job must release its browser');
    run.stageAttempts.push({stage,jobId:key,status:result.status,round:1,candidateSha:sha,result});
    if(!red)run.evidence=result.checks;
  }
@@ -226,7 +249,7 @@ test('debug tolerance belongs to an approved pair and is measured independently 
  const frame=(theme,changed=0)=>{
    const pixels=Buffer.alloc(100*100*4,255),shade=theme==='dark'?0:255;
    for(let i=0;i<10000;i++)pixels.fill(i<changed?255-shade:shade,i*4,i*4+3);
-   return {theme,observedTheme:theme,png:encodePng(100,100,pixels)};
+   return stamped(theme,encodePng(100,100,pixels));
  };
  const {revision}=await service('baseline.stage',{...input,images:[frame('dark'),frame('light')]},capturer);
  const {history}=await service('baseline.confirm',{id:'B2',revision},mgr);

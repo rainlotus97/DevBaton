@@ -6,7 +6,16 @@ import { CaptureViewer, type Capture, type CaptureKey } from './CaptureViewer';
 type ReadArtifact = (ref: ArtifactRef, offset: number) => Promise<{
   base64: string; nextOffset: number | null; offset?: number; size?: number;
 }>;
+type Observation={
+  state?:string; testId?:string; selected?:string[][]; dialogs?:string[]; project?:string; fixture?:string;
+  data?:string; loading?:boolean; box?:{x:number;y:number;width:number;height:number}
+};
+type Scope={
+  scene?:string;theme?:string;testId?:string;sourceSha?:string;attempt?:number;component?:boolean;
+  expected?:Observation;observed?:Observation
+};
 interface Comparison extends VisualDiffPayload {
+  scope?: Scope;
   algorithm?: string;
   status?: string;
   summary?: string;
@@ -26,6 +35,51 @@ export interface VisualDiffCardProps {
   title?: string;
   readArtifact?: ReadArtifact;
   onOpenArtifact?: (ref: ArtifactRef, label: string) => void;
+}
+
+function differences(scope?:Scope) {
+  const a=scope?.expected,b=scope?.observed;
+  if(!a||!b)return [];
+  const rows:Array<[string,string,string]>=[];
+  const add=(label:string,first:unknown,second:unknown)=>{
+    const format=(value:unknown)=>Array.isArray(value)?value.flat().join(' · '):String(value??'');
+    if(JSON.stringify(first)!==JSON.stringify(second))rows.push([label,format(first)||'—',format(second)||'—']);
+  };
+  add(bi('状态','State'),a.state,b.state);
+  add(bi('组件','Target'),a.testId,b.testId);
+  add(bi('选中项','Selection'),a.selected,b.selected);
+  add(bi('弹层','Overlay'),a.dialogs,b.dialogs);
+  add(bi('加载中','Loading'),a.loading,b.loading);
+  add(bi('项目','Project'),a.project,b.project);
+  add(bi('样例','Fixture'),a.fixture,b.fixture);
+  add(bi('数据','Data'),a.data?.slice(0,12),b.data?.slice(0,12));
+  add(bi('边界','Bounds'),bounds(a.box),bounds(b.box));
+  return rows;
+}
+
+function bounds(box?:Observation['box']){
+  return box&&[box.width+' × '+box.height,'('+box.x+', '+box.y+')'].join(' · ');
+}
+export function incomparable(v:Comparison){
+  return v.status==='REVIEW'||!!v.scope&&(!v.scope.expected||!v.scope.observed||!!differences(v.scope).length);
+}
+
+export function VisualProof({value:v,candidate}:{value:Comparison;candidate?:string}){
+  const s=v.scope;
+  if(!s)return null;
+  const delta=differences(s),invalid=incomparable(v);
+  const theme=s.theme==='dark'?bi('深色','Dark'):s.theme==='light'?bi('浅色','Light'):s.theme;
+  return <section className="vp-proof" data-testid="visual.scope" data-visual-state={invalid?'incomparable':'comparison'}
+    data-appearance={s.theme} data-invalid={invalid}>
+    <header><strong>{s.scene||s.testId}</strong><small>{[theme,s.component?bi('组件','Component'):bi('整页','Page')].join(' · ')}</small></header>
+    <div className="vp-info"><code>{s.testId}</code><span>{s.observed?.state}</span><span>{bounds(s.observed?.box)}</span></div>
+    <div className="vp-info"><span>{bi('基准','Reference')} <code>{s.sourceSha?.slice(0,9)}</code></span>
+      {candidate&&<span>{bi('实际','Actual')} <code>{candidate.slice(0,9)}</code></span>}
+      {s.attempt===2&&<span>{bi('已自动重采一次','Retried once')}</span>}</div>
+    {invalid&&<strong role="status">{v.status==='REVIEW'&&v.summary||bi('场景不可比，请核对后重采','Scene mismatch. Check and recapture.')}</strong>}
+    {delta.map(([label,a,b])=><div className="vp-difference" key={label}>
+      <strong>{label}</strong><span>{a}</span><span aria-hidden>→</span><span>{b}</span></div>)}
+  </section>;
 }
 
 // Fetch only the images currently being inspected. Never put long data URLs
@@ -124,7 +178,9 @@ const views = () => ({
 });
 
 function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDiffCardProps) {
-  const [mode, setMode] = useState<keyof ReturnType<typeof views>>(v.status === 'REVIEW' ? 'pair' : 'slider');
+  const invalid=incomparable(v);
+  const origin=useRef<HTMLButtonElement|null>(null);
+  const [mode, setMode] = useState<keyof ReturnType<typeof views>>(invalid ? 'pair' : 'slider');
   const [zoom, setZoom] = useState<CaptureKey>();
   const images = v.images || {};
   const pair = mode === 'pair' || mode === 'slider' || mode === 'source';
@@ -132,20 +188,20 @@ function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDif
   const second = mode === 'source' ? (images.original || images.actual) : images.actual;
   const left = useAsset(pair || zoom ? first : undefined, read);
   const right = useAsset(pair || zoom ? second : undefined, read);
-  const diff = useAsset(mode === 'heat' || zoom && mode !== 'source' ? images.diff : undefined, read);
+  const diff = useAsset(!invalid && (mode === 'heat' || zoom && mode !== 'source') ? images.diff : undefined, read);
   const refSrc = left?.src || v.truthDataUrl, actualSrc = right?.src || v.actualDataUrl;
   const t = v.transform;
   const items:Capture[]=[
     {key:'truth',label:bi('基准','Reference'),src:refSrc},
     {key:'actual',label:mode==='source'?bi('原始截图','Full capture'):bi('实际','Actual'),src:actualSrc},
-    {key:'diff',label:bi('热力图','Heatmap'),src:mode==='source'?undefined:diff?.src || v.diffDataUrl}
+    {key:'diff',label:bi('热力图','Heatmap'),src:invalid||mode==='source'?undefined:diff?.src || v.diffDataUrl}
   ];
   function pane(key: CaptureKey, label: string, src?: string, ref?: ArtifactRef, sha?: string, error?: boolean) {
     const image = ref || (sha ? { sha256: sha, type: 'image/png' } : undefined);
     return <div style={{ minWidth: 0, display: 'grid', gap: 6, alignContent: 'start' }}>
       <small className="wb-sub">{label}</small>
       {src ? <button type="button" style={{ background: 'transparent', padding: 0, cursor: 'zoom-in' }}
-        onClick={() => setZoom(key)}><img src={src} alt={label} style={{ maxWidth: '100%', maxHeight: 480 }} /></button>
+        onClick={e=>{origin.current=e.currentTarget;setZoom(key)}}><img src={src} alt={label} style={{ maxWidth: '100%', maxHeight: 480 }} /></button>
       : ref && read && !error ? <small>{bi('读取图像中…', 'Loading…')}</small>
       : image && onOpenArtifact ? <button type="button" className="subtle" onClick={() => onOpenArtifact(image, label)}>
         {bi('查看 PNG', 'Open PNG')}</button>
@@ -154,7 +210,7 @@ function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDif
   }
   return <>
     <div className="db-gate-pills" style={{ justifyContent: 'flex-start', flexWrap: 'wrap' }}>
-      {Object.entries(views()).map(([key, label]) =>
+      {Object.entries(views()).filter(([key])=>!invalid||!['heat','slider'].includes(key)).map(([key, label]) =>
         <button type="button" key={key} aria-pressed={mode === key} className={mode === key ? 'db-badge blue' : 'subtle'}
           disabled={key === 'slider' && !!t && t.target.join() !== t.actual.join()}
           onClick={() => setMode(key as typeof mode)}>{label}</button>)}
@@ -179,7 +235,7 @@ function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDif
       {!read && onOpenArtifact && v.structure && <button className="subtle" type="button"
         onClick={() => onOpenArtifact(v.structure!, bi('结构报告', 'Report'))}>{bi('查看结构报告', 'View structure report')}</button>}
     </div>}
-    {zoom && items.some(item=>item.src) && <CaptureViewer items={items} initial={zoom} onClose={()=>setZoom(undefined)}/>}
+    {zoom && items.some(item=>item.src) && <CaptureViewer items={items} initial={zoom} onClose={()=>{setZoom(undefined);requestAnimationFrame(()=>origin.current?.focus({preventScroll:true}))}}/>}
   </>;
 }
 
@@ -189,19 +245,21 @@ export function VisualDiffCard(props: VisualDiffCardProps) {
   const { visualDiff, history = [], title } = props;
   const attempts = [visualDiff, ...history];
   const v = attempts[index] || visualDiff;
-  const decision = v.status === 'PASS' ? 'green' : v.status === 'FAIL' ? 'red' : 'amber';
+  const invalid=incomparable(v);
+  const decision = invalid?'amber':v.status === 'PASS' ? 'green' : v.status === 'FAIL' ? 'red' : 'amber';
   return <div className="wb-details" style={{ display: 'grid', gap: 10, marginTop: 8 }} data-testid="visual.diffCard">
     <div className="wb-card-head">
       <strong>{title || bi('视觉对比', 'Visual comparison')}{v.state && ' · ' + v.state}</strong>
       <div className="db-gate-pills">
-        {v.status && <span className={'db-badge ' + decision}>{v.status}</span>}
-        {v.diffPercent != null && <span className="db-badge neutral">{bi('全局差异 ', 'Diff ')}{v.diffPercent}%
+        {v.status && <span className={'db-badge ' + decision}>{invalid?bi('不可比','Incomparable'):v.status}</span>}
+        {!invalid&&v.diffPercent != null && <span className="db-badge neutral">{bi('全局差异 ', 'Diff ')}{v.diffPercent}%
           {v.maxDiffPercent != null && ' / ' + v.maxDiffPercent + '%'}</span>}
         <button type="button" className="subtle" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           {expanded ? bi('收起', 'Hide') : bi('查看证据', 'Inspect')}</button>
       </div>
     </div>
-    {v.summary && <div style={{ overflowWrap: 'anywhere' }}>{v.summary}</div>}
+    <VisualProof value={v}/>
+    {v.summary && !(invalid&&v.scope) && <div style={{ overflowWrap: 'anywhere' }}>{v.summary}</div>}
     {expanded && <>
       <div className="wb-card-head">
         <span className="wb-sub">{v.algorithm}</span>
@@ -211,7 +269,7 @@ export function VisualDiffCard(props: VisualDiffCardProps) {
             title={a.algorithm}>{i ? bi('历史版本 ', 'Previous ') + i : bi('当前版本', 'Current')} · {a.status}</button>)}
         </div>}
       </div>
-      {v.regions?.map(r => <div key={r.id} className="wb-card-head"><span>{r.id}</span>
+      {!invalid&&v.regions?.map(r => <div key={r.id} className="wb-card-head"><span>{r.id}</span>
         <span className={'db-badge ' + (r.passed ? 'green' : 'red')}>{r.passed ? 'PASS' : 'FAIL'} · {r.edgeCheck && <>{bi('原始 ', 'Raw ')}{r.diffPercent}% · {bi('已核验文字边缘 ', 'Verified text edges ')}{r.edgeCheck.edges}px · {bi('剩余 ', 'Residual ')}</>}{r.edgeCheck?.residualPercent ?? r.diffPercent}% / {r.maxDiffPercent}%</span></div>)}
       <Images {...props} key={index + ':' + v.actualSha} visualDiff={v} />
     </>}
