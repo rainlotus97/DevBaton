@@ -30,7 +30,7 @@ function html(){
     const selectCss=fs.readFileSync(path.resolve(__dirname,'../extensions/svg-inbox/select.css'),'utf8');
     const deskCss=fs.readFileSync(path.join(__dirname,'desktop/workbench.css'),'utf8');
     const tokenCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/tokens.css'),'utf8');
-    const compCss=['components','factory','flow-picker','studio','discussion','acceptance','studio-task'].map(name=>
+    const compCss=['components','factory','capture','flow-picker','studio','discussion','acceptance','studio-task'].map(name=>
       fs.readFileSync(path.resolve(__dirname,'../web/src/styles/'+name+'.css'),'utf8')).join('\n');
     bundled=fs.readFileSync(path.join(__dirname,'desktop/card.html'),'utf8')
       .replace('</style>',()=>selectCss+'\n'+deskCss+'\n'+tokenCss+'\n'+compCss+'\n</style>').replace('/*CARD*/',()=>js.replace(/<\/script/gi,'<\\/script'));

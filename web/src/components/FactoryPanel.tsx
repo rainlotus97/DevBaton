@@ -7,6 +7,7 @@ import { demoActors, demoInterval, demoItems } from '../lib/factoryDemo';
 import { FactoryMonitors } from './FactoryMonitors';
 import { useFactoryMotion } from './useFactoryMotion';
 import '../styles/factory.css';
+import '../styles/capture.css';
 import {FactoryStudio} from './FactoryGraph';
 
 type Snapshot = Pick<WorkflowSnapshot,'info'|'runs'|'briefs'|'drafts'> & {tickets?:TaskRecord[]};

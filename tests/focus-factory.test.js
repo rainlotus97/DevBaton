@@ -342,9 +342,73 @@ test('capture viewer keeps its close control at the top right and returns to the
     assert.ok(bounds.x+bounds.width-button.x-button.width<=24,'close button must align to right edge');
     assert.ok(button.y-bounds.y<=20);
     assert.ok(button.y+button.height<=(await viewer.locator('img').first().boundingBox()).y);
+    const positions=await viewer.locator('img').evaluateAll(imgs=>imgs.map(img=>img.getBoundingClientRect().top));
+    assert.equal(new Set(positions).size,1,'all three captures fit side by side');
+    // All three images are interactive, including when they share identical pixels.
+    const title=q('capture.title'),stage=q('capture.canvas'),photo=stage.locator('img');
+    for(const [id,name] of [['truth','基准'],['actual','实际'],['diff','热力图']]){
+      const trigger=viewer.getByTestId('capture.open.'+id);
+      await trigger.click();
+      await photo.waitFor();
+      assert.equal(await title.innerText(),name);
+      const area=await stage.boundingBox(),fit=await photo.boundingBox();
+      assert.ok(fit.width<=area.width+1 && fit.height<=area.height+1);
+      assert.ok(fit.width>button.width*10);
+      if(id==='diff'){
+        await q('capture.actualSize').click();
+        assert.equal((await photo.boundingBox()).width,1440);
+        await q('capture.zoomIn').click();
+        const zoomed=await photo.boundingBox();
+        assert.ok(zoomed.width>1440);
+        await p.mouse.move(area.x+area.width/2,area.y+area.height/2);
+        await p.mouse.down();await p.mouse.move(area.x+area.width/2+36,area.y+area.height/2+42);
+        await p.mouse.up();
+        const moved=await photo.boundingBox();
+        assert.ok(moved.x>zoomed.x && moved.y>zoomed.y);
+        await p.keyboard.press('ArrowLeft');
+        assert.equal(await title.innerText(),'实际');
+        assert.deepEqual(await photo.boundingBox(),moved);
+        await q('capture.select.truth').click();
+        assert.equal(await title.innerText(),'基准');
+        assert.deepEqual(await photo.boundingBox(),moved);
+        await q('capture.fit').click();
+        assert.deepEqual(await photo.boundingBox(),fit);
+        await stage.hover();
+        await p.mouse.wheel(0,-120);
+        await p.waitForFunction(w=>document.querySelector('[data-testid="capture.canvas"] img').getBoundingClientRect().width>w,fit.width);
+        await p.keyboard.press('0');
+        assert.deepEqual(await photo.boundingBox(),fit);
+      }
+      if(id==='actual')await q('capture.close').click();else await p.keyboard.press('Escape');
+      await q('capture.viewer').waitFor({state:'hidden'});
+      assert.ok(await viewer.isVisible());
+      assert.ok(await trigger.evaluate(el=>el===document.activeElement));
+    }
     if(theme==='light')await close.click();else await p.keyboard.press('Escape');
     await viewer.waitFor({state:'hidden'});
     assert.equal(await q('trace.visual').getAttribute('aria-pressed'),'true');
     assert.ok(await enlarge.evaluate(el=>el===document.activeElement));
+    await q('capture.thumbnail.diff').click();await stage.waitFor();
+    assert.equal(await viewer.count(),0);
+    assert.equal(await title.innerText(),'热力图');
+    await p.keyboard.press('Escape');
+    await stage.waitFor({state:'hidden'});
+    assert.ok(await q('capture.thumbnail.diff').evaluate(el=>el===document.activeElement));
   }
+});
+
+test('desktop response embeds the complete single-capture layout without external stylesheets', async t=>{
+  const html=require('../delivery/desktop.cjs').html();
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const p=await browser.newPage({viewport:{width:1024,height:640}});
+  // Use only styles from the shipped HTML, not the esbuild test bundle.
+  await p.setContent([...html.matchAll(/<style[^>]*>[\s\S]*?<\/style>/gi)].map(m=>m[0]).join('\n')+
+    '<dialog class="cv-viewer"><header class="cv-head"></header><div class="cv-canvas"></div><footer class="cv-tools"></footer></dialog>');
+  const geometry=await p.locator('dialog').evaluate(el=>{
+    el.showModal();
+    return [getComputedStyle(el).display,el.offsetWidth,el.offsetHeight,el.querySelector('.cv-canvas').offsetHeight];
+  });
+  assert.equal(geometry[0],'grid');
+  assert.ok(geometry[1]>960 && geometry[2]>590 && geometry[3]>450,JSON.stringify(geometry));
 });

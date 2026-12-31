@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { ArtifactRef, VisualDiffPayload } from '../types';
 import { bi } from '../lib/i18n';
-import { DetailModal } from './DetailModal';
+import { CaptureViewer, type Capture, type CaptureKey } from './CaptureViewer';
 
 type ReadArtifact = (ref: ArtifactRef, offset: number) => Promise<{
   base64: string; nextOffset: number | null; offset?: number; size?: number;
@@ -125,22 +125,27 @@ const views = () => ({
 
 function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDiffCardProps) {
   const [mode, setMode] = useState<keyof ReturnType<typeof views>>(v.status === 'REVIEW' ? 'pair' : 'slider');
-  const [zoom, setZoom] = useState<{ src: string; label: string }>();
+  const [zoom, setZoom] = useState<CaptureKey>();
   const images = v.images || {};
   const pair = mode === 'pair' || mode === 'slider' || mode === 'source';
   const first = mode === 'source' ? images.truth : (images.aligned || images.truth);
   const second = mode === 'source' ? (images.original || images.actual) : images.actual;
-  const left = useAsset(pair ? first : undefined, read);
-  const right = useAsset(pair ? second : undefined, read);
-  const diff = useAsset(mode === 'heat' ? images.diff : undefined, read);
+  const left = useAsset(pair || zoom ? first : undefined, read);
+  const right = useAsset(pair || zoom ? second : undefined, read);
+  const diff = useAsset(mode === 'heat' || zoom && mode !== 'source' ? images.diff : undefined, read);
   const refSrc = left?.src || v.truthDataUrl, actualSrc = right?.src || v.actualDataUrl;
   const t = v.transform;
-  function pane(label: string, src?: string, ref?: ArtifactRef, sha?: string, error?: boolean) {
+  const items:Capture[]=[
+    {key:'truth',label:bi('基准','Reference'),src:refSrc},
+    {key:'actual',label:mode==='source'?bi('原始截图','Full capture'):bi('实际','Actual'),src:actualSrc},
+    {key:'diff',label:bi('热力图','Heatmap'),src:mode==='source'?undefined:diff?.src || v.diffDataUrl}
+  ];
+  function pane(key: CaptureKey, label: string, src?: string, ref?: ArtifactRef, sha?: string, error?: boolean) {
     const image = ref || (sha ? { sha256: sha, type: 'image/png' } : undefined);
     return <div style={{ minWidth: 0, display: 'grid', gap: 6, alignContent: 'start' }}>
       <small className="wb-sub">{label}</small>
       {src ? <button type="button" style={{ background: 'transparent', padding: 0, cursor: 'zoom-in' }}
-        onClick={() => setZoom({ src, label })}><img src={src} alt={label} style={{ maxWidth: '100%', maxHeight: 480 }} /></button>
+        onClick={() => setZoom(key)}><img src={src} alt={label} style={{ maxWidth: '100%', maxHeight: 480 }} /></button>
       : ref && read && !error ? <small>{bi('读取图像中…', 'Loading…')}</small>
       : image && onOpenArtifact ? <button type="button" className="subtle" onClick={() => onOpenArtifact(image, label)}>
         {bi('查看 PNG', 'Open PNG')}</button>
@@ -157,10 +162,10 @@ function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDif
     {pair && (mode === 'slider' && refSrc && actualSrc
       ? <Slider left={refSrc} right={actualSrc} />
       : <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-        {pane(bi('设计基准', 'Reference'), refSrc, first, v.truthSha, left?.error)}
-        {pane(mode === 'source' ? bi('原始截图', 'Full capture') : bi('实际组件', 'Actual'), actualSrc, second, v.actualSha, right?.error)}
+        {pane('truth', bi('设计基准', 'Reference'), refSrc, first, v.truthSha, left?.error)}
+        {pane('actual', mode === 'source' ? bi('原始截图', 'Full capture') : bi('实际组件', 'Actual'), actualSrc, second, v.actualSha, right?.error)}
       </div>)}
-    {mode === 'heat' && pane(bi('像素差异', 'Pixel differences'), diff?.src || v.diffDataUrl, images.diff, v.diffSha, diff?.error)}
+    {mode === 'heat' && pane('diff', bi('像素差异', 'Pixel differences'), diff?.src || v.diffDataUrl, images.diff, v.diffSha, diff?.error)}
     {mode === 'structure' && <div style={{ display: 'grid', gap: 6 }}>
       {t && <div>{t.mode} · {t.designSize.join('×')} × {Number(t.scale.toFixed(4))} · DPR {t.dpr} ·
         {' '}{bi('预期', 'Expected')} {t.target.join('×')} · {bi('实际', 'Actual')} {t.actual.join('×')}</div>}
@@ -174,9 +179,7 @@ function Images({ visualDiff: v, readArtifact: read, onOpenArtifact }: VisualDif
       {!read && onOpenArtifact && v.structure && <button className="subtle" type="button"
         onClick={() => onOpenArtifact(v.structure!, bi('结构报告', 'Report'))}>{bi('查看结构报告', 'View structure report')}</button>}
     </div>}
-    <DetailModal open={!!zoom} title={zoom?.label || ''} onClose={() => setZoom(undefined)}>
-      {zoom && <img src={zoom.src} alt={zoom.label} style={{ maxWidth: '100%', maxHeight: '75vh' }} />}
-    </DetailModal>
+    {zoom && items.some(item=>item.src) && <CaptureViewer items={items} initial={zoom} onClose={()=>setZoom(undefined)}/>}
   </>;
 }
 

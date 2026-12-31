@@ -6,6 +6,7 @@ import { lanes, type FactoryItem } from '../lib/factory';
 import {FactoryTrace,CaseResults} from './FactoryTrace';
 import { demoActors, demoScenario } from '../lib/factoryDemo';
 import { verifiedEvidence } from './StageDetails';
+import { CaptureViewer, type Capture, type CaptureKey } from './CaptureViewer';
 import { useAsset, type VisualDiffCardProps } from './VisualDiffCard';
 
 type Connection = { preview?:boolean; ticket?:(id:string)=>Promise<TaskRecord>; projectId:string; wf:WorkflowClient; info?:ProjectInfo|null };
@@ -69,6 +70,7 @@ function ImagePair({image,read,caseId,repair}:{
   const [show,setShow]=useState(false);
   const [expanded,expand]=useState(false);
   const preview=React.useRef<HTMLDialogElement>(null);
+  const [single,inspect]=useState<CaptureKey>();
   const refs=image.images;
   const ref=repair?.frame || refs?.aligned || refs?.truth;
   const truth=useAsset(show?ref:undefined,read);
@@ -77,7 +79,7 @@ function ImagePair({image,read,caseId,repair}:{
   const left=truth?.src || image.truthDataUrl;
   const right=actual?.src || image.actualDataUrl;
   if(!ref && !refs?.actual && !left && !right) return null;
-  if(!show) return <button className="ff-load" onClick={()=>setShow(true)}>
+  if(!show) return <button type="button" data-testid="capture.load" className="ff-load" onClick={()=>setShow(true)}>
     {repair?bi('查看截图对照','Compare captures'):bi('查看截图','View captures')} ↗</button>;
   if(truth?.error || actual?.error) return <button className="ff-load" onClick={()=>setShow(false)}>{bi('读取失败，重新选择截图','Capture unavailable. Reset')}</button>;
   if((ref && !left)||(refs?.actual && !right)) return <small>{bi('加载截图中…','Loading…')}</small>;
@@ -85,13 +87,22 @@ function ImagePair({image,read,caseId,repair}:{
     [bi('基准','Reference'),caseId||bi('实际','Actual')];
   const title=caseId||bi('截图对比','Compare captures');
   const closeLabel=bi('关闭截图','Close captures');
-  const pair=[left,right,heat?.src || image.diffDataUrl].map((src,i)=>src && <span key={i}>
+  const items:Capture[]=[
+    {key:'truth',label:captions[0],src:left},
+    {key:'actual',label:captions[1],src:right},
+    {key:'diff',label:bi('热力图','Heatmap'),src:heat?.src || image.diffDataUrl}
+  ];
+  const pair=(expanded:boolean)=>items.map(({key,src,label},i)=>src && <button type="button" key={key}
+      data-testid={'capture.'+(expanded?'open.':'thumbnail.')+key}
+      aria-label={bi('单独查看','Inspect ')+label} onClick={()=>inspect(key)}>
     <img alt={i===2?bi('差异热力图','Diff heatmap'):repair?captions[i]:i?bi('实际截图','Actual'):bi('基准截图','Reference')} src={src}/>
-    <small>{i===2?bi('热力图','Heatmap'):captions[i]}</small>
-  </span>);
+    <small>{label}</small>
+  </button>);
   return <>
     {heat?.error && <small className="ff-warn">{bi('差异图读取失败','Diff unavailable')}</small>}
-    <button className="ff-pair" onClick={()=>{expand(true);preview.current?.showModal();}} aria-label={bi('放大截图','Enlarge captures')}>{pair}</button>
+    <div className="ff-pair">{pair(false)}</div>
+    <button type="button" data-testid="capture.compare" className="ff-compare" onClick={()=>{expand(true);preview.current?.showModal();}}
+      aria-label={bi('放大截图','Enlarge captures')}>{bi('放大截图','Enlarge captures')} ↗</button>
     <dialog className="ff-captures" ref={preview} onClose={()=>expand(false)} onCancel={e=>e.stopPropagation()} aria-label={title}>
       <div className="ff-capture-head">
         <strong>{title}</strong>
@@ -101,8 +112,9 @@ function ImagePair({image,read,caseId,repair}:{
           </svg>
         </button>
       </div>
-      {expanded && <div className="ff-pair">{pair}</div>}
+      {expanded && <div className="ff-pair">{pair(true)}</div>}
     </dialog>
+    {single && <CaptureViewer items={items} initial={single} onClose={()=>inspect(undefined)}/>}
   </>;
 }
 
