@@ -14,6 +14,34 @@ function split(cases,size){
  for(let i=0;i<cases.length;i+=size)batches.push(cases.slice(i,i+size));
  return batches;
 }
+// Prime persisted user state through actual controls in a previous tab.
+// An empty profile cannot exercise selection recovery or a later deletion.
+function factoryInputs(scene,context){
+ const inputs={viewport:{width:1440,height:900}};
+ if(scene==='C17')inputs.reducedMotion='reduce';
+ if(['C11','C13','C65','C66'].includes(scene))inputs.prepare=async(page,origin)=>{
+   await page.goto(origin+'?view=factory&projectId=devbaton');
+   const q=id=>page.getByTestId(id);
+   if(scene==='C66')await q('filter.running').click();
+   const task=scene==='C65'?'A':scene==='C66'?'B':'K';
+   await q('task.'+task).click();
+   await q('task.selected').filter({hasText:task}).waitFor({state:'attached'});
+   if(scene==='C13'){
+     await q('lane.next').click();
+     await q('lane.page').filter({hasText:'2/4'}).waitFor({state:'attached'});
+   }
+   await page.waitForFunction(id=>document.querySelector('[data-testid="task.'+id+'"]')?.getAttribute('aria-selected')==='true',task);
+ };
+ if(['C10','C17','C66'].includes(scene)){
+   let pid;
+   context.onSpawn=value=>{pid=value};
+   inputs.advance=()=>{
+     check(process.platform!=='win32'&&pid,'Scheduled fixture input unavailable');
+     process.kill(pid,'SIGUSR2');
+   };
+ }
+ return inputs;
+}
 async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
  check(['red','candidate'].includes(mode),'Choose red or candidate');
  check([1,2,3,4].includes(workers),'Invalid concurrency');
@@ -53,7 +81,8 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
      evidence:{screenshots:'all',recording:'off',screenshotUnavailable:'allow_verified_controls'}};
    let report;
    try{
-    const raw=await webCases(spec,cases,context,store);
+    const fixture=scene(cases[0])?factoryInputs(cases[0].id,context):undefined;
+    const raw=await webCases(spec,cases,context,store,fixture);
     report={...raw,cases:cases.map(c=>{
       const item=raw.cases.find(r=>r.id===c.id);
       if(!item)return {id:c.id,status:'BLOCK',summary:'没有返回此用例'};
