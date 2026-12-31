@@ -77,7 +77,7 @@ test('C53 dev 回退时不创建工作树或分支，保留反馈待修复',asyn
   assert.equal(await git(repo,['branch','--list','repair/*']),'');
 });
 test('新 PR 必须绑定本轮基线、回归红灯及候选绿灯，旧 PR 或过期检查不放行',async t=>{
-  const {call,runs,run,latest,commit}=await fixture(t);
+  const {call,runs,run,latest,commit,deployed}=await fixture(t);
   await call('return');const result=await call('resume');
   const candidateSha=await commit('new candidate');
   runs.r2={...run,id:'r2',candidateSha,mergeResult:{status:'merged',sha:await commit('new merge')},
@@ -91,6 +91,13 @@ test('新 PR 必须绑定本轮基线、回归红灯及候选绿灯，旧 PR 或
   runs.r2.mergeChecks.eligible=true;
   const done=await verify();assert.equal(done.checks,'通过');assert.equal(done.newPr,87);
   assert.equal(done.originalPr,86);
+  assert.deepEqual(await verify(),done);
+  Object.assign(deployed,{runId:'r2',pr:87,sourceSha:candidateSha,commit:done.newCommit,build:'442',receipt:'c'.repeat(64)});
+  const next=await call('return',{runId:'r2',decisionId:'D2',note:'仍未保留筛选',receipt:deployed.receipt});
+  assert.equal(next.round,3);assert.equal(next.previousDecisionId,'D1');
+  assert.equal(next.originalPr,87);assert.equal(next.checks,'待重验');
+  assert.notEqual(next.regression.id,result.regression.id);
+  assert.deepEqual(await call('get'),done);
 });
 
 test('私有检查点不可用时，无论客户端或公开运行状态提供什么线程，都只保留反馈',async t=>{
