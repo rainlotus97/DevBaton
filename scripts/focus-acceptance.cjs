@@ -29,8 +29,10 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
  fs.mkdirSync(output,{recursive:true});
  const plan=revisionFor(draft);
  const themed=c=>pairs&&/^C3[4-8]$/.test(c.id);
- const batches=split(draft.cases.filter(c=>!themed(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
- for(const c of draft.cases.filter(themed))batches.push([c]);
+ const scene=c=>mode==='candidate'&&['C01','C02','C10','C11','C12','C13','C17','C62','C63','C65','C66'].includes(c.id);
+ const batches=split(draft.cases.filter(c=>!themed(c)&&!scene(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
+ for(const c of draft.cases.filter(c=>themed(c)||scene(c)))batches.push([c]);
+ check(!pairs||JSON.parse(fs.readFileSync(pairs[0]+'-themes.json')).sourceSha===draft.baseSha,'Reference revision mismatch');
  const jobs=batches.map((cases,i)=>({cases,i}));
  const results=new Map();
  async function worker(){
@@ -39,6 +41,7 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
    const store=artifacts(path.join(output,'artifacts',String(i)));
    const spec={mode:'web',origin:'http://127.0.0.1:0',start:['node','delivery/examples/independent-pilot.cjs','{port}'],
      stepTimeoutMs,navigationTimeoutMs:15000};
+   if(scene(cases[0]))spec.start.push(cases[0].id);
    if(themed(cases[0])){
     check(mode==='candidate','Reference scenarios need candidate frames');
     spec.start=['node','scripts/focus-acceptance.cjs','--pair-host','{port}',cases[0].id,...pairs];
@@ -115,7 +118,7 @@ if(require.main===module&&process.argv[2]==='--pair-host'){
 }else if(require.main===module){
  const [, ,file,output,mode,workers,base,candidate]=process.argv;
  const pairs=base&&candidate?[path.resolve(base),path.resolve(candidate)]:undefined;
- if(!file||!output)throw Error('node scripts/focus-acceptance.cjs draft.json NEW_OUTPUT_DIR candidate|red [1-4]');
+ if(!file||!output)throw Error('node scripts/focus-acceptance.cjs draft.json NEW_OUTPUT_DIR candidate|red [1-4] [PINNED_PREFIX CANDIDATE_PREFIX]');
  const input=JSON.parse(fs.readFileSync(file));
  measure({draft:input.draft||input,output:path.resolve(output),mode,pairs,workers:Number(workers||2)}).then(r=>{
   console.log(r.sha,r.passed+'/'+r.total);
