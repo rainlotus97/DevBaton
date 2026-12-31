@@ -17,8 +17,12 @@ function roundHistory(){
     requiredChecks:checks.map(x=>x.check),evidence:checks,
     acceptance:{round,requirementVersion:draftVersion,actions:[],previousFailures,checks,cases:[],behaviors:[]}};
 }
-async function start(port,selection='ab,cf,e'){
-  const loaded={}, runs={round2:roundHistory()};
+// Optional named scenes use their own project pair. Advance a pending event
+// before the operator refreshes via close.advance() or SIGUSR2 on the CLI.
+// The seed capability is passed only by a trusted in-process test driver.
+async function start(port,selection='ab,cf,e',scene=process.env.DEVBATON_PILOT_SCENE,seed){
+  const focus=scene?require('../../tests/focus-fixtures.cjs').factoryScene(scene,project):null;
+  const loaded={}, runs=focus?.runs||{round2:roundHistory()};
   const config={project,platform:'web',profile:'local',agents:{dev:{},D:{},qa:{},review:{}},requiredChecks:['build','functional','qa','review']};
   const info={...config,workspaceKey,hasPlanning:true,baseSha:'2'.repeat(40),hasTestIds:false,agents:Object.keys(config.agents),
     testChecks:['build','functional'],caseChecks:['functional'],checkModes:{build:'command',functional:'web'},
@@ -49,40 +53,43 @@ async function start(port,selection='ab,cf,e'){
     list_components:()=>({bundles:[]}), list_drafts:()=>({drafts:[]}),list_briefs:()=>({briefs:[],planners:[]}),
     reassign:args=>loaded.cf.action('reassign',args),resume_run:args=>loaded.cf.action('resume_run',args)
   };
-  for(const key of ['ab','cf','e']){
-    if(!selection.split(',').includes(key))continue;
-    const fixture=loaded[key]=await require('./accept-'+key+'.cjs').scenarios();
-    Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
+  if(focus)Object.assign(handlers,focus.handlers);
+  else{
+    for(const key of ['ab','cf','e']){
+      if(!selection.split(',').includes(key))continue;
+      const fixture=loaded[key]=await require('./accept-'+key+'.cjs').scenarios();
+      Object.assign(runs,fixture.runs);Object.assign(handlers,fixture.handlers);
+    }
+    // The CLI observation already supplies a completed delivery. Seed a fallback
+    // only for scenario sets without one. Never hide or rewrite captured runs.
+    if(!Object.values(runs).some(r=>r.phase==='complete'&&!r.testOnly&&r.profile!=='candidate')){
+      runs.archived={id:'archived',title:'历史归档 · 已完成',phase:'complete',project,profile:'local',
+        platform:'web',jobs:{},units:{},evidence:[]};
+    }
+    // Isolated demonstration data, never submitted to the workflow runner.
+    const scenario={project,platform:'web',jobs:{},units:{},evidence:[],candidateSha:info.baseSha};
+    runs.proof={...scenario,id:'proof',profile:'local',phase:'review',paused:true,reason:'REVIEW',
+      title:'补证演练 · 版本与去重',canSupplement:true,caseExpectations:[{id:'demo',expected:'查看功能检查结果'}]};
+    for(const [id,sha] of [['current',info.baseSha],['older','1'.repeat(40)]]){
+      runs[id]={...scenario,id,testOnly:true,phase:'complete',profile:'candidate',title:'演练 · 功能复测',candidateSha:sha};
+    }
+    handlers.review_evidence=({action,runId,candidateSha,caseId,sourceId})=>{
+      const {validateSource,attach}=require('../review-evidence.cjs');
+      const {revisionFor,requireThat}=require('../protocol.cjs');
+      requireThat(runId==='proof' && action==='attach' && caseId==='demo' && candidateSha===info.baseSha &&
+        ['current','older'].includes(sourceId),'模拟预览只支持关联演练记录');
+      const run=runs.proof;
+      const trace=phase=>require('node:diagnostics_channel').channel('devbaton.pilot.evidence').publish({
+        action,phase,links:run.reviewSupplements?.length||0,queued:Object.keys(run.jobs).length});
+      trace('before');
+      try {
+        validateSource(run,runs[sourceId]);
+        const rows=[{expected:'模拟检查结果',steps:2}];
+        const added=attach(run,{caseId,sourceId,rows,digest:revisionFor([caseId,candidateSha,rows])});
+        return {added,count:run.reviewSupplements.length};
+      } finally {trace('after')}
+    };
   }
-  // The CLI observation already supplies a completed delivery. Seed a fallback
-  // only for scenario sets without one. Never hide or rewrite captured runs.
-  if(!Object.values(runs).some(r=>r.phase==='complete'&&!r.testOnly&&r.profile!=='candidate')){
-    runs.archived={id:'archived',title:'历史归档 · 已完成',phase:'complete',project,profile:'local',
-      platform:'web',jobs:{},units:{},evidence:[]};
-  }
-  // Isolated demonstration data, never submitted to the workflow runner.
-  const scenario={project,platform:'web',jobs:{},units:{},evidence:[],candidateSha:info.baseSha};
-  runs.proof={...scenario,id:'proof',profile:'local',phase:'review',paused:true,reason:'REVIEW',
-    title:'补证演练 · 版本与去重',canSupplement:true,caseExpectations:[{id:'demo',expected:'查看功能检查结果'}]};
-  for(const [id,sha] of [['current',info.baseSha],['older','1'.repeat(40)]]){
-    runs[id]={...scenario,id,testOnly:true,phase:'complete',profile:'candidate',title:'演练 · 功能复测',candidateSha:sha};
-  }
-  handlers.review_evidence=({action,runId,candidateSha,caseId,sourceId})=>{
-    const {validateSource,attach}=require('../review-evidence.cjs');
-    const {revisionFor,requireThat}=require('../protocol.cjs');
-    requireThat(runId==='proof' && action==='attach' && caseId==='demo' && candidateSha===info.baseSha &&
-      ['current','older'].includes(sourceId),'模拟预览只支持关联演练记录');
-    const run=runs.proof;
-    const trace=phase=>require('node:diagnostics_channel').channel('devbaton.pilot.evidence').publish({
-      action,phase,links:run.reviewSupplements?.length||0,queued:Object.keys(run.jobs).length});
-    trace('before');
-    try {
-      validateSource(run,runs[sourceId]);
-      const rows=[{expected:'模拟检查结果',steps:2}];
-      const added=attach(run,{caseId,sourceId,rows,digest:revisionFor([caseId,candidateSha,rows])});
-      return {added,count:run.reviewSupplements.length};
-    } finally {trace('after')}
-  };
   const snapshot = run => ({...run,simulation:true});
   const drafts=handlers.list_drafts;
   handlers.list_drafts=async args=>{
@@ -105,7 +112,7 @@ async function start(port,selection='ab,cf,e'){
   const server=serve('isolated-devbaton',tools,{port:0,workspaceKey,panel:panel(config,loaded.ab?.listenBrief)});
   await once(server,'listening');
   const base='http://127.0.0.1:'+server.address().port;
-  const projects=[project,'order'].map(id=>({id,label:id,profile:'local',online:true,defaultPreview:id===project}));
+  const projects=[project,focus?'B':'order'].map(id=>({id,label:id,profile:'local',online:true,defaultPreview:id===project}));
   // Preview-created projects have their own lifetime and cannot see the
   // user's registry. The two fixture projects remain read-only for storage.
   const file=path.join(temp,'projects.json');
@@ -113,24 +120,46 @@ async function start(port,selection='ab,cf,e'){
   const local=require('../desktop/projects.cjs').projects(file);
   const trash=local.manage({action:'create',label:'回收确认示例'}).project;
   local.recycle({action:'remove',projectId:trash.id,confirm:trash.label});
+  await seed?.prepare?.({state:local.root,project});
+  focus?.seed(local.root);
+  let peer,peerServer;
+  if(focus){
+    const id='B';
+    const other={...info,project:id,workspaceKey:'9'.repeat(64)};
+    const read={project_info:()=>other,list_runs:()=>({runs:[]}),list_components:handlers.list_components,
+      list_briefs:handlers.list_briefs,list_drafts:handlers.list_drafts};
+    const peerTools=Object.fromEntries(Object.entries(read).map(([name,fn])=>[name,tool(name,record,fn)]));
+    peerServer=serve('isolated-peer',peerTools,{port:0,workspaceKey:other.workspaceKey,panel:panel({...config,project:id})});
+    await once(peerServer,'listening');
+    peer={info:other,base:'http://127.0.0.1:'+peerServer.address().port,call:async name=>{
+      if(!Object.hasOwn(read,name))throw Error('No data for this isolated project');
+      return read[name]();
+    }};
+  }
   const desktop=bridge({
-    previewProject:project,
+    previewProject:project,previewBaselines:seed?.manageBaselines,
     bindings:{list:()=>[],automatic:()=>[],set(){throw Error('模拟预览不修改本机目录绑定');}},
     root:local.root,scope:local.scope,manage:local.manage,recycle:local.recycle,isInbox:local.isInbox,
     list:async only=>[...projects.filter(p=>!only||p.id===only),...await local.list(only)].map(p=>({...p,preview:true})),
     async resolve(id){
       const item=projects.find(p=>p.id===id);
       if(!item)return local.resolve(id);
-      return {...item,preview:true,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:(name,args)=>name==='test_assets' ? require('../verify/assets.cjs').manage(library,{...config,project:id},args||{}) : handlers[name](args||{})};
+      if(peer&&id!==project)return {...item,preview:true,...peer};
+      return {...item,preview:true,base,info:{...info,modelPolicyFile:loaded.ab?.modelPolicyFile(id)},call:async(name,args)=>name==='test_assets' ? require('../verify/assets.cjs').manage(library,{...config,project:id},args||{}) : handlers[name](args||{})};
     },
-    tasks:{call:(p,args)=>p.info.profile==='inbox'?local.tasks.call(p,args):{items:[],total:0}}
+    tasks:{call:(p,args)=>p.info.profile==='inbox'?local.tasks.call(p,args):focus?focus.task(p.id,args):{items:[],total:0}}
   },port);
   await once(desktop,'listening');
-  return async()=>{library.close();for(const s of [desktop,server]){s.close();s.closeAllConnections()}
+  const close=async()=>{library.close();for(const s of [desktop,server,peerServer].filter(Boolean)){s.close();s.closeAllConnections()}
     for(const f of Object.values(loaded))await f.close?.();
     fs.rmSync(temp,{recursive:true,force:true});};
+  return Object.assign(close,{port:desktop.address().port,advance:focus?.advance});
 }
-if(require.main===module)start(Number(process.argv[2]),process.env.DB_SCENARIOS).then(close=>{
+if(require.main===module)start(Number(process.argv[2]),process.env.DB_SCENARIOS,process.argv[3]).then(close=>{
+  if(close.advance){
+    console.log('Factory fixture: http://127.0.0.1:'+close.port+'/?view=factory&projectId=devbaton');
+    process.on('SIGUSR2',()=>{try{close.advance()}catch(e){console.error(e.message)}});
+  }
   process.once('SIGINT',close);process.once('SIGTERM',close);
 }).catch(e=>{console.error(e);process.exit(1)});
 module.exports={start};
