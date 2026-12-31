@@ -35,6 +35,7 @@ function auditEvidence(run) {
       const assigned=run[check+'Agent']||row.agent;
       const cfg={agents:{[assigned]:{provider:row.context?.provider||'local',readOnly:true,role:check}}};
       if(run.agentRoles?.[assigned]!==check||!validAgentReceipt(cfg,check,assigned,row,run.agentRoles))status='损坏';
+      if(check==='review'&&!require('../review-panel.cjs').valid(run,row))status='损坏';
       if(check==='review'&&row.findings?.some?.(f=>f.severity==='blocking'))status='未通过';
     }
     const log=HASH.test(row?.log?.sha256||'')?row.log.sha256:undefined;

@@ -263,7 +263,7 @@ test('C24 stop an active turn from the discussion, retain its file and reject la
  assert.deepEqual(next.messages,[]);assert.equal(next.files[0].id,s.files[0].id);
  assert.equal(calls.length,1);
  assert.equal(requests.filter(r=>r.action==='talk.cancel').length,1);
- assert.ok(requests.every(r=>['talk.get','talk.list','talk.cancel'].includes(r.action)));
+ assert.ok(requests.every(r=>['talk.get','talk.list','talk.cancel','roles.get'].includes(r.action)));
 });
 
 test('C19 C21 C22 settings refuse a logged-out client and persist a standalone provider only on explicit save',async t=>{
@@ -359,4 +359,66 @@ test('C18 C20 after 50 turns a disconnected isolated CLI resumes S28 with one ne
    assert.equal(text.split('继续').length-1,1);
    assert.doesNotMatch(text,/历史|base64/);
  }
+});
+
+test('quick chat follows short exchanges without growing to a blank panel, then expands for a long reply',async t=>{
+ const {page,q,calls,d}=await browserUI(t,{run:async turn=>({thread:'quick',text:turn.text==='细节'?'详细验收步骤与说明。'.repeat(80):'范围已记录。'})});
+ await page.evaluate(()=>window.discuss());
+ const box=page.locator('section.qd'),editor=q('talk.input');
+ await editor.fill('目标');
+ await editor.press('Space');
+ assert.equal(await editor.inputValue(),'目标 ');
+ await editor.press('Enter');
+ await page.locator('article[data-role=assistant]').waitFor();
+ await page.waitForFunction(()=>document.activeElement===document.querySelector('[data-testid="talk.input"]'));
+ assert.equal(await q('talk.mode').textContent(),'快速讨论');
+ const small=await box.boundingBox();
+ const {width,height}=page.viewportSize();
+ assert.ok(small.height<height*.62,'a short reply leaves the board in view');
+ assert.ok(Math.abs(2*small.y+small.height-height)<2&&Math.abs(2*small.x+small.width-width)<2);
+ await editor.fill('细节');await editor.press('Enter');
+ await page.locator('article[data-role=assistant]').nth(1).waitFor();
+ await page.locator('.qd.expanded').waitFor();
+ assert.equal((await box.boundingBox()).height,height);
+ assert.equal(calls[1].thread,'quick');
+ assert.equal(d.call('talk.list').length,1);
+ assert.equal(await page.locator('.qd-log').evaluate(n=>n.scrollHeight-n.scrollTop-n.clientHeight<3),true);
+ assert.equal(await page.evaluate(()=>document.getAnimations().length),0);
+ await q('talk.expand').click();
+ await editor.fill('下一步');
+ assert.equal(await q('talk.mode').textContent(),'快速讨论');
+ assert.equal(await page.locator('.qd-log').evaluate(n=>n.scrollHeight>n.clientHeight),true);
+ assert.equal(calls.length,2);
+ await page.keyboard.press('Escape');
+ await page.locator('.qd').waitFor({state:'detached'});
+ await page.evaluate(()=>window.discuss());
+ await page.waitForFunction(()=>document.querySelector('textarea')?.value==='下一步');
+ assert.equal(await q('talk.mode').textContent(),'快速讨论','a previous long answer should not force every new launch full screen');
+});
+
+test('long drafts expand after composition, manual shrink sticks and explicit close resets the next launcher',async t=>{
+ const {page,q,d,calls}=await browserUI(t);
+ await page.evaluate(()=>window.discuss());
+ const editor=q('talk.input'),draft='独立验证\n'.repeat(10);
+ await editor.fill('需求');
+ await editor.dispatchEvent('compositionstart');
+ await editor.fill(draft);
+ await editor.dispatchEvent('keydown',{key:'Enter',isComposing:true});
+ assert.equal(await q('talk.mode').textContent(),'快速讨论');
+ await editor.dispatchEvent('compositionend');
+ await page.locator('.qd.expanded').waitFor();
+ assert.equal(await editor.inputValue(),draft);
+ await q('talk.expand').click();
+ await editor.fill(draft+'保留');
+ await page.waitForFunction(()=>document.querySelector('.qd-actions small')?.textContent==='草稿已保存');
+ assert.equal(await q('talk.mode').textContent(),'快速讨论');
+ await editor.fill('继续细化');
+ await q('talk.expand').click();
+ await page.keyboard.press('Escape');
+ await page.locator('.qd').waitFor({state:'detached'});
+ await page.evaluate(()=>window.discuss());
+ await page.waitForFunction(()=>document.querySelector('textarea')?.value==='继续细化');
+ assert.equal(await q('talk.mode').textContent(),'快速讨论');
+ assert.equal(d.call('talk.list').length,1);
+ assert.equal(calls.length,0);
 });

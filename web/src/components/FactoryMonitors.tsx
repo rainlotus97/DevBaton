@@ -83,6 +83,8 @@ function ImagePair({image,read,caseId,repair}:{
   if((ref && !left)||(refs?.actual && !right)) return <small>{bi('加载截图中…','Loading…')}</small>;
   const captions=repair ? [bi('此前 ','Earlier ')+repair.before,bi('当前 ','Current ')+repair.after] :
     [bi('基准','Reference'),caseId||bi('实际','Actual')];
+  const title=caseId||bi('截图对比','Compare captures');
+  const closeLabel=bi('关闭截图','Close captures');
   const pair=[left,right,heat?.src || image.diffDataUrl].map((src,i)=>src && <span key={i}>
     <img alt={i===2?bi('差异热力图','Diff heatmap'):repair?captions[i]:i?bi('实际截图','Actual'):bi('基准截图','Reference')} src={src}/>
     <small>{i===2?bi('热力图','Heatmap'):captions[i]}</small>
@@ -90,8 +92,15 @@ function ImagePair({image,read,caseId,repair}:{
   return <>
     {heat?.error && <small className="ff-warn">{bi('差异图读取失败','Diff unavailable')}</small>}
     <button className="ff-pair" onClick={()=>{expand(true);preview.current?.showModal();}} aria-label={bi('放大截图','Enlarge captures')}>{pair}</button>
-    <dialog className="ff-captures" ref={preview} onClose={()=>expand(false)} onCancel={e=>e.stopPropagation()} aria-label={caseId||bi('截图对比','Compare captures')}>
-      <button onClick={()=>preview.current?.close()}>{bi('关闭截图','Close captures')} ×</button>
+    <dialog className="ff-captures" ref={preview} onClose={()=>expand(false)} onCancel={e=>e.stopPropagation()} aria-label={title}>
+      <div className="ff-capture-head">
+        <strong>{title}</strong>
+        <button type="button" aria-label={closeLabel} title={closeLabel} onClick={()=>preview.current?.close()}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <path d="M6 6l12 12M18 6 6 18"/>
+          </svg>
+        </button>
+      </div>
       {expanded && <div className="ff-pair">{pair}</div>}
     </dialog>
   </>;
@@ -496,7 +505,7 @@ export function FactoryMonitors({card,source,color,labels,trace,children}:{
             data-status={badge.status} onClick={()=>inspect(i+1)}>{badge.text}</button>)}
         </div>}
         <div className="ff-route">{lanes.map((lane,i)=>
-          <span key={lane} aria-current={card.lane===lane?'step':undefined}>{labels[i]}</span>)}</div>
+          <span key={lane} aria-current={(demo?card.role===i:card.lane===lane)?'step':undefined}>{labels[i]}</span>)}</div>
       </>:status}
     </div>
     <div className="ff-screens">

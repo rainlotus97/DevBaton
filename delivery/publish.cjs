@@ -12,6 +12,7 @@ function grantFor(secret, request) {
   const claims = {
     project: request.project, runId: request.runId, revision: request.revision, platform: request.platform,
     ...(request.scope && {scope:request.scope}),
+    ...(request.reviewPanelId!==undefined&&{reviewPanelId:request.reviewPanelId}),
     target: request.target, candidateSha: request.candidateSha, cases: request.cases, evidence: request.evidence, baselineEvidence: request.baselineEvidence,
     baseSha: request.baseSha, decision: request.decision, round: request.round,
     qaAgent: request.qaAgent, reviewAgent: request.reviewAgent,

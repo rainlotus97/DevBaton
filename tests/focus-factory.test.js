@@ -93,6 +93,7 @@ async function receiptBoard(t){
   await p.route('**/studio/project',async route=>{
     const {projectId,action,args}=route.request().postDataJSON();
     assert.equal(projectId,'projectA');
+    if(action==='roles.get')return route.fulfill({json:{}});
     assert.equal(action,'task.history');
     assert.equal(args.runId,'R');
     const rounds=args.taskId==='legacy'?[{round:1,runId:'R',build:null,verifiedSource:false}]:[
@@ -200,8 +201,11 @@ test('Live five-lane board remembers the project view, keeps history reachable, 
   assert.equal(await q('settings.open').innerText(),'设置');
   await q('board.lanes').click();
   assert.equal(await p.locator('.fb-column:visible').count(),5);
-  assert.match(await p.locator('[data-lane=end]').innerText(),/完成输入/);
-  await p.locator('[data-lane=end] button.ff-card').first().click();
+  assert.deepEqual(await p.locator('.fb-colhead strong').allTextContents(),['待开始','开发中','测试中','评审中','交付']);
+  assert.equal(await p.locator('[data-lane=end]').count(),0);
+  await q('archive.open').click();
+  await p.locator('.fb-list button').filter({hasText:'完成输入'}).click();
+  await p.keyboard.press('Escape');
   assert.equal(await q('task.selected').textContent(),'A');
   await q('lane.next').click();
   assert.equal(await q('task.selected').textContent(),'A');
@@ -220,4 +224,127 @@ test('Live five-lane board remembers the project view, keeps history reachable, 
   await p.evaluate(()=>window.addEventListener('devbaton:settings',e=>window.opened=e.detail.projectId));
   await p.keyboard.press('Control+,');
   assert.equal(await p.evaluate(()=>window.opened),'projectA');
+});
+
+test('role overview surfaces concurrent work, demo opens the map and drills into the board',async t=>{
+  const {p,q}=await board(t,{flow:false});
+  const developer=q('role.developer');
+  await developer.waitFor({timeout:3000});
+  assert.match(await developer.textContent(),/开发项目 K/);
+  assert.match(await developer.textContent(),/2/);
+  await developer.click();
+  assert.equal(await q('board.lanes').getAttribute('aria-pressed'),'true');
+  assert.equal(await q('task.K').isVisible(),true);
+  await q('demo.play').click();
+  await q('factory.map').waitFor();
+  await q('factory.map').locator('.ff-lead').click();
+  await q('factory.back').waitFor();
+  assert.deepEqual(await p.locator('.ff-lane>.ff-line strong').allTextContents(),['待开始','开发中','测试中','评审中','交付']);
+  await q('demo.history').click();
+  const history=p.locator('.ff-history-list button').last();
+  await history.click();assert.equal(await history.getAttribute('aria-pressed'),'true');
+  await q('demo.history').click();
+  await q('demo.exit').click();
+  await p.evaluate(()=>{window.opened=[];window.addEventListener('devbaton:discuss',e=>opened.push(e.detail))});
+  await q('settings.open').focus();
+  await p.keyboard.press('Space');
+  assert.deepEqual(await p.evaluate(()=>opened),[]);
+  await p.evaluate(()=>document.activeElement.blur());
+  await p.keyboard.press('/');
+  assert.deepEqual(await p.evaluate(()=>opened),[]);
+  await p.keyboard.press('Space');
+  assert.deepEqual(await p.evaluate(()=>opened),[{projectId:'projectA'}]);
+});
+
+test('blocked work keeps its stage and reason, published changes wait in delivery',async t=>{
+ const {p,q}=await board(t,{flow:false,tickets:0});
+ await p.evaluate(()=>{
+   window.snapshot=()=>({briefs:[],drafts:[],tickets:[],runs:[
+     {id:'paused',title:'保留轨迹',phase:'review',paused:true,reason:'PLAN_CHANGED'},
+     {id:'checking',title:'开始测试',phase:'test'},
+     {id:'staged',title:'等待体验',phase:'complete',mergeResult:{status:'merged'}},
+     {id:'released',title:'已经归档',phase:'complete',manualAccepted:true,mergeResult:{status:'merged'}}]});
+ });
+ await q('events.sync').click();
+ await q('board.lanes').click();
+ await p.locator('[data-lane=review]').getByText('保留轨迹').waitFor();
+ assert.match(await p.locator('[data-lane=review]').textContent(),/计划已更新/);
+ assert.match(await p.locator('[data-lane=test]').textContent(),/开始测试/);
+ assert.match(await p.locator('[data-lane=delivery]').textContent(),/等待体验/);
+ assert.doesNotMatch(await p.locator('.fb-columns').textContent(),/已经归档/);
+ await q('filter.running').click();
+ assert.equal(await q('factory.running').textContent(),'1');
+ assert.doesNotMatch(await p.locator('.fb-columns').textContent(),/保留轨迹|等待体验/);
+});
+
+test('idle outdated versions are tucked away, CI waits in delivery, build decisions update live',async t=>{
+ const {p,q}=await board(t,{flow:false,tickets:0});
+ await p.evaluate(()=>{
+   window.snapshot=()=>({briefs:[],drafts:[],tickets:[],runs:[
+     {id:'old',draftVersion:2,round:4,title:'旧版记录',phase:'test',paused:true,reason:'PLAN_CHANGED',active:[]},
+     {id:'pr',pr:{number:13},title:'等待检查',phase:'complete',mergePending:true,dualPassed:true,mergeResult:{status:'waiting'}},
+     ...['partial','returned','done'].map((id,i)=>({id,title:['部分验收','已退回','整批结束'][i],phase:'complete',mergeResult:{status:'merged'},
+      buildDecisions:{total:2,archived:i===2?2:1,replaced:0,returned:i===1?['T02']:[]}}))]});
+ });
+ await q('events.sync').click();await q('board.lanes').click();
+ await p.locator('[data-lane=delivery]').getByText('等待检查').waitFor();
+ assert.doesNotMatch(await p.locator('.fb-columns').textContent(),/整批结束|旧版记录/);
+ assert.match(await p.locator('[data-lane=delivery]').textContent(),/已归档 1\/2/);
+ assert.match(await p.locator('[data-lane=build]').textContent(),/T02/);
+ assert.equal(await q('task.pr').getAttribute('data-hold'),'false');
+ await q('paused.open').click();
+ assert.match(await p.getByRole('dialog').textContent(),/旧版记录.*计划已更新/);
+});
+
+test('partial return preserves other delivery work, CI blockers and parked task inspection',async t=>{
+ const {p,q}=await board(t,{flow:false,tickets:0});
+ await p.evaluate(()=>{
+   window.flow={tasks:[{id:'A',title:'第一项'},{id:'B',title:'第二项'}],units:{A:{state:'PASS'},B:{state:'PASS'}}};
+   window.snapshot=()=>({briefs:[],drafts:[],tickets:[],runs:[
+     {id:'partial',title:'部分返修',phase:'complete',mergeResult:{status:'merged'},buildDecisions:{total:2,archived:0,returned:['A'],replaced:0}},
+     {id:'pr',pr:{number:15},title:'失败的交付',phase:'complete',mergePending:true,dualPassed:true,mergeResult:{status:'waiting',code:'CI_FAILED'}},
+     {id:'old',title:'暂停的流程',phase:'develop',active:[],reason:'PLAN_CHANGED',paused:true}]});
+ });
+ await q('events.sync').click();await q('board.lanes').click();
+ await q('task.pr').waitFor();
+ assert.match(await q('task.pr').textContent(),/CI 未通过/);
+ assert.equal(await q('task.pr').getAttribute('data-hold'),'true');
+ await p.locator('[data-lane=build]').getByText('第一项').waitFor();
+ assert.match(await p.locator('[data-lane=delivery]').textContent(),/部分返修/);
+ await q('board.overview').click();await q('flow.select').click();
+ await q('flow.menu').getByRole('button',{name:/历史/}).click();
+ await q('flow.menu').getByText('暂停的流程').click();
+ await q('node.A').click();await p.waitForTimeout(300);
+ assert.equal(await q('node.A').getAttribute('aria-pressed'),'true');
+});
+
+test('capture viewer keeps its close control at the top right and returns to the visual evidence',async t=>{
+  const {p,q}=await board(t,{flow:false,tickets:0});
+  await p.evaluate(()=>{
+    const img='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900"/>');
+    window.flow={phase:'test',candidateSha:'current',revision:'rev',requiredChecks:['visual'],
+      evidence:[{check:'visual',candidateSha:'current',revision:'rev',status:'PASS',
+        visualDiff:{truthDataUrl:img,actualDataUrl:img,diffDataUrl:img}}]};
+    window.snapshot=()=>({briefs:[],drafts:[],tickets:[],runs:[{id:'R',title:'视觉核对',...window.flow}]});
+  });
+  await q('events.sync').click();
+  await q('task.R').dblclick();
+  await q('trace.visual').click();
+  await p.getByRole('button',{name:/查看截图/}).click();
+  const enlarge=p.getByRole('button',{name:'放大截图'});
+  for(const [theme,width,height] of [['light',1440,900],['dark',1024,640]]){
+    await p.setViewportSize({width,height});
+    await p.evaluate(detail=>window.dispatchEvent(new CustomEvent('devbaton:theme',{detail})),theme);
+    await enlarge.click();
+    const viewer=p.locator('.ff-captures[open]'),close=viewer.getByRole('button',{name:/关闭截图/});
+    await viewer.locator('img').nth(2).waitFor();
+    const bounds=await viewer.boundingBox(),button=await close.boundingBox();
+    assert.ok(bounds.x+bounds.width-button.x-button.width<=24,'close button must align to right edge');
+    assert.ok(button.y-bounds.y<=20);
+    assert.ok(button.y+button.height<=(await viewer.locator('img').first().boundingBox()).y);
+    if(theme==='light')await close.click();else await p.keyboard.press('Escape');
+    await viewer.waitFor({state:'hidden'});
+    assert.equal(await q('trace.visual').getAttribute('aria-pressed'),'true');
+    assert.ok(await enlarge.evaluate(el=>el===document.activeElement));
+  }
 });

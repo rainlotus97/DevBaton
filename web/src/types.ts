@@ -391,9 +391,11 @@ export interface RunSummary {
   decision?: { action?: string; manual?: boolean; acceptanceKey?: string };
   pr?: { number?: number; url?: string };
   mergePending?: boolean;
+  active?: string[];
+  buildDecisions?: {total:number;archived:number;returned:string[];replaced:number};
   dualPassed?: boolean;
   testingBase?: boolean;
-  mergeResult?: {status?:string};
+  mergeResult?: {status?:string;code?:string};
   createdAt?: string;
   updatedAt?: string;
   tokenSummary?: TokenSummary;

@@ -117,6 +117,16 @@ export const PlanView: React.FC<PlanViewProps> = ({
   useEffect(()=>{
     edit(undefined);
     if(!project?.online||!pollEnabled)return;
+    const q=new URLSearchParams(location.search);
+    if(q.get('view')==='factory'&&q.get('projectId')===project.id&&!q.has('accept')&&!q.has('run')){
+      for(const kind of ['brief','draft'] as const){
+        const id=q.get(kind);
+        if(!id||!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/.test(id))continue;
+        deps.store.state.planSelection={kind,id};
+        edit({project:project.id,kind,id});
+        break;
+      }
+    }
     const prepared=(event:Event)=>{
       const {projectId,briefId}=(event as CustomEvent).detail||{};
       if(projectId===project.id&&briefId){deps.store.state.planSelection={kind:'brief',id:briefId};edit({project:project.id,kind:'brief',id:briefId});}
@@ -263,6 +273,12 @@ export const PlanView: React.FC<PlanViewProps> = ({
 
   const hasCurrentSnap = Boolean(snap && snap.projectId === project.id);
   if (!hasCurrentSnap && loading) return <PageLoading />;
+  if(error&&!hasCurrentSnap&&pollEnabled&&new URLSearchParams(location.search).get('view')==='factory'){
+    return createPortal(<div className="studio-load-error" role="alert">
+      <strong>{project.label}</strong><span>{error}</span>
+      <button type="button" onClick={reload}>{bi('重新加载看板','Reload board')}</button>
+    </div>,document.body);
+  }
   if (error && !hasCurrentSnap) return <div className="wb-empty">{error}</div>;
   if (!snap || snap.projectId !== project.id) return null;
 
@@ -315,17 +331,23 @@ export const PlanView: React.FC<PlanViewProps> = ({
       }}}/>;
 
   if(directFactory&&pollEnabled){
+    const closeEditor=()=>{
+      const url=new URL(location.href);
+      url.searchParams.delete('draft');url.searchParams.delete('brief');
+      history.replaceState(history.state,'',url);
+      edit(undefined);
+    };
     const refreshEditor=()=>{
       const sel=deps.store.state.planSelection;
       if(sel?.kind==='draft'&&sel.id&&sel.id!=='__new__')edit({project:project.id,kind:'draft',id:sel.id});
-      else if(sel?.kind==='run')edit(undefined);
+      else if(sel?.kind==='run')closeEditor();
       reload();
     };
     return <>{factoryPanel}
       {editor&&editor.project===project.id&&createPortal(
         <div className="db-planner" role="dialog" aria-modal="true" aria-label={bi('需求与计划','Requirements and plan')}
-          onKeyDown={e=>{if(!e.defaultPrevented&&e.key==='Escape'){e.stopPropagation();edit(undefined)}}}>
-          <div className="db-plan-head"><button autoFocus type="button" onClick={()=>edit(undefined)}>‹ {bi('返回看板','Back')}</button>
+          onKeyDown={e=>{if(!e.defaultPrevented&&e.key==='Escape'){e.stopPropagation();closeEditor()}}}>
+          <div className="db-plan-head"><button autoFocus type="button" onClick={closeEditor}>‹ {bi('返回看板','Back')}</button>
             <b>{editor.kind==='brief'?bi('整理需求','Requirements'):bi('实施计划','Plan')}</b><span>{project.label}</span></div>
           <div className="db-plan-body">
             {editor.kind==='brief'?<BriefStudio key={editor.id} project={project} briefId={editor.id} info={info} deps={deps} onReload={refreshEditor}/>:

@@ -38,13 +38,13 @@ async function fixture(t) {
 
 test('the launcher uses one origin, preserves filters, and rejects unknown pages before opening a browser',async t=>{
   const {open,base}=await fixture(t);
-  assert.equal(await open('full'),base+'/?view=home&projectId=shop');
+  assert.equal(await open('full'),base+'/?view=factory&projectId=shop');
   assert.equal(await open('demo'),base+'/demo/');
   assert.equal(await open('workflow'),base+'/?view=factory&projectId=shop');
-  assert.equal(await open('workflow','web'),base+'/?view=home&projectId=web');
+  assert.equal(await open('workflow','web'),base+'/?view=factory&projectId=web');
   const settings=new URL(await open('settings','--directory',process.cwd()));
-  assert.equal(settings.searchParams.get('directory'),process.cwd());
-  assert.equal(settings.searchParams.get('settings'),'bindings');
+  assert.equal(settings.href,base+'/?view=factory&projectId=shop&settings=appearance');
+  assert.equal(await open('brief'),base+'/?view=factory&projectId=shop&compose=brief');
   const panel=new URL(await open('ui','--collection','A & B'));
   assert.equal(panel.origin,base);
   assert.equal(panel.searchParams.get('collection'),'A & B');
@@ -73,7 +73,7 @@ test('demo, UI-only note and requirements with an attachment work in a browser w
   assert.ok(await page.locator('#split').isVisible());
   assert.equal(await page.locator('a.brand').getAttribute('href'),'/');
   for (const mode of ['ui','brief']){
-    const url=await open(mode);
+    const url=await open(mode,'--collection','designs');
     await page.goto(url);
     await page.waitForSelector('[data-mode="'+(mode==='ui'?'task':mode)+'"][aria-pressed="true"]');
     assert.equal(await page.locator('#workspaceNav').isVisible(),false);
@@ -96,4 +96,16 @@ test('demo, UI-only note and requirements with an attachment work in a browser w
     }
   }
   assert.deepEqual(errors,[]);
+});
+
+test('desktop links point directly to a project board, including a scoped human review',()=>{
+  const {workspacePath}=require('../delivery/desktop/endpoint.cjs');
+  for(const view of ['','home','plan','tasks','delivery','factory']){
+    assert.equal(workspacePath('demo',new URLSearchParams({view})), '/?view=factory&projectId=demo');
+  }
+  assert.equal(workspacePath('demo',new URLSearchParams({runId:'R-2',accept:'T19'})),
+    '/?view=factory&projectId=demo&run=R-2&accept=T19');
+  assert.equal(workspacePath('demo',new URLSearchParams({draftId:'D1',accept:'T19'})),
+    '/?view=factory&projectId=demo&draft=D1');
+  assert.equal(workspacePath('demo',new URLSearchParams({view:'assets'})), '/?view=assets&projectId=demo');
 });

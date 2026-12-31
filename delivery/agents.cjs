@@ -132,7 +132,8 @@ function independentGaps(config, required, evidence, expected = {}, assignments,
     if (!required.includes(role)) return false;
     if (required.includes('qa') && required.includes('review') && qa === reviewer) return true;
     const rows = evidence.filter(row => row.check === role);
-    return rows.length !== 1 || !validAgentReceipt(config, role, role === 'qa' ? qa : reviewer, rows[0], assignments,localHistory);
+    return rows.length !== 1 || role==='review'&&!require('./review-panel.cjs').valid(expected,rows[0]) ||
+      !validAgentReceipt(config, role, role === 'qa' ? qa : reviewer, rows[0], assignments,localHistory);
   });
 }
 

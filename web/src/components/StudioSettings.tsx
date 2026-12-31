@@ -2,16 +2,18 @@ import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {StudioSelect,StudioSwitch} from './StudioControls';
 import {ThemeBaselines} from './ThemeBaselines';
+import {StudioRolesEditor} from './StudioRoles';
 import {engines,studioCall} from './QuickDiscussion';
 
 type Props={projectId:string;close:()=>void;tab?:string;runId?:string};
 type Theme='auto'|'dark'|'light';
 const modes:Record<Theme,string>={auto:'跟随系统',dark:'深色',light:'浅色'};
-const labels={appearance:'外观与展示',models:'Agent 与模型',review:'交叉复核',mcp:'MCP 工具',baselines:'视觉基准'};
+const labels={appearance:'外观与展示',models:'Agent 与模型',roles:'角色与成员',review:'交叉复核',mcp:'MCP 工具',baselines:'视觉基准'};
 type Tab=keyof typeof labels;
 const paths:Record<Tab,string>={
   appearance:'M3 4h18v13H3zM8 21h8m-4-4v4',
   models:'m12 3 9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
+  roles:'M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2m10-13a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0m4-3a3.5 3.5 0 0 1 0 7m1 3a5 5 0 0 1 5 5v1',
   review:'m12 3 8 3v6q0 5-8 9-8-4-8-9V6zM8 12l3 3 5-6',
   mcp:'M8 4v5m8-5v5M5 9h14v2a7 7 0 0 1-14 0zm7 9v3',
   baselines:'M3 4h18v16H3zM12 4v16M3 16l4-4 5 5m0-4 4-4 5 5'
@@ -119,7 +121,7 @@ function Models({projectId,close}:Props){
         report(result.status);
       }else{
         setProvider(await call<Provider>('provider.save',data));mark('已保存');
-        window.dispatchEvent(new CustomEvent('devbaton-models-saved'));
+        window.dispatchEvent(new CustomEvent('devbaton-models-saved',{detail:{projectId}}));
       }
     }catch(e){if(test)report('连接失败');fail(message(e))}
     finally{setBusy('')}
@@ -286,7 +288,7 @@ function SettingsPanel({projectId,tab,close,runId}:Props){
       </aside>
       <div className="ss-body">
         <header><h2>{labels[page]}</h2><button aria-label="关闭设置，放弃未保存的修改" title="关闭设置" data-testid="settings.cancel" onClick={close}>×</button></header>
-        {page==='appearance'?<Appearance/>:page==='models'?<Models {...props}/>:page==='review'?<Review key={runId} {...props}/>:
+        {page==='appearance'?<Appearance/>:page==='models'?<Models {...props}/>:page==='roles'?<StudioRolesEditor projectId={projectId}/>:page==='review'?<Review key={runId} {...props}/>:
           page==='mcp'?<Tools {...props}/>:<div className="ss-content">
             <div className="ss-line"><div><strong>成对确认深浅色基准</strong><p>查看采集结果，核对两个主题后一起确认。可恢复上一版。</p></div>
             <ThemeBaselines projectId={projectId}/></div>

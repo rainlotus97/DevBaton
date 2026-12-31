@@ -16,6 +16,8 @@ export type Source = { project: Project; wf: WorkflowClient; initial: Snapshot; 
 export type PanelProps = { previewOnly?:boolean; source?: Source; close?: () => void; projects?:Project[];
   choose?:(id:string)=>void; startOnBoard?:boolean; startRunId?:string };
 const colors = ['var(--planner)','var(--developer)','var(--tester)','var(--reviewer)','var(--release)'];
+const demoSteps=()=>[bi('待开始','Planned'),bi('开发中','Building'),bi('测试中','Testing'),bi('评审中','Review'),bi('交付','Delivery')];
+const demoStages=['plan','build','test','review','delivery'] as const;
 const groups: Group[] = ['all','delivery','checks','attention'];
 const words = () => ({
   roles: [bi('规划师','Planner'),bi('开发者','Developer'),bi('测试员','Tester'),bi('评审员','Reviewer'),bi('交付员','Release')],
@@ -81,18 +83,19 @@ function MapView({items,info,demo,project,show,newBrief}:{
   const busy=items.filter(c=>['build','verify'].includes(c.lane));
   const open=items.filter(c=>c.lane !== 'end');
   const names=demo?demoActors:models(info);
-  const counts=lanes.map(l=>items.filter(c=>c.lane===l).length);
-  const latest=items.filter(c=>c.kind==='run'||c.kind==='tickets').slice(0,5);
+  const waiting=items.filter(c=>c.lane==='attention').length,finished=items.length-open.length;
+  const counts=demo?demoStages.map((_,i)=>open.filter(c=>c.role===i).length):lanes.map(l=>items.filter(c=>c.lane===l).length);
+  const latest=(demo?[...busy,...open.filter(c=>!busy.includes(c))]:items.filter(c=>c.kind==='run'||c.kind==='tickets')).slice(0,5);
   return <div className="ff-map ff-enter" data-testid="factory.map">
-    <div className="ff-subhead"><strong>{bi('工厂总览','Factory map')}</strong><span>{items.length} {bi('条记录','entries')}</span>
-      <button className="ff-attention" onClick={()=>show('attention')}><Icon name="alert"/>{counts[3]} {w.groups[3]}</button>
+    <div className="ff-subhead"><strong>{bi('流转总览','Overview')}</strong><span>{items.length} {bi('条记录','entries')}</span>
+      <button className="ff-attention" onClick={()=>show('attention')}><Icon name="alert"/>{waiting} {w.groups[3]}</button>
     </div>
     <div className="ff-stats">
-      <div className="ff-numbers">{[busy.length,counts[3],counts[4]].map((n,i)=><div key={i}>
+      <div className="ff-numbers">{[busy.length,waiting,finished].map((n,i)=><div key={i}>
         <b>{n.toLocaleString()}</b><span>{[bi('执行中','In progress'),w.groups[3],w.lanes[4]][i]}</span></div>)}</div>
       <button className="ff-lead" onClick={()=>show('all')}><RoleMark n={2}/><span><strong>{project}</strong>
         <small>{bi('主控台','Control room')} · {bi('并发上限','Max parallel')} {demo?8:info?.policy?.concurrency ?? info?.concurrency ?? '—'}</small></span><Icon name="exit"/></button>
-      <div className="ff-bars">{counts.map((n,i)=><div key={i}><b>{n}</b><i style={{transform:'scaleY('+Math.max(.04,n/Math.max(...counts,1))+')',background:colors[i]}}/><small>{w.lanes[i]}</small></div>)}</div>
+      <div className="ff-bars">{counts.map((n,i)=><div key={i}><b>{n}</b><i style={{transform:'scaleY('+Math.max(.04,n/Math.max(...counts,1))+')',background:colors[i]}}/><small>{demo?demoSteps()[i]:w.lanes[i]}</small></div>)}</div>
     </div>
     <div className="ff-wires" aria-hidden="true">{colors.map((c,i)=><i key={c} style={{color:c,animationDelay:(-.7*i)+'s'}}/>)}</div>
     <div className="ff-five">{w.roles.map((name,i)=>{
@@ -147,6 +150,16 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
   const w=words();
   const board=useFactoryMotion(items,selected,paused);
   const [showEmpty,setShowEmpty]=useState(false);
+  const [archived,showHistory]=useState(false);
+  const history=items.filter(c=>c.lane==='end');
+  const lastLane=useRef(selected?.lane);
+  useEffect(()=>{
+    if(demo&&!archived&&lastLane.current!=='end'&&selected?.lane==='end'){
+      const next=items.find(c=>c.lane==='build'||c.lane==='verify');
+      if(next)choose(next);
+    }
+    lastLane.current=selected?.lane;
+  },[demo,archived,selected?.lane,items,choose]);
   const count=new Set(items.map(c=>c.lane)).size;
   const compact=!demo && !showEmpty && count>0 && count<5;
   const info=source?.initial.info;
@@ -178,6 +191,7 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
         {!demo && count>0 && count<5 && <button data-testid="factory.layout" className="ff-layout" onClick={()=>setShowEmpty(!showEmpty)}>
           <Icon name="board"/>{showEmpty?bi('收起空列','Hide empty lanes'):bi('显示五列','Show all lanes')}</button>}
         <span className="ff-push">{selected?.label}</span>
+        {demo&&<button data-testid="demo.history" aria-pressed={archived} onClick={()=>{showHistory(!archived);const next=archived?items.find(c=>c.lane!=='end'):history[0];if(next)choose(next)}}>{archived?bi('返回流转','Return'):bi('归档','History')+' '+history.length}</button>}
         {demo? <button className="ff-cta" disabled={!items.some(c=>c.lane==='attention')} onClick={approve}>
           {bi('模拟批量确认','Simulate approval')}</button>:
           <button className="ff-cta" disabled={!selected} data-testid="factory.detail" onClick={open}>
@@ -187,11 +201,13 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
       <div className="ff-lanes" ref={board} data-compact={compact} data-count={count}
         style={compact?{'--columns':count} as React.CSSProperties:undefined}>
         {!items.length && <div className="ff-none"><strong>{bi('没有匹配的工作','No matching work')}</strong>
-          <button onClick={()=>{switchGroup('all');filter(undefined);}}>{bi('清除筛选','Clear filters')}</button></div>}{lanes.map((lane,i)=>{
-        const cards=items.filter(c=>c.lane===lane);
-        return <div className="ff-lane" key={lane} data-empty={!cards.length} data-lane={lane} data-following={lane===selected?.lane}
+          <button onClick={()=>{switchGroup('all');filter(undefined);}}>{bi('清除筛选','Clear filters')}</button></div>}{demo&&archived?<div className="ff-history-list">{history.length?history.map(c=>
+          <button type="button" key={c.key} aria-pressed={selected?.key===c.key} onClick={()=>choose(c)}><strong>{c.title}</strong><small>{c.id} · {c.label}</small></button>):bi('没有匹配的结束记录','No finished work')}</div>:
+        (demo?demoStages:lanes).map((lane,i)=>{
+        const cards=items.filter(c=>demo?c.lane!=='end'&&c.role===i:c.lane===lane);
+        return <div className="ff-lane" key={lane} data-empty={!cards.length} data-lane={lane} data-following={demo?selected?.role===i:lane===selected?.lane}
           style={{'--worker':colors[selected?.role??0]} as React.CSSProperties}>
-          <div className="ff-line"><strong>{w.lanes[i]}</strong><span>{cards.length}</span></div>
+          <div className="ff-line"><strong>{demo?demoSteps()[i]:w.lanes[i]}</strong><span>{cards.length}</span></div>
           <div className="ff-stack">{cards.length ? cards.map(c=>
             <button key={c.key} className="ff-card" data-card={c.key} aria-pressed={selected?.key===c.key} aria-controls="factory-monitors"
               onClick={()=>choose(c)} style={{'--worker':colors[c.role]} as React.CSSProperties}>
@@ -206,7 +222,7 @@ function Board({items,selected,choose,open,source,demo,paused,role,filter,approv
             </button>):<span className="ff-empty">—</span>}</div>
         </div>;
       })}</div>
-      <FactoryMonitors card={selected} labels={w.lanes} color={colors[selected?.role??0]}
+      <FactoryMonitors card={selected} labels={demo?demoSteps():w.lanes} color={colors[selected?.role??0]}
         source={source&&!demo?{projectId:source.project.id,wf:source.wf,info,ticket:source.ticket}:undefined}/>
     </div>
   </div>;
@@ -310,7 +326,8 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId,previewO
       setOrigin(e.clientX ? (e.clientX-frame.left)+'px '+(e.clientY-frame.top)+'px' : '50% 52%');
     }}>
     <header className="ff-head">
-      <div className="ff-logo"><Icon name="factory"/></div>
+      <div className="ff-logo"><svg width="33" height="33" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="11" fill="#18213a"/>
+        <g strokeLinecap="round" strokeWidth="6.2" fill="none"><path d="M8.5 21 16 28.5" stroke="#ffcb52"/><path d="M20 24.5 32 10" stroke="#fff"/><path d="M13 15 17.5 10" stroke="#ffcb52" strokeWidth="5"/></g></svg></div>
       <div><strong>DevBaton</strong>
         <small>{demo ? bi('交互演示 · 模拟数据','Interactive demo · Sample data') :
           source?.project.profile==='inbox'?bi('本地任务与需求','Local tasks and briefs'):bi('项目实况','Live project')}</small></div>
@@ -347,7 +364,7 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId,previewO
             <button className="ff-switch" onClick={()=>create(true)}>{bi('从需求开始','Start from a brief')}</button>
             <button onClick={toggle}>{bi('体验演示','Try demo')} ↗</button></div>
         </div>:group?<div className="ff-zoom">
-          <div className="ff-subhead"><button onClick={()=>show()} data-testid="factory.back"><Icon name="back"/>{bi('工厂总览','Factory map')}</button>
+          <div className="ff-subhead"><button onClick={()=>show()} data-testid="factory.back"><Icon name="back"/>{bi('流转总览','Overview')}</button>
             <strong>{w.groups[groups.indexOf(group)]}</strong><span>{project}</span></div>
           <Board group={group} switchGroup={show} items={filtered} selected={selected} source={currentSource} demo={demo} paused={demo && paused}
             choose={c=>setFocus(c.key)} role={role} filter={setRole}

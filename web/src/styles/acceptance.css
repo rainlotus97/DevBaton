@@ -167,3 +167,64 @@ body:has(>.ea-root[data-immersive=true]) :is(#top,#rail,#workspaceNav,.fb-head,.
   .ea-flow li::after{display:none}
   .ea-overview-foot{flex-wrap:wrap;gap:6px;padding:12px 16px}
 }
+
+/* Standalone builds open at their own origin. Keep the checklist and the
+   decision next to each other without embedding a second workspace. */
+.ea-heading .ea-icon{border-color:transparent;background:none;color:var(--ea-dim)}
+.ea-heading .ea-picker-back{font-size:13px;gap:4px;padding-inline:9px 14px}
+.ea-context small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ea-task-list{height:clamp(168px,34vh,300px)}
+.ea-task-list button{padding-inline:4px;gap:10px}
+.ea-task-list b[data-open=true]{color:var(--ea-accent)}
+.ea-task-list em{color:var(--ea-accent);font-weight:500;font-style:normal;font-size:12px;margin-right:8px}
+.ea-task-list svg{flex:none;color:var(--ea-dim)}
+.ea-guide{
+  display:grid;grid-template-columns:minmax(285px,38%) minmax(0,1fr);
+  height:100%;max-width:1150px;margin:auto;overflow:hidden;
+}
+.ea-steps,.ea-goal{
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding:clamp(24px,4vw,58px);min-width:0;outline-offset:-3px
+}
+.ea-steps{border-right:1px solid var(--ea-edge)}
+.ea-steps ol{display:grid;list-style:none;margin:24px 0 0;padding:0;gap:25px}
+.ea-steps li{display:flex;align-items:flex-start;gap:13px}
+.ea-steps i{
+  display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:50%;
+  font:600 13px/1 system-ui;background:var(--ea-soft);color:var(--ea-accent)
+}
+.ea-steps li[data-done=true] i{background:var(--ea-success);color:var(--ea-on)}
+.ea-steps strong{font-size:15px;line-height:26px}
+.ea-steps p{margin-top:4px;line-height:1.68}
+.ea-root .ea-steps a{margin-top:14px;width:auto;height:auto;padding:9px 14px}
+.ea-guide .ea-goal{border:0;border-radius:0;background:transparent}
+.ea-goal:focus-visible{outline:2px solid var(--ea-accent)}
+.ea-goal p{margin-top:15px;color:var(--ea-ink);font-size:15px;line-height:1.8;white-space:pre-line}
+.ea-goal h4{margin:34px 0 9px;font-size:14px;letter-spacing:normal}
+.ea-goal h4 small{margin-left:5px;font-weight:400}
+.ea-goal>div{display:flex;align-items:baseline;gap:18px;padding:14px 0;border-top:1px solid var(--ea-edge);line-height:1.75}
+.ea-goal code{color:var(--ea-dim);background:none;font:12px/1.5 ui-monospace,monospace;padding:0}
+.ea-goal :is(code,span){overflow-wrap:anywhere;white-space:normal}
+@media(max-height:720px),(max-width:960px){
+  .ea-steps,.ea-goal{padding:22px 26px}
+  .ea-steps ol{gap:16px;margin-top:16px}
+  .ea-steps li{gap:10px}
+  .ea-steps p{line-height:1.52}
+  .ea-goal h4{margin-top:20px}
+  .ea-goal>div{padding-block:10px}
+}
+@media(max-width:900px){
+  .ea-build{display:none}
+  .ea-heading .ea-tabs{flex-shrink:0}
+}
+@media(max-width:680px){
+  .ea-guide{display:block;overflow:auto}
+  .ea-steps{border:0;border-bottom:1px solid var(--ea-edge)}
+  .ea-actions{flex-wrap:wrap}
+}
+
+.ea-completed,.ea-last{color:var(--ea-dim);font-size:13px;white-space:nowrap}
+.ea-completed{display:inline-flex;gap:9px;align-items:center;margin-left:4px}
+.ea-completed i{width:72px;height:5px;border-radius:6px;background:linear-gradient(90deg,var(--ea-success) var(--pct),var(--ea-edge) var(--pct))}
+.ea-last{overflow:hidden;text-overflow:ellipsis;color:var(--ea-success)}
+@media(max-width:960px){.ea-completed i{display:none}}

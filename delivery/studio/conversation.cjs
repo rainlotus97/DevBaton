@@ -2,9 +2,11 @@
 const {openSessions,publicText}=require('./sessions.cjs');
 const {openHarness}=require('./harness.cjs');
 const native=require('./native.cjs');
-const {requireThat}=require('../protocol.cjs');
+const {requireThat,revisionFor}=require('../protocol.cjs');
 
-function discussion({project,repo,state,runNative=native.runNative}){
+function discussion(ctx){
+  const {project,repo,state,runNative=native.runNative,ask,team=()=>ctx.access?.canManage&&!ctx.preview&&ctx.config?.modelCenter
+    ?require('./roles.cjs').roleSettings(ctx).roles.planner:undefined}=ctx;
   const sessions=openSessions({project,repo,state});
   const provider=openHarness({project,state});
   const jobs=new Map();
@@ -17,9 +19,12 @@ function discussion({project,repo,state,runNative=native.runNative}){
     const current=sessions.get(id);
     return {...current,progress:jobs.get(id)?.progress||[]};
   }
-  function send(id,version){
+  function send(id,version,solo,consultants){
     const current=sessions.get(id);
     requireThat(!jobs.has(id),'会话仍在运行');
+    const panel=solo||!consultants?undefined:team();
+    if(consultants&&!solo)requireThat(panel?.enabled&&Array.isArray(consultants)&&
+      revisionFor(consultants)===revisionFor(panel.members),'参与成员已更改，重新打开讨论核对名单后再发送');
     const turn=sessions.begin(id,{version});
     const controller=new AbortController();
     const job={controller,progress:[],version:version+1};
@@ -30,13 +35,21 @@ function discussion({project,repo,state,runNative=native.runNative}){
       if(text)job.progress=[...job.progress.slice(-7),publicText(text).slice(0,160)];
     };
     const opts={cwd:repo,signal:controller.signal,onEvent};
-    job.done=Promise.resolve().then(()=>{
+    let notice='';
+    job.done=Promise.resolve().then(async()=>{
+      let input=turn;
+      if(panel?.enabled&&panel.members?.length&&turn.text.trim()){
+        onEvent({type:'status',text:'正在征询 '+panel.members.length+' 位需求顾问'});
+        const result=await require('./panel-agent.cjs').brainstorm(turn,panel,opts,ask);
+        input=result.turn;notice=result.notice;
+        onEvent({type:'status',text:'主模型正在整理意见'});
+      }
       opts.signal.throwIfAborted();
       return turn.engine==='harness'
-        ?provider.run(turn,{...opts,history:current.messages,summary:current.summary})
-        :runNative(turn,opts);
+        ?provider.run(input,{...opts,history:current.messages,summary:current.summary})
+        :runNative(input,opts);
     }).then(result=>{
-      if(!closed&&!opts.signal.aborted)sessions.finish(id,{...result,turnId:turn.turnId});
+      if(!closed&&!opts.signal.aborted)sessions.finish(id,{...result,...(notice&&result?.text?.trim()?{text:result.text+notice}:{}),turnId:turn.turnId});
     }).catch(e=>{
       if(!closed&&!opts.signal.aborted)sessions.fail(id,{turnId:turn.turnId,error:e.message});
     }).finally(()=>{if(jobs.get(id)===job)jobs.delete(id)});
@@ -49,7 +62,7 @@ function discussion({project,repo,state,runNative=native.runNative}){
       case 'talk.create':return sessions.create({engine:args.engine});
       case 'talk.get':return view(id,args.ifVersion);
       case 'talk.save':return sessions.save(id,{version,draft:args.draft,fileIds:args.fileIds});
-      case 'talk.send':return send(id,version);
+      case 'talk.send':return send(id,version,args.solo===true,args.consultants);
       case 'talk.cancel':{
         requireThat(jobs.has(id),'当前进程没有可取消的任务');
         const next=sessions.cancel(id,{version});

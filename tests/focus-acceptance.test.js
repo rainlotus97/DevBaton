@@ -244,3 +244,97 @@ test('blocked acceptance stays compact and readable in both themes, task search 
  assert.equal(attempts,1);
  assert.deepEqual(errors,[]);
 });
+
+test('board reflects decisions only for matching run, round and merge, without exposing feedback',async t=>{
+ const s=fixture(t);
+ const snapshot=()=>require('../delivery/studio/board-decisions.cjs').decisionsFor({state:s.state,repo:s.state,project:'demo'})(s.run);
+ s.run.mergeResult.status='merged';
+ s.run.units.T03={};
+ const row=await s.call('open');
+ s.trial=true;
+ await s.call('confirm',await s.call('trial',row));
+ assert.deepEqual(snapshot(),{total:2,archived:1,returned:[],replaced:0});
+ delete s.run.units.T03;
+ assert.equal(snapshot().total,1);
+ s.run.round++;
+ assert.equal(snapshot(),undefined);
+ s.env.round++;s.env.build='442';
+ await s.call('return',await s.call('open'),'私密反馈');
+ assert.deepEqual(snapshot(),{total:1,archived:0,returned:['T02'],replaced:0});
+ s.run.mergeResult.sha='e'.repeat(40);
+ assert.equal(snapshot(),undefined);
+});
+
+test('task progress is scoped to the verified build and person, external presentation grants no trial',async t=>{
+ const s=fixture(t);
+ s.run.units.T03={};
+ const api=createAcceptance({state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run,
+   config:{acceptanceEnvironment:{presentation:'external',trialTaskId:'T02',trialCommit:s.env.commit,trialHint:'核对看板筛选'}},
+   deployment:async()=>({...s.env,receipt:revisionFor(s.env)})});
+ const read=(actor,taskId)=>api('accept.open',{runId:s.run.id,taskId},{actor});
+ const first=await read('local','T02');
+ assert.equal(first.presentation,'external');
+ assert.equal(first.trialHint,'核对看板筛选');
+ assert.equal(first.trial,false);
+ assert.equal((await read('local')).suggestedTask,'T02');
+ assert.equal((await read('local','T03')).trialHint,undefined);
+ s.trial=true;
+ const trial=await s.call('trial',first);
+ assert.deepEqual((await read('local')).tasks.map(r=>r.status),['已体验','待体验']);
+ assert.equal((await read('other')).tasks[0].status,'待体验');
+ await s.call('confirm',trial);
+ assert.equal((await read('local')).tasks[0].status,'已归档');
+ assert.equal((await read('local')).suggestedTask,undefined);
+ s.env.build='next';
+ assert.equal((await read('local')).tasks[0].status,'待体验');
+});
+
+test('continuous acceptance skips decisions, wraps around and never credits another task or actor',async t=>{
+ const s=fixture(t);s.run.units={T01:{},T02:{},T03:{}};
+ const read=actor=>createAcceptance({state:s.state,repo:s.state,project:'demo',getRun:async()=>s.run,
+   deployment:async()=>({...s.env,receipt:revisionFor(s.env)})})('accept.open',{runId:s.run.id,taskId:'T03'},{actor});
+ const first=await s.call('open');
+ assert.deepEqual(first.progress,{total:3,remaining:3,nextTaskId:'T03',experienced:false});
+ s.trial=true;
+ const done=await s.call('confirm',await s.call('trial',first));
+ assert.equal(done.progress.remaining,2);
+ assert.equal(done.progress.nextTaskId,'T03');
+ const next=await read('local');
+ assert.equal(next.progress.experienced,true);
+ assert.equal(next.trial,false);
+ assert.equal(next.progress.nextTaskId,'T01');
+ assert.equal((await read('guest')).progress.experienced,false);
+ assert.equal((await s.call('history')).length,1);
+});
+
+test('desktop acceptance requires matching native build, platform, and a provider-confirmed application session',async t=>{
+ const s=fixture(t);
+ const run=s.run;run.mergeResult.status='merged';run.pr.candidateSha=run.candidateSha;
+ const env={presentation:'desktop',desktopPlatform:'darwin',name:'staging'};
+ const data={project:'demo',runId:run.id,round:run.round,pr:run.pr.number,sourceSha:run.candidateSha,
+   commit:run.mergeResult.sha,environment:'staging',build:'app-441',desktopPlatform:'darwin',
+   digest:require('node:crypto').createHash('sha256').update('app package').digest('hex')};
+ let receipt={receipt:revisionFor(data),build:data.build,completed:true};
+ const server=require('node:http').createServer((req,res)=>{
+   if(req.url==='/artifact')return res.end('app package');
+   res.end(JSON.stringify(req.url.startsWith('/trial?')?receipt:{...data,healthy:true}));
+ });
+ server.listen(0,'127.0.0.1');await require('node:events').once(server,'listening');
+ t.after(()=>server.close());
+ env.origin='http://127.0.0.1:'+server.address().port;
+ const ctx={state:s.state,repo:s.state,project:'demo',getRun:async()=>run,environment:env,config:{acceptanceEnvironment:env}};
+ const deployment=require('../delivery/studio/deployment.cjs').createDeployment(ctx);
+ const call=createAcceptance({...ctx,deployment}),access={actor:'tester',canRun:true};
+ const row=await call('accept.open',{runId:run.id,taskId:'T02'},access);
+ assert.equal(row.presentation,'desktop');
+ assert.equal(row.desktopPlatform,'darwin');
+ await assert.rejects(call('accept.trial',row,access),/体验/);
+ receipt={...receipt,kind:'desktop',desktopPlatform:'win32',digest:data.digest,commit:data.commit,sessionId:'app-1'};
+ await assert.rejects(call('accept.trial',row,access),/体验/);
+ receipt.desktopPlatform='darwin';receipt.digest='a'.repeat(64);
+ await assert.rejects(call('accept.trial',row,access),/体验/);
+ receipt.digest=data.digest;
+ const trial=await call('accept.trial',row,access);
+ const done=await call('accept.confirm',trial,access);
+ assert.equal(done.archive.evidence.desktopPlatform,'darwin');
+});

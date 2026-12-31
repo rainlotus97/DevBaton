@@ -1,6 +1,7 @@
 import React,{useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {StudioSelect} from './StudioControls';
 import '../styles/discussion.css';
+import {useStudioRoles} from '../lib/studioRoles';
 
 type RefFile={id:string;mime:string;size:number;name:string};
 type Msg={seq:number;role:string;text:string;files:RefFile[]};
@@ -76,13 +77,19 @@ function Glyph({name}:{name:keyof typeof paths}){
 }
 export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>void;plan:(s:Talk)=>void}){
   const {projectId}=opening;
-  const activeKey='db.openTalk.'+projectId,draftKey='db.talkDraft.'+projectId+'.';
+  const {planner}=useStudioRoles(projectId);
+  const [solo,onlyLead]=useState(false);
+  const consult=!!planner.enabled&&!!planner.members?.length;
+  const activeKey='db.openTalk.'+projectId,widthKey='db.wide.'+projectId,draftKey='db.talkDraft.'+projectId+'.';
   const follow=useRef(true),blocks=useRef(0),generation=useRef(0);
   const [uploadStatus,setUploadStatus]=useState('');
   const [sent,setSent]=useState(0),[created,setCreated]=useState(0);
   const [recovery,setRecovery]=useState<string>();
   const [row,setRow]=useState<Talk>(),[list,setList]=useState<Talk[]>([]);
-  const [expanded,expand]=useState(()=>!!opening.history||sessionStorage.getItem('db.wide.'+projectId)==='1');
+  // Only a reload resumes an open window's size. A fresh launcher always starts compact.
+  const [expanded,expand]=useState(()=>!!opening.history||!!sessionStorage.getItem(activeKey)&&sessionStorage.getItem(widthKey)==='1');
+  const keepSmall=useRef(false),priorCount=useRef(0),log=useRef<HTMLDivElement>(null);
+  const [composing,setComposing]=useState(false);
   const [side,showSide]=useState(true),[query,filter]=useState('');
   const surface=useRef<HTMLElement>(null),closing=useRef(false);
   const [dragging,drag]=useState(false);
@@ -137,7 +144,10 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     setSent(0);
     if(!id)setCreated(1);
     const patch=readDraft(draftKey,s);
-    follow.current=true;setRecovery(undefined);
+    // A previous reply may already be long. Reopening via Space should still land
+    // in a small window until the next turn, unless resuming a specific session.
+    priorCount.current=!current.current&&!opening.session?s.messages.length:0;
+    follow.current=true;keepSmall.current=false;setRecovery(undefined);
     update(s,true);
     if(patch&&s.status!=='running'&&patch.version===s.version)text(patch.value);
     else if(patch)setRecovery(patch.value);
@@ -187,17 +197,17 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     closing.current=true;
     enqueue(async()=>{
       try{if(current.current)await flush()}catch(e){closing.current=false;throw e}
-      sessionStorage.removeItem(activeKey);
+      sessionStorage.removeItem(activeKey);sessionStorage.removeItem(widthKey);
       surface.current?.parentElement?.classList.add('closing');
       await morph(true);close();
     });
   }
-  function toggle(){
+  function toggle(manual=true){
     const rect=surface.current?.getBoundingClientRect();
-    sessionStorage.setItem('db.wide.'+projectId,expanded?'0':'1');
+    keepSmall.current=expanded;
     if(!expanded)showSide(!mobileHistory());
     expand(!expanded);
-    requestAnimationFrame(()=>{void morph(false,rect);input.current?.focus()});
+    requestAnimationFrame(()=>{void morph(false,rect);if(manual)input.current?.focus({preventScroll:true})});
   }
   useEffect(()=>{
     mounted.current=true;
@@ -241,7 +251,23 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
     schedule();
     return ()=>{clearTimeout(timer);alive=false};
   },[running,row?.id]);
-  useEffect(()=>{if(follow.current)end.current?.scrollIntoView({block:'nearest'})},[row?.id,row?.messages.length,row?.progress?.length]);
+  useLayoutEffect(()=>{
+    if(!closing.current)sessionStorage.setItem(widthKey,expanded?'1':'0');
+    if(follow.current)end.current?.scrollIntoView({block:'nearest'});
+  },[expanded,row?.id,row?.messages.length,row?.progress?.length,running]);
+  useLayoutEffect(()=>{
+    if(!row||expanded||keepSmall.current||closing.current||composing||!input.current||!log.current)return;
+    // Measure wrapped lines and the actual transcript, including attachments. Short replies
+    // stay centred. A manually collapsed thread may scroll until the user expands it.
+    const field=input.current,history=log.current;
+    const line=parseFloat(getComputedStyle(field).lineHeight);
+    const longDraft=!!draft&&!running&&field.scrollHeight>line*6.9;
+    const longThread=row.messages.length>priorCount.current&&history.scrollHeight>history.clientHeight+1;
+    if(longDraft||longThread)toggle(false);
+  },[draft,row?.messages,running,expanded,composing]);
+  useEffect(()=>{
+    if(!running&&document.activeElement===document.body&&!closing.current)input.current?.focus({preventScroll:true});
+  },[running]);
   // On reload the panel may mount before the underlying factory. Keep keyboard
   // focus inside the discussion even if a later render focuses a board control.
   useEffect(()=>{
@@ -255,7 +281,7 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
   });
   function send(){
     if(!row||running||pending||(!draft.trim()&&!row.files.length))return;
-    enqueue(async()=>{const s=await flush();update(await call<Talk>('talk.send',{id:s.id,version:s.version}),true);setSent(n=>n+1)});
+    enqueue(async()=>{const s=await flush();update(await call<Talk>('talk.send',{id:s.id,version:s.version,...(solo||!consult?{solo:true}:{consultants:planner.members})}),true);setSent(n=>n+1)});
   }
   const draftCount=list.filter(s=>(s.id===row?.id?draft:s.draft)||s.files.length).length;
   const lastFileMessage=React.useMemo(()=>row?.messages.slice().reverse().find(m=>m.role==='user'&&m.files.length),[row?.messages]);
@@ -309,7 +335,7 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
             <button title="新建讨论" aria-label="新建讨论" data-testid="talk.new" onClick={newChat} disabled={pending}><Glyph name="edit"/></button>
             <button title="项目会话" aria-label="项目会话" onClick={()=>{toggle();showSide(true)}}><Glyph name="history"/></button>
           </>}
-          <button data-testid="talk.expand" title={expanded?'切回快速讨论':'展开完整会话'} aria-label={expanded?'收起':'展开'} onClick={toggle}><Glyph name={expanded?'small':'wide'}/></button>
+          <button data-testid="talk.expand" title={expanded?'切回快速讨论':'展开完整会话'} aria-label={expanded?'收起':'展开'} aria-expanded={expanded} onClick={()=>toggle()}><Glyph name={expanded?'small':'wide'}/></button>
           <button aria-label="关闭" title="关闭 · Esc" onClick={dismiss}><Glyph name="close"/></button>
         </div>
         <div className="qd-sr" role="status">
@@ -322,7 +348,7 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
           <div><Glyph name="project"/>{label}</div>
           <h2>想在这个项目里做什么？</h2>
         </div>}
-        <div className="qd-log" onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<72}}>
+        <div ref={log} className="qd-log" onScroll={e=>{const n=e.currentTarget;follow.current=n.scrollHeight-n.scrollTop-n.clientHeight<72}}>
           {row?.messages.map(m=><article key={m.seq} data-role={m.role}>
             <small>{m.role==='user'?'你':engines.find(e=>e.value===row.engine)?.label}</small>
             <div>{m.text}</div>
@@ -341,11 +367,16 @@ export function QuickDiscussion({opening,close,plan}:{opening:Opening;close:()=>
           <button disabled={pending||running} onClick={()=>{text(draft?draft+'\n'+recovery:recovery);setRecovery(undefined)}}>追加到当前输入</button></div>}
         {uploadStatus&&<small role="status">{uploadStatus}</small>}
         <div className="qd-compose">
-          {row?.files.map(f=><FileChip key={f.id} id={row.id} projectId={projectId} file={f} remove={running?undefined:()=>remove(f.id)}/>)}
+          {!!row?.files.length&&<div className="qd-attachments">{row.files.map(f=><FileChip key={f.id} id={row.id} projectId={projectId} file={f} remove={running?undefined:()=>remove(f.id)}/>)}</div>}
+          {consult&&<button type="button" className="qd-team" data-testid="talk.consult" disabled={pending||running}
+            aria-pressed={!solo} onClick={()=>onlyLead(!solo)} title={planner.members?.map(m=>m.name+' · '+m.provider+' / '+m.model).join('\n')}>
+            {solo?'仅主模型 · 点击恢复头脑风暴':'头脑风暴 · '+planner.members?.map(m=>m.name+' / '+m.model).join('、')+' · 点击关闭'}
+          </button>}
           <textarea data-testid="talk.input" aria-label="输入需求" value={running?'':draft} ref={input} disabled={!row||running} readOnly={pending}
+            onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             rows={2} placeholder={running?'正在处理…':blank?'描述你的想法，或拖入文件和图片…':'补充细节或继续提问…'} onChange={e=>text(e.target.value)}
             onPaste={e=>{const fs=Array.from(e.clipboardData.files);if(fs.length){e.preventDefault();enqueue(()=>attach(fs))}}}
-            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send()}}}/>
+            onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!composing&&!e.nativeEvent.isComposing&&e.keyCode!==229){e.preventDefault();send()}}}/>
           <div className="qd-actions">
             <input type="file" multiple hidden ref={upload} onChange={e=>{const fs=Array.from(e.target.files||[]);e.target.value='';if(fs.length)enqueue(()=>attach(fs))}}/>
             <button disabled={!row||running||pending} onClick={()=>upload.current?.click()} title="添加附件" aria-label="添加附件"><Glyph name="add"/></button>

@@ -9,7 +9,7 @@
 }
 .qd-layer[data-theme=dark]{color-scheme:dark}.qd-layer[data-theme=light]{color-scheme:light}
 .qd-layer *{box-sizing:border-box}
-.qd{width:min(680px,94vw);max-height:calc(100dvh - 48px);display:flex;overflow:hidden;isolation:isolate;position:relative;
+.qd{width:min(644px,94vw);max-height:calc(100dvh - 48px);display:flex;overflow:hidden;isolation:isolate;position:relative;
  border-radius:22px;background:var(--paper);color:var(--ink);box-shadow:0 22px 80px #050a1924,0 3px 12px #11152110,0 0 0 1px var(--line)}
 .qd.expanded{width:100vw;height:100dvh;max-height:none;border-radius:0;box-shadow:none}
 .qd .qd-main{min-width:0;flex:1;display:flex;flex-direction:column}
@@ -29,7 +29,15 @@
 .qd.expanded .qd-head{padding:12px 20px;border-bottom:1px solid var(--line);min-height:59px}
 .qd .qd-head button{flex:none}
 .qd .qd-column{display:flex;flex-direction:column;width:100%;max-width:840px;min-height:0;overflow:hidden;padding:6px 18px 17px;margin-inline:auto}
-.qd:not(.expanded) .qd-column:not(.empty){height:min(66vh,630px)}
+.qd:not(.expanded) .qd-column{max-height:calc(100dvh - 106px)}
+.qd:not(.expanded) .qd-log{flex:0 1 auto;max-height:min(37dvh,360px);padding:2px 5px}
+.qd:not(.expanded) .qd-log article{font-size:14px;margin:9px 0 13px;line-height:1.65}
+.qd:not(.expanded) .qd-log article[data-role=user]{padding:8px 14px}
+.qd:not(.expanded) .qd-context{border-top:1px solid var(--line);padding:5px 4px}
+.qd:not(.expanded) .qd-compose textarea{min-height:51px;max-height:min(23dvh,174px)}
+.qd .qd-attachments{display:flex;overflow-x:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.qd .qd-attachments .qd-file{flex:none}
+.qd .qd-attachments .qd-file>span{min-width:0}
 .qd.expanded .qd-column{flex:1;padding:0 clamp(18px,2.8vw,42px) clamp(18px,4vh,50px)}
 .qd.expanded .qd-column.empty{justify-content:center;padding-bottom:10vh;overflow-y:auto}
 .qd .qd-history{display:flex;flex-direction:column;width:clamp(230px,20vw,298px);padding:0 13px 18px;min-width:0;
@@ -66,6 +74,7 @@
  min-height:0;overflow:visible;flex:none}
 .qd .qd-compose:focus-within{border-color:color-mix(in srgb,var(--dim) 45%,var(--line))}
 .qd .qd-compose textarea{field-sizing:content;font-size:16px;min-height:66px;max-height:min(25vh,232px);padding:6px 8px 8px;line-height:1.65;overflow:auto}
+.qd.expanded .qd-column.empty .qd-compose textarea{max-height:min(47dvh,480px)}
 .qd .qd-compose textarea::placeholder,.qd .qd-search input::placeholder{color:var(--dim)}
 .qd .qd-compose .studio-choice{padding:0 7px;font-size:13px;font-weight:520;height:33px;gap:5px}
 .qd .qd-compose .studio-options{min-width:156px;left:0;right:auto;max-height:min(205px,42vh)}
@@ -116,8 +125,8 @@
 .fb-root .db-dock input{border:0;box-shadow:none;background:none;min-width:0;width:60px;height:32px;min-height:0;padding:0;color:var(--ink);font-size:14px;font-weight:550;cursor:pointer;text-align:center;outline:0}
 .fb-root .db-dock input::placeholder{color:var(--ink);opacity:1}
 .fb-root .db-dock:focus-within{border-color:var(--edge);box-shadow:0 2px 16px #14161913}
-.fb-root .db-dock .dock-key{color:var(--dim);margin-right:5px}
-.fb-root .db-dock .dock-key kbd{width:19px;height:19px;border-radius:5px}
+.fb-root .db-dock .dock-key{color:var(--dim);margin-right:5px;width:auto;border-radius:8px;padding-inline:3px}
+.fb-root .db-dock .dock-key kbd{white-space:nowrap;line-height:19px;padding-inline:6px;border-radius:5px;font-family:inherit}
 .fb-root .db-dock .dock-history{color:var(--dim);margin-left:5px}
 .fb-root .db-dock .dock-history:before{content:'';height:16px;width:1px;position:absolute;right:43px;background:var(--line);pointer-events:none}
 .fb-root .fb-drawer .fb-flowtop strong{min-width:0;max-width:calc(100% - 60px)}
@@ -162,3 +171,5 @@
 .db-plan-head>span{opacity:.62}
 .db-plan-body{width:min(1120px,100%);padding:24px clamp(16px,3vw,38px);min-height:0;overflow:auto;margin:0 auto;flex:1;overscroll-behavior:contain}
 @media(prefers-reduced-motion:no-preference){.db-planner{animation:qd-show .26s ease-out}}
+.qd-compose .qd-team{max-width:100%;align-self:start;border:0;border-radius:8px;padding:6px 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;font-size:12px;color:inherit;background:light-dark(#f0f3f9,#25282f)}
+.qd-compose .qd-team[aria-pressed=true]{color:light-dark(#3159d3,#ffd066);background:light-dark(#edf2ff,#383329)}

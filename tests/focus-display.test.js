@@ -132,7 +132,7 @@ test('completed cards fold into the archive and an interrupted animation leaves 
   assert.match(await q('archive.open').textContent(),/1/);
 });
 
-test('F and / restore the workspace exactly once, a text editor owns its own shortcuts',async t=>{
+test('F and Space restore the workspace exactly once, a text editor owns its own shortcuts',async t=>{
   const {q,p,mode}=await fixture(t);
   await p.evaluate(()=>{
     window.opened=[];
@@ -148,7 +148,7 @@ test('F and / restore the workspace exactly once, a text editor owns its own sho
   await p.mouse.move(400,3);
   await q('display.fullscreen').click();
   await p.waitForFunction(()=>document.fullscreenElement===document.documentElement);
-  await p.keyboard.press('/');
+  await p.evaluate(()=>document.activeElement.blur());await p.keyboard.press('Space');
   await p.waitForFunction(()=>!document.fullscreenElement);
   assert.equal(await mode(),'日常');
   assert.deepEqual(await p.evaluate(()=>opened),[{projectId:'devbaton'}]);

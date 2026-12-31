@@ -5,9 +5,11 @@ import type {DraftTask,RunDetail} from '../types';
 import {FactoryPanel,type PanelProps,type Source} from './FactoryPanel';
 import {StudioTask} from './StudioTask';
 import {studioCall} from './QuickDiscussion';
-import {factoryItems,factoryPreferences,identityOf,laneWindow,unitCards,type FactoryItem,type UnitCard} from '../lib/factory';
+import {stages,shelved as idlePlanChange,waitingForMerge,buildLabel,stageOf,activeWork,holdText,factoryItems,factoryPreferences,identityOf,laneWindow,unitCards,type FactoryItem,type UnitCard} from '../lib/factory';
 import {StudioSelect} from './StudioControls';
+import '../styles/flow-picker.css';
 import {useFactoryMotion} from './useFactoryMotion';
+import {useStudioRoles} from '../lib/studioRoles';
 import {FactoryMonitors} from './FactoryMonitors';
 
 const icons={
@@ -29,11 +31,10 @@ type Glyph=keyof typeof icons;
 function Mark({k}:{k:Glyph}){return <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" fill="none" aria-hidden="true"><path d={icons[k]}/></svg>}
 const workTitle=(s:string)=>s.replace(/^DevBaton 桌面软件工厂 · /,'');
 const compactId=(id:string)=>/^run-[a-f0-9]{16,}$/i.test(id)?'#'+id.slice(4,10):/^[a-f0-9]{8}-[a-f0-9-]{27}$/i.test(id)?id.slice(0,8):id;
-const laneOrder=['plan','build','verify','attention'] as const;
-const symbols:Record<FactoryItem['lane'],Glyph>={plan:'wait',build:'code',verify:'test',attention:'warn',end:'done'};
+const symbols:Record<typeof stages[number]|FactoryItem['lane'],Glyph>={attention:'warn',verify:'test',end:'done',plan:'wait',build:'code',test:'test',review:'search',delivery:'box'};
 const labelOf=(item:UnitCard)=>item.unitId||item.id;
 const show=(key:string,detail:object)=>window.dispatchEvent(new CustomEvent('devbaton:'+key,{detail}));
-const lanes=()=>[bi('待开始','Planned'),bi('开发中','Building'),bi('验证中','Verifying'),bi('异常与返修','Attention'),bi('已完成','Finished')];
+const lanes=()=>[bi('待开始','Planned'),bi('开发中','Building'),bi('测试中','Testing'),bi('评审中','Review'),bi('交付','Delivery')];
 const asCard=(parent:FactoryItem):UnitCard=>({...parent,before:[],after:[],unmet:[]});
 interface Depth {id:string;column:number}
 function levels(cards:UnitCard[]){
@@ -97,14 +98,33 @@ function Neighbourhood({cards,active,pick}:{cards:UnitCard[];active:UnitCard;pic
   </div>;
 }
 
-function PhaseStrip({parent}:{parent:FactoryItem}){
-  const items=[bi('需求确认','Requirements'),bi('开发实现','Development'),bi('独立验证','Verification'),bi('合入与部署','Delivery'),bi('最终验收','Acceptance')];
-  const selected=parent.kind==='brief'||parent.kind==='draft'?0:
-    parent.run?.phase==='integrate'||parent.run?.phase==='test'||parent.run?.phase==='review'?2:parent.run?.phase==='publish'?3:parent.run?.mergeResult?.status==='merged'?4:
-    parent.lane==='build'?1:parent.lane==='verify'?2:-1;
-  return <div className="fb-net fb-phases">{items.map((s,i)=><React.Fragment key={s}>
-    {i>0&&<span className="fb-connector"/>}<div className="fb-phase" aria-current={selected===i?'step':undefined}>
-      <small>0{i+1}</small><strong>{s}</strong></div></React.Fragment>)}</div>;
+const teamKeys=['planner','developer','qa','review','delivery'] as const;
+const teamIcons:Glyph[]=['branch','code','test','search','box'];
+const ownerOf=(card:UnitCard)=>card.unitId?(card.kind==='draft'?0:1):stageOf(card)==='delivery'?4:card.role;
+function Team({projectId,cards,open,configure}:{projectId:string;cards:UnitCard[];open:(i:number)=>void;configure:()=>void}){
+  const roles=useStudioRoles(projectId);
+  const titles=[bi('规划','Planning'),bi('开发','Development'),bi('测试','Testing'),bi('评审','Review'),bi('交付','Delivery')];
+  const busy=activeWork;
+  return <div className="fb-team" data-testid="roles.overview">
+    <div className="fb-team-totals">
+      <span><b>{cards.filter(busy).length}</b> {bi('执行中','Active')}</span>
+      <span><b>{cards.filter(c=>c.lane==='attention'&&!waitingForMerge(c.run)).length}</b> {bi('待处理','Attention')}</span>
+      <span><b>{cards.filter(c=>stageOf(c)==='history').length}</b> {bi('已完成','Finished')}</span>
+      <button type="button" data-testid="roles.configure" onClick={configure}><Mark k="gear"/>{bi('配置成员','Team settings')}</button>
+    </div>
+    {teamKeys.map((key,i)=>{
+      const role=roles[key],pool=cards.filter(c=>stageOf(c)!=='history'&&ownerOf(c)===i);
+      const live=pool.filter(busy),first=live[0]||pool[0];
+      const members=role.enabled?role.members?.length:0;
+      return <button type="button" data-testid={'role.'+key} key={key} data-live={!!live.length}
+        onClick={()=>first?open(i):configure()} title={[role.description,role.model||role.provider,...live.map(c=>c.title)].filter(Boolean).join('\n')}>
+        <span className="fb-member"><Mark k={teamIcons[i]}/><strong>{role.name}</strong>{!!members&&<small>+{members}</small>}
+          {role.name!==titles[i]&&<small>{titles[i]}</small>}<b>{live.length?bi('执行 ','Active ')+live.length:pool.length?bi('待办 ','Open ')+pool.length:'–'}</b></span>
+        <small className="fb-job">{role.description}</small>
+        <small className="fb-ticker" key={first?.key}><i/><span>{first?first.title:bi('空闲','Idle')}</span></small>
+      </button>
+    })}
+  </div>;
 }
 type Theme='auto'|'light'|'dark';
 type FlowData={key:string;tasks:DraftTask[];units?:RunDetail['units'];loading?:boolean;error?:boolean};
@@ -181,6 +201,100 @@ function Receipts({data,open}:{data:Chain;open:(id:string)=>void}){
   </section>;
 }
 
+function flowVersion(flow:FactoryItem){
+  const version=flow.run?.draftVersion??flow.version,round=flow.run?.round;
+  return [version!=null&&'v'+version,round!=null&&bi('第 '+round+' 轮','Round '+round),compactId(flow.id)].filter(Boolean).join(' · ');
+}
+
+// A PR and its checks stay visible, even if there are no active worker jobs.
+function shelved(c:FactoryItem){
+  const r=c.run;
+  return !!r&&idlePlanChange(c)&&!r.pr&&!r.mergePending&&!r.mergeResult&&
+    !r.testingBase&&!['complete','manual','awaiting_acceptance'].includes(r.phase);
+}
+function pauseKey(c:FactoryItem){
+  const r=c.run!;
+  return JSON.stringify([r.id,r.draftVersion,r.round,r.phase,r.updatedAt]);
+}
+function pauseHelp(c:FactoryItem){
+  const r=c.run!;
+  const reason=r.hold?.code||r.reason;
+  if(r.active?.length)return bi('仍有任务在执行。先查看轨迹，等待执行结束后再处理，避免重复开工。','Work is still running. Check the trace and wait before restarting.');
+  if(reason==='PLAN_CHANGED')return bi('项目配置或审批已变化。若要继续本轮，先恢复原配置并核对审批。若要按新计划开工，先重新校验计划。','Project settings or approvals changed. Restore the original settings and verify approvals to resume, or revalidate the new plan before starting.');
+  if(reason==='QUOTA'||reason==='UNAVAILABLE')return bi('在设置中检查执行器的连接和额度，恢复可用后再继续本轮。','Check the agent connection and quota in Settings before resuming.');
+  if(reason==='BUDGET'||reason==='REPAIR_BUDGET')return bi('预算已用完。先核对消耗并补充预算，再继续本轮。','Review usage and add budget before resuming.');
+  if(reason==='REVIEW')return bi('查看评审意见，修复后提交新候选并重新验证。','Check the review feedback, fix issues and verify the new candidate.');
+  return bi('先在轨迹中核对最后一步，解除阻塞后再继续本轮。','Check the last step in the trace and resolve the blocker before resuming.');
+}
+
+function FlowPicker({flows,current,choose}:{flows:FactoryItem[];current:FactoryItem;choose:(key:string)=>void}){
+  const [history,setHistory]=useState<boolean|null>(null);
+  const root=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
+  const list=useRef<HTMLDivElement>(null),id=React.useId();
+  const changed=(f:FactoryItem)=>(f.run?.hold?.code||f.run?.reason)==='PLAN_CHANGED';
+  const past=(f:FactoryItem)=>shelved(f)||stageOf(asCard(f))==='history';
+  const open=history!==null;
+  const rows=open?flows.filter(f=>past(f)===history):[];
+  const tabStop=rows.find(f=>f.key===current.key)||rows[0];
+  const name=bi('查看流程','View workflow');
+  const hint=bi('仅查看该流程的进度和依赖，项目保持不变','View progress and dependencies within this project');
+  const close=()=>{setHistory(null);trigger.current?.focus({preventScroll:true})};
+  useEffect(()=>{
+    if(!open)return;
+    const outside=(e:PointerEvent)=>{if(!root.current?.contains(e.target as Node))setHistory(null)};
+    document.addEventListener('pointerdown',outside,true);
+    return ()=>document.removeEventListener('pointerdown',outside,true);
+  },[open]);
+  useLayoutEffect(()=>{
+    if(!list.current)return;
+    const chosen=list.current.querySelector<HTMLElement>('[aria-selected=true]');
+    list.current.scrollTop=chosen?chosen.offsetTop:0;
+  },[history]);
+  function navigate(e:React.KeyboardEvent){
+    if(e.nativeEvent.isComposing)return;
+    if(open&&e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return}
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    if(!open)setHistory(past(current));
+    const target=e.target;
+    const focusRow=()=>{
+      const items=Array.from(list.current?.querySelectorAll<HTMLButtonElement>('[role=option]')||[]);
+      const index=items.indexOf(target as HTMLButtonElement);
+      const next=e.key==='End'?items.at(-1):e.key==='Home'?items[0]:index<0?
+        items.find(row=>row.ariaSelected==='true')||items[0]:
+        items[(index+(e.key==='ArrowUp'?-1:1)+items.length)%items.length];
+      next?.focus({preventScroll:true});
+      next?.scrollIntoView({block:'nearest'});
+    };
+    if(open)focusRow();else requestAnimationFrame(focusRow);
+  }
+  return <div ref={root} className="fb-pick" onKeyDown={navigate}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setHistory(null)}}>
+    <button type="button" ref={trigger} className="fb-pick-trigger" data-testid="flow.select"
+      aria-expanded={open} aria-controls={open?id:undefined} title={hint+' · '+current.title+' · '+flowVersion(current)}
+      onClick={()=>setHistory(open?null:past(current))}>
+      <span>{name}</span><strong>{current.title}</strong><small>{flowVersion(current)}</small><Mark k="down"/>
+    </button>
+    {open&&<div id={id} data-testid="flow.menu" className="fb-pick-menu">
+      <div className="fb-pick-groups">{[false,true].map(group=>
+        <button type="button" key={String(group)} aria-pressed={group===history}
+          onClick={()=>setHistory(group)}>{group?bi('历史','History'):bi('在办','Current')} {flows.filter(f=>past(f)===group).length}</button>
+      )}</div>
+      <small>{hint}</small>
+      <div role="listbox" aria-label={name} ref={list}>
+        {rows.map(f=><button type="button" key={f.key} role="option" aria-selected={current.key===f.key}
+          tabIndex={f.key===tabStop.key?0:-1}
+          data-value={f.key} title={f.title+' · '+f.id} onClick={()=>{close();if(current.key!==f.key)choose(f.key)}}>
+          <strong>{f.title}</strong><small>{flowVersion(f)}</small>
+          <span>{changed(f)?bi('计划已更新','Plan changed'):f.label}</span>
+          {f.key===current.key&&<Mark k="done"/>}
+        </button>)}
+      </div>
+      {!rows.length&&<small>{history?bi('暂无历史流程','No past workflows'):bi('暂无在办流程','No current workflows')}</small>}
+    </div>}
+  </div>;
+}
+
 function SettingsMenu({projectId,theme,runId}:{projectId:string;theme:Theme;runId?:string}){
   const [open,expand]=useState(false);
   const root=useRef<HTMLDivElement>(null);
@@ -236,38 +350,97 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   });
   const [newTask,creating]=useState(false);
   const [createdId,locate]=useState('');
+  const [roleFilter,filterRole]=useState<number>();
   const [demo,preview]=useState(false);
   const [snapshot,setSnapshot]=useState(source.initial);
   const [refresh,bump]=useState(0), [offline,setOffline]=useState(false);
-  const [details,showDetails]=useState(false),[archive,showArchive]=useState(false);
+  const [details,showDetails]=useState(false),[archive,setArchive]=useState<boolean|'paused'>(()=>{
+    const q=new URLSearchParams(location.search);
+    return q.get('projectId')===projectId&&q.get('history')==='1'&&!q.has('accept');
+  });
+  function showArchive(value:boolean|'paused'){
+    setArchive(value);
+    const url=new URL(location.href);
+    if(!value&&url.searchParams.has('history')){
+      url.searchParams.delete('history');
+      history.replaceState(history.state,'',url);
+    }
+  }
   const [query,search]=useState(''),[discussion,compose]=useState('');
   const [capacity,resize]=useState(3);
 
   const shell=useRef<HTMLDivElement>(null);
   const parents=useMemo(()=>factoryItems(snapshot).map(c=>({...c,title:workTitle(c.title)})),[snapshot]);
   const flows=useMemo(()=>parents.filter(c=>c.kind==='draft'||c.kind==='run'),[parents]);
+  const currentFlows=flows.filter(c=>!shelved(c)&&stageOf(asCard(c))!=='history');
   const parent=flows.find(c=>c.key===prefs.flow||c.follows?.includes(prefs.flow))||
-    flows.find(c=>c.lane==='build')||flows.find(c=>c.lane==='verify')||flows.find(c=>c.lane==='attention')||
-    flows.find(c=>c.lane!=='end')||flows[0];
+    currentFlows.find(c=>c.lane==='build')||currentFlows.find(c=>c.lane==='verify')||
+    currentFlows.find(c=>stageOf(asCard(c))==='delivery')||currentFlows[0]||flows.find(c=>!shelved(c))||flows[0];
   const key=JSON.stringify([projectId,parent?.key,parent?.version,parent?.run?.round]);
   const data=useFlow(source,parent,key);
   const graph=useMemo(()=>parent&&data?unitCards(parent,data.tasks,data.units):[],[parent,data]);
   // Replace a running job with its individual units. Keep the run itself while
   // integration or QA is active, so active work never vanishes after the last unit.
   const cards=useMemo(()=>{
-    const expands=graph.some(c=>c.lane!=='end')&&(!parent?.run||parent.run.phase==='develop');
-    const rest=parents.filter(c=>c!==parent||!expands).map(asCard);
-    return [...graph,...rest];
+    const expands=!!parent&&!parent.run?.paused&&graph.some(c=>c.lane!=='end')&&(!parent?.run||parent.run.phase==='develop');
+    const rest:UnitCard[]=[];
+    for(const flow of parents){
+      if(flow===parent&&expands)continue;
+      const d=flow.run?.buildDecisions;
+      if(d?.returned.length){
+        // Never move other tasks out of delivery because one task was sent back.
+        for(const taskId of d.returned){
+          if(flow===parent&&graph.some(c=>c.unitId===taskId))continue;
+          rest.push({...asCard(flow),unitId:taskId,key:flow.key+'#'+encodeURIComponent(taskId),
+            lane:'attention',label:bi('待返修 ','Rework ')+taskId});
+        }
+        if(d.archived+d.replaced+d.returned.length===d.total)continue;
+      }
+      rest.push(asCard(flow));
+    }
+    return parent&&shelved(parent)?rest:[...graph,...rest];
   },[parents,parent,graph]);
-  const selected=cards.find(c=>c.key===prefs.focus||c.follows?.includes(prefs.focus));
+  const selected=cards.find(c=>c.key===prefs.focus||c.follows?.includes(prefs.focus))||graph.find(c=>c.key===prefs.focus);
   const chain=useReceipts(projectId,selected,refresh);
   const latest=chain?.data?.rounds.findLast(r=>r.runId===selected?.run?.id);
   const active=graph.find(c=>c.key===selected?.key)||graph.find(c=>c.lane==='attention')||
     graph.find(c=>c.lane==='build')||graph.find(c=>c.lane!=='end')||graph.at(-1);
-  const running=cards.filter(c=>c.lane==='build');
-  const completed=cards.filter(c=>c.lane==='end');
-  const shown=useMemo(()=>cards.filter(c=>(prefs.lanes||c.lane!=='end')&&(!prefs.running||c.lane==='build')&&
-    (!query||(identityOf(c)+' '+c.title+' '+c.label).toLowerCase().includes(query.toLowerCase().trim()))),[cards,prefs.lanes,prefs.running,query]);
+  const running=cards.filter(activeWork);
+  const hiddenKey=prefKey+'.hiddenPauses';
+  const [hiddenPauses,setHidden]=useState<Set<string>>(()=>{
+    try{
+      const saved=JSON.parse(localStorage.getItem(hiddenKey)||'[]');
+      return new Set(Array.isArray(saved)?saved.filter(x=>typeof x==='string'):[]);
+    }catch{return new Set()}
+  });
+  const [storageError,reportError]=useState(false);
+  const pauses=flows.filter(c=>c.run?.paused&&c.run.phase!=='complete'&&!c.run.mergePending);
+  const tucked=pauses.filter(c=>shelved(c)&&hiddenPauses.has(pauseKey(c)));
+  const pausedRuns=pauses.filter(c=>!tucked.includes(c));
+  function tuck(c:FactoryItem,hide:boolean){
+    if(!shelved(c))return;
+    const next=new Set(hiddenPauses);
+    if(hide)next.add(pauseKey(c));else next.delete(pauseKey(c));
+    try{
+      localStorage.setItem(hiddenKey,JSON.stringify([...next]));
+      setHidden(next);reportError(false);
+    }catch{reportError(true)}
+  }
+  const archiveTitle=archive==='paused'?bi('已暂停','Paused'):tucked.length?bi('历史记录','History'):bi('已结束的记录','History');
+  const completed=cards.filter(c=>stageOf(c)==='history');
+  // Delivery also includes pending CI, manual checks and tickets. Only a merged
+  // run can enter the build verifier. Never inherit a task from the graph here.
+  const pendingBuilds=cards.filter(c=>c.run&&!c.unitId&&c.lane==='end'&&stageOf(c)==='delivery'&&
+    !c.checkOnly&&!c.run.simulation&&!c.run.paused&&!c.run.hold&&!source.project.preview);
+  // list_runs is newest first. Browsing an older graph must not redirect the
+  // global action to an earlier build. Its own card remains accessible.
+  const pending=pendingBuilds[0];
+  const openBuild=(card:UnitCard)=>show('acceptance',{projectId,runId:card.id});
+  const acceptHint=offline?bi('请先刷新看板，重新连接项目','Refresh the board to reconnect'):
+    pending?bi('验收已合入的变更 · ','Try merged changes · ')+pending.title:
+    bi('暂无待验收的交付，合入后可在这里体验','No deliveries to accept. Merged builds will appear here.');
+  const shown=useMemo(()=>cards.filter(c=>!shelved(c)&&(roleFilter===undefined||ownerOf(c)===roleFilter)&&stageOf(c)!=='history'&&(!prefs.running||activeWork(c))&&
+    (!query||(identityOf(c)+' '+c.title+' '+c.label).toLowerCase().includes(query.toLowerCase().trim()))),[cards,prefs.lanes,prefs.running,query,roleFilter]);
   const board=useFactoryMotion(cards,selected,false);
   useLayoutEffect(()=>{
     const host=shell.current!;
@@ -339,11 +512,17 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
     return ()=>window.removeEventListener('keydown',keydown);
   },[details,archive,query]);
   function select(c:UnitCard){
-    const idx=shown.filter(item=>item.lane===c.lane).findIndex(item=>item.key===c.key);
-    save(p=>({...p,focus:c.key,flow:!c.unitId&&(c.kind==='run'||c.kind==='draft')?c.key:p.flow,pages:idx<0?p.pages:{...p.pages,[c.lane]:Math.floor(idx/capacity)}}));
+    const idx=shown.filter(item=>stageOf(item)===stageOf(c)).findIndex(item=>item.key===c.key);
+    save(p=>({...p,focus:c.key,flow:c.unitId&&c.run?.buildDecisions?.returned.includes(c.unitId)?'run-'+c.run.id:!c.unitId&&(c.kind==='run'||c.kind==='draft')?c.key:p.flow,pages:idx<0?p.pages:{...p.pages,[stageOf(c)]:Math.floor(idx/capacity)}}));
   }
   useEffect(()=>{
-    if(sessionStorage.getItem('db.newTask')===projectId){
+    const url=new URL(location.href);
+    const explicit=url.searchParams.get('projectId')===projectId&&url.searchParams.get('compose')==='task'&&!url.searchParams.has('accept');
+    if(explicit){
+      url.searchParams.delete('compose');
+      history.replaceState(history.state,'',url);
+    }
+    if(explicit||(!url.searchParams.has('accept')&&sessionStorage.getItem('db.newTask')===projectId)){
       sessionStorage.removeItem('db.newTask');
       creating(true);
     }
@@ -358,8 +537,21 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
     show('discuss',{projectId,projectLabel:source.project.label,text:discussion,files,history});
     compose('');
   }
+  function pauseRow(c:FactoryItem,hidden:boolean){
+    const draft=snapshot.drafts.find(d=>d.id===c.run?.draftId);
+    return <div className="fb-pause-row" key={c.key}>
+      <div><strong>{c.title}</strong><small>{flowVersion(c)}</small></div>
+      <p><b>{holdText(c.run)||bi('已暂停','Paused')}</b> · {pauseHelp(c)}</p>
+      <div>
+        <button type="button" onClick={()=>{select(asCard(c));showArchive(false);showDetails(true)}}>{bi('查看轨迹','Trace')}</button>
+        {draft&&<button type="button" disabled={offline} onClick={()=>{showArchive(false);source.open('draft',draft.id)}}>{bi('核对计划','Check plan')}</button>}
+        {shelved(c)&&<button type="button" className="fb-line" disabled={offline}
+          data-testid={(hidden?'pause.restore.':'pause.hide.')+c.id}
+          onClick={()=>tuck(c,!hidden)}>{hidden?bi('移回暂停列表','Show in paused'):bi('收起','Tuck away')}</button>}
+      </div>
+    </div>;
+  }
   const captions=lanes();
-  const flowOptions=flows.map(c=>({label:c.title,value:c.key}));
   const match=selected||active||(parents[0]?asCard(parents[0]):undefined);
   const ticket=match?.ticket;
   const [criteria,setCriteria]=useState<{id:string;value:string}>();
@@ -374,8 +566,7 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
   const isSingle=graph.length===1;
   const traceTarget=match?.kind==='run'&&match.id===parent?.id&&isSingle?active:match;
   const projectOptions=(projects||[]).filter(p=>p.online).map(p=>({value:p.id,label:p.id===projectId&&p.label==='DevBaton'?bi('当前项目','Current project'):p.label}));
-  const issuesOnly=!prefs.lanes&&shown.length>0&&shown.every(c=>c.lane==='attention'&&c.run&&!c.unitId)&&!query&&!prefs.running;
-  const completedUnits=graph.filter(c=>c.lane==='end').length;
+  const completedUnits=graph.filter(c=>c.lane==='end'||parent?.run?.buildDecisions?.returned.includes(c.unitId!)).length;
   const blocked=parent?.lane==='attention'&&parent?.run?.paused;
   const canPrepare=active&&!data?.error&&!offline&&!active.unmet.length&&!active.invalid&&active.lane==='plan';
   return createPortal(<div className="ff-shell fb-root" ref={shell}
@@ -392,26 +583,27 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         items={projectOptions} onChange={choose}/>}
       <div className="fb-tabs fb-view" role="group" aria-label={bi('看板布局','Layout')}>
         {([false,true] as const).map(lanes=><button type="button" key={String(lanes)} data-testid={lanes?'board.lanes':'board.overview'}
-          aria-pressed={prefs.lanes===lanes} onClick={()=>save(p=>p.lanes===lanes?p:{...p,lanes,pages:{}})}>
+          aria-pressed={prefs.lanes===lanes} onClick={()=>{filterRole(undefined);save(p=>p.lanes===lanes?p:{...p,lanes,pages:{}})}}>
           <Mark k={lanes?'columns':'overview'}/>{lanes?bi('流转看板','Board'):bi('概览','Overview')}
         </button>)}
       </div>
       <span className="fb-spacer"/>
       <button type="button" data-testid="demo.play" title={bi('用模拟数据体验任务流转','Watch the simulated workflow')} onClick={()=>preview(true)}><Mark k="play"/>{bi('动效演示','Demo')}</button>
       <button type="button" data-testid="factory.present" className="fb-line"><Mark k="screen"/>{bi('展示','Present')} <kbd>F</kbd></button>
-      <button type="button" data-testid="accept.open" onClick={()=>show('acceptance',{projectId,runId:selected?.run?.id||parent?.run?.id,taskId:selected?.run?selected.unitId:undefined})}>
-        <Mark k="done"/>{bi('最终验收','Acceptance')}</button>
+      <button type="button" data-testid="accept.open" title={acceptHint} disabled={offline||!pending}
+        onClick={()=>pending&&openBuild(pending)}>
+        <Mark k="done"/>{bi('最终验收','Acceptance')}{pending&&<span className="fb-ready-count">{pendingBuilds.length}</span>}</button>
       <SettingsMenu projectId={projectId} theme={theme} runId={selected?.run?.id||parent?.run?.id}/>
       {source.newTask&&<button type="button" data-testid="factory.task" className="fb-create" onClick={()=>creating(true)}><Mark k="plus"/>{bi('新建任务','New task')}</button>}
       {close&&<button type="button" aria-label={bi('返回工作台','Back to workspace')} data-testid="factory.close" onClick={close}><Mark k="close"/></button>}
     </header>
-    {demo&&<FactoryPanel previewOnly startOnBoard close={()=>preview(false)}/>}
+    {demo&&<FactoryPanel previewOnly close={()=>preview(false)}/>}
     <div className="fb-work ff-zoom">
       <div className="fb-flow">
         <div className="fb-flowtop">
           <Mark k="branch"/>
-          {flowOptions.length>1?<StudioSelect testId="flow.select" label={bi('选择流程','Choose flow')} value={parent!.key} items={flowOptions}
-            onChange={flow=>save(p=>({...p,flow,focus:'',pages:{}}))}/>:<strong>{parent?.title||selected?.title||source.project.label}</strong>}
+          {parent&&flows.length>1?<FlowPicker flows={flows} current={parent}
+            choose={flow=>save(p=>({...p,flow,focus:'',pages:{}}))}/>:<strong>{parent?.title||selected?.title||source.project.label}</strong>}
           {graph.length>0&&<small className="fb-tag">{completedUnits} / {graph.length} {bi('已实现','implemented')}</small>}
           {blocked&&<button className="fb-blocked" onClick={()=>{if(parent){select(asCard(parent));showDetails(true)}}}><Mark k="warn"/>{bi('交付已暂停','Paused')}</button>}
           <span className="fb-spacer"/>
@@ -419,7 +611,10 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
           <small data-testid="project.current">{projectId}</small>
           <button type="button" data-testid="events.sync" aria-label={bi('刷新看板','Refresh board')} onClick={()=>bump(i=>i+1)}><Mark k="refresh"/></button>
         </div>
-        {!prefs.lanes&&(active&&!isSingle?<Neighbourhood cards={graph} active={active} pick={select}/>:parents.length?<PhaseStrip parent={parent||parents[0]}/>:
+        {!prefs.lanes&&parents.length>0&&<Team cards={cards.filter(c=>!shelved(c))} projectId={projectId}
+          configure={()=>show('settings',{projectId,tab:'roles'})}
+          open={i=>{filterRole(i);search('');save(p=>({...p,lanes:true,running:false,pages:{}}))}}/>}
+        {!prefs.lanes&&(active&&!isSingle?<Neighbourhood cards={graph} active={active} pick={select}/>:parents.length?null:
           <div className="fb-welcome"><strong>{bi('从一条需求开始','Start with a requirement')}</strong>
             <button type="button" onClick={()=>discussionEvent()}><Mark k="plus"/>{bi('开始讨论','Start a discussion')}</button></div>)}
         <div className="fb-note" data-testid="factory.tracking" data-id={match?.id}>
@@ -442,49 +637,55 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
       </div>
       <div className="fb-toolbar">
         <strong>{bi('任务看板','Work queue')}</strong><small>{shown.length!==cards.length&&shown.length+' / '}<span data-testid="factory.liveCount">{cards.length}</span></small>
+        <>{roleFilter!==undefined&&<button type="button" className="fb-line" onClick={()=>filterRole(undefined)}>
+          <Mark k={teamIcons[roleFilter]}/>{[bi('规划','Planning'),bi('开发','Development'),bi('测试','Testing'),bi('评审','Review'),bi('交付','Delivery')][roleFilter]}<Mark k="close"/></button>}</>
         <label className="fb-find"><Mark k="search"/><input value={query} onChange={e=>search(e.target.value)} placeholder={bi('搜索任务或编号','Search tasks')} aria-label={bi('搜索任务或编号','Search tasks')}/></label>
         <span className="fb-spacer"/>
         <div className="fb-tabs">
-          <button type="button" data-testid="factory.all" aria-selected={!prefs.running} onClick={()=>save(p=>({...p,running:false,pages:{}}))}>{bi('全部任务','All')}</button>
+          <button type="button" data-testid="factory.all" aria-selected={!prefs.running&&roleFilter===undefined} onClick={()=>{filterRole(undefined);save(p=>({...p,running:false,pages:{}}))}}>{bi('全部任务','All')}</button>
           <button type="button" data-testid="filter.running" aria-selected={prefs.running} onClick={()=>save(p=>({...p,running:true,pages:{}}))}>
             {bi('运行中','Running')} <span data-testid="factory.running">{running.length}</span></button>
         </div>
-        <button type="button" data-testid="archive.open" className="fb-line" onClick={()=>showArchive(true)}><Mark k="box"/>{bi('已完成','Finished')} {completed.length}</button>
+        {!!pausedRuns.length&&<button type="button" data-testid="paused.open" className="fb-line" onClick={()=>showArchive('paused')}>
+          {bi('已暂停','Paused')} {pausedRuns.length}</button>}
+        <button type="button" data-testid="archive.open" className="fb-line" onClick={()=>showArchive(true)}><Mark k="box"/>{bi('归档','History')} {completed.length}</button>
       </div>
-      <div className="fb-columns" data-issues={issuesOnly} ref={board}>{(prefs.lanes?[...laneOrder,'end' as const]:laneOrder).map((lane,i)=>{
-        const subset=shown.filter(c=>c.lane===lane);
-        const limit=issuesOnly?Math.min(3,Math.max(1,Math.floor(((board.current?.clientHeight||352)-62)/74))):capacity;
+      <div className="fb-columns" ref={board}>{stages.map((lane,i)=>{
+        const subset=shown.filter(c=>stageOf(c)===lane);
+        const limit=capacity;
         const {rows,current,pages}=laneWindow(subset,prefs.pages[lane]||0,limit);
         const move=(page:number)=>save(p=>({...p,pages:{...p.pages,[lane]:page}}));
         const suffix=i===0?'':'.'+lane;
         return <div key={lane} data-lane={lane} className="fb-column" data-empty={!subset.length} data-single-page={pages===1}>
           <div className="fb-colhead"><Mark k={symbols[lane]}/><strong>{captions[i]}</strong><small>{subset.length}</small></div>
-          <div className="fb-stack" style={{gridTemplateRows:'repeat('+(issuesOnly?Math.max(1,rows.length):capacity)+',minmax(0,1fr))'}}>
+          <div className="fb-stack" style={{gridTemplateRows:'repeat('+capacity+',minmax(0,1fr))'}}>
             {rows.map((c,j)=>{
               const id=identityOf(c);
-              if(issuesOnly&&c.run){
-                const run=c.run,reason=run.hold?.message||run.message||run.digest?.blockers?.[0]||run.reason;
-                const detail=reason==='REVIEW'?bi('等待评审，查看检查记录','Awaiting review · View checks'):reason;
-                return <button type="button" key={c.key} data-card={c.key} data-testid={'task.'+id} className="ff-card fb-issue-row"
-                  aria-pressed={selected?.key===c.key} aria-selected={selected?.key===c.key} onClick={()=>{select(c);showDetails(true)}}>
-                  <span className="fb-issue-state"><i/>{c.label}</span>
-                  <div className="fb-issue-copy"><strong>{c.title}</strong>
-                    <small title={detail}>{detail||bi('查看轨迹与检查记录','View activity and checks')}</small></div>
-                  <small title={id}>{run.draftVersion?'v'+run.draftVersion+' · ':''}{run.round?bi('第 ','Round ')+run.round+bi(' 轮',''):compactId(id)}</small>
-                  <span className="fb-issue-link">{bi('查看轨迹','Activity')}<Mark k="next"/></span>
-                </button>;
-              }
-              return <button type="button" className="ff-card" key={c.key} title={c.title} aria-selected={selected?.key===c.key}
+              const waiting=waitingForMerge(c.run);
+              const issue=(!waiting&&c.lane==='attention'&&!c.ticket&&c.run?.phase!=='awaiting_acceptance')||c.run?.paused;
+              const note=issue&&!c.unitId&&holdText(c.run);
+              if(pendingBuilds.includes(c))return <div key={c.key} className="ff-card fb-handoff" role="group"
+                data-testid={'task.'+id} data-card={c.key} data-selected={selected?.key===c.key} aria-label={c.title}>
+                <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{c.run?.pr?.number?'PR #'+c.run.pr.number:compactId(id)}</span>
+                  <span title={buildLabel(c)}>{buildLabel(c)}</span></small>
+                <strong title={c.title}>{c.title}</strong>
+                <div>
+                  <button type="button" onClick={()=>{select(c);showDetails(true)}}>{bi('查看轨迹','Trace')}</button>
+                  <button type="button" className="fb-accept" disabled={offline} onClick={()=>openBuild(c)}>
+                    {bi('去验收','Accept')}<Mark k="arrow"/></button>
+                </div>
+              </div>;
+              return <button type="button" className="ff-card" key={c.key} data-hold={!!issue} title={note?c.title+' · '+note:c.title} aria-selected={selected?.key===c.key}
                 aria-pressed={selected?.key===c.key} data-testid={'task.'+id} data-card={c.key}
-                onClick={()=>{if(selected?.key===c.key)showDetails(true);else select(c)}}>
+                onClick={()=>{select(c);if(selected?.key===c.key||issue)showDetails(true)}}>
                 <small><span data-testid={j?undefined:'lane.first'+suffix} title={id}>{compactId(id)}</span>{c.unitId&&<span>{parent?.title}</span>}</small>
                 <strong>{c.title}</strong>
-                <span><i/>{c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label}<span className="fb-spacer"/><small title={c.worker}>{c.worker==='current-session'?bi('当前会话','Current session'):c.worker}</small></span>
+                <span><i/><span className="fb-card-state">{note||(c.unitId&&c.lane==='build'&&c.run?.phase==='develop'?bi('开发中','In development'):c.label)}</span><span className="fb-spacer"/><small title={c.worker}>{c.worker==='current-session'?bi('当前会话','Current session'):c.worker}</small></span>
               </button>;
             })}
             {!rows.length&&<div className="fb-empty">{prefs.lanes&&!prefs.running&&!query?<><Mark k={symbols[lane]}/>{[
               bi('暂无待开始的任务','No planned tasks'),bi('没有正在开发的任务','No tasks in development'),
-              bi('暂无待验证的变更','No changes to verify'),bi('暂无异常或返修','No blockers'),bi('完成的任务在这里归档','Completed work appears here')
+              bi('暂无待测试的变更','No tests queued'),bi('暂无待评审的变更','No pending reviews'),bi('暂无待交付的变更','Nothing awaiting delivery')
             ][i]}</>:bi('暂无任务','No tasks')}</div>}
           </div>
           <div className="fb-pager">
@@ -503,13 +704,13 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
         placeholder={bi('讨论需求','Discuss')} onChange={e=>compose(e.target.value)}
         onKeyDown={e=>{if(!e.nativeEvent.isComposing&&e.key==='Enter'){e.preventDefault();discussionEvent()}}}
         onPaste={e=>{if(e.clipboardData.files.length){e.preventDefault();discussionEvent(Array.from(e.clipboardData.files))}}}/>
-      <button type="button" className="dock-key" onClick={()=>discussionEvent()} aria-label={bi('快速讨论','Quick discussion')}><kbd>/</kbd></button>
+      <button type="button" className="dock-key" onClick={()=>discussionEvent()} aria-label={bi('快速讨论','Quick discussion')}><kbd>{bi('空格','Space')}</kbd></button>
       <button type="button" className="dock-history" data-testid="talk.current" aria-label={bi('项目会话','Project chats')} title={bi('项目会话','Project chats')} onClick={()=>discussionEvent(undefined,true)}>
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8"><path d="M3 4v6h6M3 10a9 9 0 1 1 2.6 8.4M12 7v5l3.5 2"/></svg>
       </button>
     </div>
     {newTask&&<StudioTask projectId={projectId} close={()=>creating(false)}
-      created={id=>{creating(false);search('');save(p=>({...p,running:false,pages:{}}));locate(id);bump(n=>n+1)}}
+      created={id=>{creating(false);search('');filterRole(undefined);save(p=>({...p,running:false,pages:{}}));locate(id);bump(n=>n+1)}}
       discuss={(text,files)=>{creating(false);show('discuss',{projectId,projectLabel:source.project.label,text,files})}}/>}
     <div className="fb-displaytools">
       <button type="button" data-testid="display.fullscreen" aria-label={bi('系统全屏','System fullscreen')}><Mark k="expand"/></button>
@@ -526,11 +727,21 @@ export function FactoryStudio({source,projects,choose,close,startRunId}:PanelPro
     </div>
 
     {(details||archive)&&<div className="fb-shade" onClick={e=>{if(e.target===e.currentTarget){showArchive(false);showDetails(false)}}}>
-      <div className="fb-drawer" role="dialog" aria-modal="true" aria-label={archive?bi('已完成','Finished'):selected?.title}>
-        <div className="fb-flowtop"><strong>{archive?bi('已完成','Finished'):selected?.title}</strong><span className="fb-spacer"/>
+      <div className="fb-drawer" role="dialog" aria-modal="true" aria-label={archive?archiveTitle:selected?.title}>
+        <div className="fb-flowtop"><strong>{archive?archiveTitle:selected?.title}</strong><span className="fb-spacer"/>
           <button type="button" autoFocus onClick={()=>{showArchive(false);showDetails(false)}} aria-label={bi('关闭','Close')}><Mark k="close"/></button></div>
-        {archive?<div className="fb-list">{completed.map(c=><button type="button" key={c.key} onClick={()=>{select(c);showArchive(false);showDetails(true)}}>{c.title}<small>{labelOf(c)}</small></button>)}
-          {!completed.length&&<p>{bi('暂无已完成任务','No completed tasks')}</p>}</div>:selected&&<>
+        {storageError&&archive&&<p role="alert">{bi('无法存储偏好，记录位置未变。','Could not save preference. Record unchanged.')}</p>}
+        {archive==='paused'?<div className="fb-shelved">
+          <p>{bi('仅可收起已停止执行的旧计划。收起后可在「归档」中找回，运行状态与证据保持不变。','Only idle outdated plans can be tucked away. Find them in History. Run status and evidence are preserved.')}</p>
+          {pausedRuns.map(c=>pauseRow(c,false))}
+          {!pausedRuns.length&&<p>{bi('暂无待处理的暂停记录','No pauses to address')}</p>}
+          {!!tucked.length&&<button type="button" onClick={()=>showArchive(true)}>{bi('查看已收起的记录','View tucked records')} · {tucked.length}<Mark k="next"/></button>}
+        </div>:archive?<>{!!tucked.length&&<div className="fb-shelved">
+          <p>{bi('已收起的暂停记录 · 移回列表只改变显示位置，任务仍保持暂停。','Tucked records · Restoring visibility leaves them paused.')}</p>
+          {tucked.map(c=>pauseRow(c,true))}
+        </div>}
+        <div className="fb-list"><p>{bi('这里保留已结束的任务和运行。构建的体验与归档决定可在最终验收中查看。','Finished work. Build decisions are available in Acceptance.')}</p>{completed.map(c=><button type="button" key={c.key} onClick={()=>{select(c);showArchive(false);showDetails(true)}}>{c.title}<small>{labelOf(c)}</small></button>)}
+          {!completed.length&&<p>{bi('暂无已完成任务','No completed tasks')}</p>}</div></>:selected&&<>
           <FactoryMonitors trace card={selected} labels={captions} color="var(--accent)" source={{projectId,wf:source.wf,info:snapshot.info,ticket:source.ticket,
             preview:offline||source.project.preview||source.project.profile!=='delivery'}}>
           {selected.unitId&&selected.run&&(!chain?<p role="status">{bi('正在读取构建…','Loading builds…')}</p>:

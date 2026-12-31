@@ -453,7 +453,10 @@ test('connect from a temporary project previews that project, upgrades and reope
   assert.equal(registry.registeredConfigs().length,0);
   await page.click('#onboardRepo');
   await page.waitForURL(/projectId=new-repo/,{timeout:30000});
-  await page.locator('#homeContent').filter({hasText:'订单号必填'}).waitFor();
+  await page.getByTestId('board.lanes').click();
+  assert.equal(new URL(page.url()).searchParams.get('view'),'factory');
+  await page.locator('.ff-card').filter({hasText:'订单号必填'}).first().waitFor();
+  assert.equal(await page.getByTestId('workspace.home').isVisible(),false);
   const current=await registry.resolve('new-repo');
   assert.deepEqual(registry.tasks.exportSnapshot(current),registry.tasks.exportSnapshot(old));
   assert.equal(current.info.requiredChecks.includes('build'),false);

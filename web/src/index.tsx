@@ -171,6 +171,17 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
   const {useEffect,useState}=React;
   const talkKey='db.openTalk.'+projectId,settingsKey='db.settings.'+projectId;
   const [layer,open]=useState<Layer|undefined>(()=>{
+    const query=new URLSearchParams(location.search);
+    if(screen==='factory'&&query.get('projectId')===projectId){
+      const target=query.get('accept');
+      const valid=/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/;
+      if(runId&&valid.test(runId)&&target&&valid.test(target)){
+        return {kind:'acceptance',detail:{projectId,runId,taskId:target==='1'?undefined:target}};
+      }
+      if(query.get('settings')==='appearance')return {kind:'settings',detail:{projectId,tab:'appearance'}};
+      if(query.get('compose')==='brief')return {kind:'discuss',detail:{projectId}};
+      if(query.has('history')||query.has('compose')||query.has('brief')||query.has('draft')||runId)return;
+    }
     const tab=readStorage(settingsKey);
     if(tab)return {kind:'settings',detail:{projectId,tab}};
     if(readStorage(talkKey))return {kind:'discuss',detail:{projectId}};
@@ -191,12 +202,24 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
         if(detail?.projectId===projectId)func(detail);
       },{signal:controller.signal});
     };
+    window.addEventListener('popstate',()=>{
+      if(!new URLSearchParams(location.search).has('accept'))open(old=>old?.kind==='acceptance'?undefined:old);
+    },{signal:controller.signal});
     listen('settings-tab',d=>remember(settingsKey,d.tab));
     for(const kind of ['settings','acceptance','discuss'] as const)listen(kind,detail=>{
       if(kind==='settings')remember(settingsKey,detail.tab||'appearance');
       else remember(settingsKey);
       if(kind==='acceptance'&&!detail.runId){
         notify('请先在看板选中一条运行记录。');return;
+      }
+      if(kind==='acceptance'&&!detail.archive&&detail.runId){
+        const url=new URL(location.href);
+        if(url.searchParams.get('view')==='factory'&&url.searchParams.get('projectId')===projectId){
+          url.searchParams.set('run',detail.runId);
+          url.searchParams.set('accept',detail.taskId||'1');
+          url.searchParams.delete('history');
+          history.pushState({fromBoard:true},'',url);
+        }
       }
       notify('');
       open(old=>old?.kind==='discuss'&&kind==='discuss'?old:{kind,detail});
@@ -217,7 +240,19 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
     else if(factory)void refresh();
     return ()=>{stopped=true;window.clearTimeout(timer);busy(false)};
   },[layer,projectId,factory]);
-  function close(){remember(settingsKey);open(undefined);notify('')}
+  function close(){
+    if(layer?.kind==='acceptance'&&history.state?.fromBoard){
+      history.back();return;
+    }
+    const url=new URL(location.href);
+    if(url.searchParams.get('projectId')===projectId){
+      url.searchParams.delete('settings');
+      url.searchParams.delete('accept');
+      url.searchParams.delete('compose');
+      if(url.href!==location.href)history.replaceState(history.state,'',url);
+    }
+    remember(settingsKey);open(undefined);notify('');
+  }
   const info=layer?.detail;
   return <>
     {!layer&&!factory&&(screen==='plan'||screen==='tests')&&
@@ -233,11 +268,18 @@ function Workspace({projectId,screen,runId}:{projectId:string;screen:string;runI
         if(new URLSearchParams(location.search).get('view')==='factory'){
           close();
           window.dispatchEvent(new CustomEvent('devbaton:prepared',{detail:{projectId,briefId:reply.briefId}}));
-        }else location.assign('/?'+new URLSearchParams({view:'plan',projectId,brief:reply.briefId}));
+        }else location.assign('/?'+new URLSearchParams({view:'factory',projectId,brief:reply.briefId}));
       }catch(e){notify(e instanceof Error?e.message:'整理失败，请保留草稿重试')}
     }}/>}
     {layer?.kind==='settings'&&<StudioSettings key={projectId} projectId={projectId} tab={info?.tab} runId={info?.runId||runId} close={close}/>}
     {layer?.kind==='acceptance'&&info?.runId&&<EnvironmentAcceptance key={projectId+info.runId} projectId={projectId}
+      onTask={task=>{
+        const url=new URL(location.href);
+        if(!info.archive&&url.searchParams.has('accept')&&url.searchParams.get('run')===info.runId){
+          url.searchParams.set('accept',task||'1');
+          history.replaceState(history.state,'',url);
+        }
+      }}
       runId={info.runId} taskId={info.taskId} archive={info.archive} receipt={info.receipt} close={close}/>}
     {notice&&<div role="alert" style={{position:'fixed',zIndex:200,top:18,left:'50%',transform:'translateX(-50%)',
       padding:'10px 14px',background:'Canvas',color:'CanvasText',boxShadow:'0 5px 20px #0003',borderRadius:10}}>
@@ -254,5 +296,5 @@ export function mountWorkspace(projectId:string|undefined,screen:string){
   }
   const query=new URLSearchParams(location.search);
   const runId=query.get('projectId')===projectId?query.get('run')||undefined:undefined;
-  mountView(host,projectId?<Workspace key={projectId} projectId={projectId} screen={screen} runId={runId}/>:<></>);
+  mountView(host,projectId?<Workspace key={JSON.stringify([projectId,screen,runId,query.get('accept'),query.get('compose')])} projectId={projectId} screen={screen} runId={runId}/>:<></>);
 }
