@@ -7,7 +7,7 @@ import { modelCenter } from './model-center.js';
 import { handoffCenter } from './handoff-ui.js';
 import { createWorkflowClient } from './ui/api.js';
 import { createStore } from './ui/store.js';
-import { createHomeView, createPlanView, createTestsView, createArchiveView } from '../../web/src/index.tsx';
+import { renderFactoryPreview, createHomeView, createPlanView, createTestsView, createArchiveView } from '../../web/src/index.tsx';
 import { t, bi, formatStamp, labelProgress } from './ui/i18n.js';
 import sample from '../examples/ui-cases.json';
 
@@ -17,6 +17,7 @@ const commands = [
   ['brief', '需求规划', 'Plan from a brief'], ['tasks', '任务记录', 'Task history'], ['assets', '设计资源', 'Design assets'],
   ['workflow', '项目交付', 'Project delivery'], ['status', '交付状态', 'Progress'],
   ['test', '测试中心', 'Test center'],
+  ['factory', 'DevBaton · 任务、验收与合入', 'DevBaton · tasks, evidence and merge checks'],
   ['verify', '跨平台功能验收', 'Select platform and verify evidence'],
   ['web', 'Web 页面与组件验收', 'Browser and component tests'],
   ['board', '鸿蒙设备验收', 'OpenHarmony and HarmonyOS'],
@@ -73,7 +74,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     openModels: openModelsModal,
     openBindings: openBindingsModal
   });
-  const planView = createPlanView({ $, element, call, wf, go, store, tasks, openModels:standalone ? openModelsModal : undefined });
+  const planView = createPlanView({ $, element, call, wf, go, store, tasks, projects:available, openModels:standalone ? openModelsModal : undefined });
   const testsView = createTestsView({ $, element, call, wf, go, store });
   const archiveView = createArchiveView({ $, element, call, wf, go, store });
 
@@ -145,6 +146,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     testsNav: 'tests',
     assets: 'assets',
     archiveNav: 'archive',
+    firstFactory: 'factory',
+    homeFactory: 'factory',
     startTask: 'task',
     startBrief: 'brief'
   })) {
@@ -252,6 +255,8 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     $('pickerPanel').dataset.preview=String(!!project?.preview||projects().some(p=>p.preview));
     $('newProjectEntry').hidden=!standalone||!project;
     const ready = !!project?.online, first = !project;
+    const previewFactory = !ready && view==='plan' && new URLSearchParams(location.search).get('view')==='factory';
+    renderFactoryPreview($('factoryPreview'), previewFactory, available(), go);
     const showingHome = !first && (view === 'home' || !ready);
     const showingPlan = !first && ready && view === 'plan';
     const showingTests = !first && ready && view === 'tests';
@@ -323,7 +328,7 @@ export function workbench({ $, element, mac, standalone, initial, call, tasks, r
     const q = $('commandSearch').value.trim().toLowerCase().replace(/^\$?devbaton\s*/, '').replace(/^--?/, '');
     const matches = commands.filter(item => item.join(' ').toLowerCase().includes(q));
     $('commandRows').replaceChildren(...matches.map(([id, cn, en]) => {
-      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'test', 'assets', 'read', 'help', 'verify', 'web', 'board', 'mobile', 'qt'].includes(id) ? '-' : ' -') + id;
+      const cmd = '$devbaton' + (['full', 'task', 'brief', 'plan', 'factory', 'test', 'assets', 'read', 'help', 'verify', 'web', 'board', 'mobile', 'qt'].includes(id) ? '-' : ' -') + id;
       const button = element('button', '');
       button.append(element('code', cmd), element('span', cn), element('small', en));
       button.onclick = async () => {

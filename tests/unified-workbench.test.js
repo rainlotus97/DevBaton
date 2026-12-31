@@ -23,7 +23,9 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   const poolDraft = { ...sampleDraft, origin: { briefId: 'brief-active' } };
   const activeRunId = 'run-' + 'c'.repeat(24);
   let runPhase = 'develop';
+  const reviewSnapshot=()=>runPhase==='review'?{candidateSha:'e'.repeat(40)}:{};
   const decisions=[];
+  const factoryReads=[];
   let previewStops=0;
   let draftVersion=1;
   let checks=['build','functional','qa','review'];
@@ -49,8 +51,21 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
     stop_preview: ()=>{previewStops++; return {stopped:true}},
     accept_candidate: input=>{decisions.push(input);return {ok:true};},
     project_info: () => info,
-    list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: ['build', 'functional', 'qa', 'review'] }] }),
+    read_run_artifact: ({runId,ref,offset})=>{
+      factoryReads.push([runId,ref.sha256,offset]);
+      const png=require('../packages/verifier/png-diff.js').encodePng(4,3,Buffer.alloc(48,255));
+      return {offset,size:png.length,nextOffset:null,base64:png.toString('base64')};
+    },
+    list_runs: () => ({ runs: [{ id: activeRunId, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', round: 1, attempts: 0, requiredChecks: checks, ...reviewSnapshot() }] }),
     run_status: ({ runId }) => ({ id: runId, modelRoles:frozen, title: poolDraft.title, draftId: 'draft-active', draftVersion: 1, phase: runPhase, paused: false, profile: 'local', platform: 'web', round: 1, attempts: 0, revision: 'r'.repeat(64), requiredChecks: checks, qualityChecks: [], order: poolDraft.tasks.map(t => t.id), tasks: poolDraft.tasks, units: Object.fromEntries(poolDraft.tasks.map(t => [t.id, { state: runPhase === 'complete' ? 'PASS' : 'RUNNING', attempts: [] }])), evidence: [], jobs: {}, events: [], caseExpectations: [],
+      ...(runPhase==='review'?{...reviewSnapshot(),requiredChecks:[...checks,'visual'],events:[
+        {at:'2026-12-13T10:11:00Z',kind:'TESTED',data:{summary:'已完成按钮对比度检查'}}
+      ],caseExpectations:[{id:'contrast',check:'functional',expected:'文字达到验收要求'}],evidence:[
+        {check:'visual',status:'FAIL',candidateSha:'e'.repeat(40),visualDiff:{diffPercent:3.5,
+          images:{aligned:{sha256:'1'.repeat(64),type:'image/png'},actual:{sha256:'2'.repeat(64),type:'image/png'}}}},
+        {check:'functional',status:'PASS',candidateSha:'a'.repeat(40)},
+        {check:'review',status:'PASS',candidateSha:'e'.repeat(40)}
+      ]}:{}),
       ...(runPhase==='awaiting_acceptance'?{candidateSha:'e'.repeat(40),acceptance:{previewAvailable:true,acceptanceKey:'k'.repeat(64),actions:['local'],cases:[],behaviors:[]}}:{}) }),
     list_drafts: () => ({ drafts: [{ id: 'draft-active', title: poolDraft.title, version: draftVersion, briefId: 'brief-active', project: poolDraft.project, platform: poolDraft.platform, baseSha: poolDraft.baseSha, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }] }),
     get_draft: () => ({ draftId: 'draft-active', draftVersion, draft: poolDraft, createdAt: '2026-12-13T10:00:00.000Z', updatedAt: '2026-12-13T10:00:00.000Z' }),
@@ -140,6 +155,73 @@ test('unified workbench embeds panel cleanly, hides duplicate nav/brand and acti
   await page.getByTestId('home.focusRun').waitFor();
   await page.click('#planNav');
   await page.getByTestId('workspace.plan').waitFor();
+  // Opening the factory must neither duplicate the active draft nor change the workflow.
+  await page.getByTestId('factory.open').click({timeout:3000});
+  await page.getByTestId('factory.all').click();
+  const factory = page.getByTestId('factory.panel');
+  await factory.locator('[data-lane="build"] [data-card]').waitFor();
+  for (const [theme, color] of [['dark','rgb(13, 14, 15)'],['light','rgb(220, 226, 233)']]) {
+    await factory.getByTestId('factory.theme.'+theme).click();
+    assert.equal(await factory.evaluate(el=>getComputedStyle(el).backgroundColor),color);
+    assert.equal(await page.locator('#themePicker :checked').inputValue(),'auto');
+    assert.equal(await page.evaluate(()=>localStorage.getItem('devbaton.factory.theme')),theme);
+  }
+  await factory.getByTestId('factory.theme.auto').click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('devbaton.factory.theme')),'auto');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('devbaton.theme')),null);
+  const tracking=factory.getByTestId('factory.tracking');
+  await tracking.waitFor({timeout:3000});
+  assert.equal(await tracking.getAttribute('data-id'),activeRunId);
+  assert.equal(await factory.evaluate(node=>node.clientWidth),1280);
+  assert.equal(await factory.locator('.ff-lane:visible').count(),2);
+  await factory.getByTestId('factory.layout').click();
+  assert.equal(await factory.locator('.ff-lanes').evaluate(node=>getComputedStyle(node).gridTemplateColumns.split(' ').length),5);
+  assert.equal(await factory.locator('[data-card]').count(),2);
+  assert.equal(await factory.locator('[data-card^="run-"]').count(),1);
+  await factory.locator('[data-card="tickets-T-1234567890"]').waitFor();
+  runPhase = 'review';
+  await factory.locator('[data-lane="verify"] [data-card]').waitFor({timeout:8000});
+  await factory.getByText('visual · FAIL · Δ 3.5%').waitFor({timeout:3000});
+  assert.equal(await tracking.getAttribute('data-lane'),'verify');
+  await tracking.getByText('已完成按钮对比度检查',{exact:false}).waitFor({timeout:3000});
+  assert.match(await tracking.innerText(),/文字达到验收要求/);
+  // Neither another candidate's test nor a review with no fresh agent can prove acceptance.
+  const monitors=await factory.locator('.ff-screens').innerText();
+  assert.doesNotMatch(monitors,/PASS/);
+  assert.match(monitors,/TDD 前后对照未核验/);
+  assert.deepEqual(factoryReads,[]);
+  await tracking.getByRole('button',{name:/查看截图/}).click();
+  await tracking.locator('img').nth(1).waitFor({timeout:5000});
+  await tracking.locator('img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+  assert.deepEqual(factoryReads.sort(),['1','2'].map(c=>[activeRunId,c.repeat(64),0]));
+  runPhase = 'develop';
+  await factory.getByTestId('factory.demo').click();
+  await factory.getByTestId('factory.all').click();
+  assert.ok(await factory.locator('[data-card]').count()>5);
+  if (await factory.getAttribute('data-paused')!=='true') await factory.getByTestId('factory.pause').click();
+  const sample=factory.locator('[data-lane="attention"] [data-card]').first();
+  const sampleId=await sample.getAttribute('data-card');
+  await sample.click();
+  assert.equal(await tracking.locator('img').count(),0);
+  assert.equal(await tracking.getAttribute('data-id'),sampleId);
+  assert.ok((await tracking.innerText()).includes(await sample.locator('strong').innerText()));
+  await factory.getByRole('button',{name:'模拟批量确认'}).click();
+  assert.equal(await factory.locator('[data-lane="attention"] [data-card]').count(),0);
+  assert.equal(await tracking.getAttribute('data-id'),sampleId);
+  assert.equal(await tracking.getAttribute('data-lane'),'end');
+  assert.match(await tracking.innerText(),/模拟完成/);
+  await page.setViewportSize({width:390,height:844});
+  assert.ok(await factory.evaluate(panel=>panel.scrollWidth<=panel.clientWidth));
+  assert.ok(await factory.getByTestId('factory.pause').evaluate(button=>button.getBoundingClientRect().right<=innerWidth));
+  assert.ok(await tracking.evaluate(el=>el.getBoundingClientRect().right<=innerWidth));
+  await page.setViewportSize({width:1280,height:820});
+  await factory.getByTestId('factory.demo').click();
+  await factory.getByTestId('factory.new').click();
+  await factory.locator('form input').fill('验证工厂草稿交接');
+  await factory.getByRole('button',{name:'预览',exact:true}).click();
+  await factory.getByRole('button',{name:'继续编辑'}).click();
+  assert.equal(await page.locator('#planContent textarea').first().inputValue(),'验证工厂草稿交接');
+  assert.deepEqual(decisions,[]);
   await page.locator('#planContent .wb-list-item[data-id="draft-active"]').click();
   await page.getByTestId('pool.viewRun').waitFor();
   assert.equal(await page.getByTestId('pool.state').innerText(), '开发中');
@@ -428,4 +510,55 @@ test('list_drafts backfills createdAt/updatedAt for legacy drafts from runs/even
   assert.equal(noRun.updatedAt, undefined);
   assert.equal(modern.createdAt, legacyTimestamp);
   assert.equal(modern.updatedAt, legacyTimestamp);
+});
+
+test('factory shortcut opens without a binding and switches between local projects without writes', {timeout:50000}, async t=>{
+  const projects=['north','south'].map(id=>({id,label:id,profile:'inbox',online:true}));
+  const calls=[];
+  const desk=bridge({
+    list:async()=>projects,
+    resolve:async id=>({id,info:{profile:'inbox',workspaceKey:id},call:async action=>{
+      calls.push(action);
+      if(action==='inbox_list')return {items:[]};
+      if(action==='list_briefs')return {briefs:[]};
+      throw Error(action);
+    }}),
+    tasks:{call:({id},args)=>{
+      calls.push(args.action);
+      const task={taskId:'T-'+id,title:id+' 局部更新',status:'verify',version:1};
+      if(args.action==='get')return {...task,expected:id+' 保留选择',note:'刷新列表',designs:[],history:[]};
+      return {items:[task],total:1};
+    }}
+  },0);
+  await once(desk,'listening');
+  t.after(()=>{desk.closeAllConnections();desk.close();});
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:1280,height:820},reducedMotion:'reduce',colorScheme:'light'});
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
+  page.setDefaultTimeout(9000);
+  const base='http://127.0.0.1:'+desk.address().port;
+  await page.goto(base+'/?view=factory');
+  const panel=page.getByTestId('factory.panel');
+  await panel.waitFor();
+  assert.equal(await panel.getAttribute('data-appearance'),'dark');
+  assert.match(await panel.innerText(),/模拟数据/);
+  const picker=panel.getByTestId('factory.projects.trigger');
+  for(const id of ['north','south']){
+    await picker.click();
+    await page.getByRole('option',{name:id,exact:true}).click();
+    const monitors=panel.getByTestId('factory.tracking');
+    await monitors.getByText(id+' 保留选择').waitFor();
+    assert.equal(await monitors.getAttribute('data-id'),'T-'+id);
+    assert.equal(await panel.locator('[data-card]').count(),1);
+    assert.equal(new URL(page.url()).searchParams.get('projectId'),id);
+    assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+  }
+  await panel.getByTestId('factory.close').click();
+  await panel.waitFor({state:'hidden'});
+  await page.getByTestId('home.factory').click();
+  await panel.getByText('south 保留选择').waitFor();
+  assert.deepEqual(errors,[]);
+  assert.ok(calls.every(s=>['get','list','list_briefs','inbox_list'].includes(s)),JSON.stringify(calls));
 });

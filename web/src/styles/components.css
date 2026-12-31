@@ -58,6 +58,11 @@
 }
 
 /* Desktop Viewport Lock: eliminate outer whole-page vertical scrolling & align column heights */
+.db-merge-checks {
+  display:flex; align-items:center; gap:8px; flex-wrap:wrap; flex:none;
+  font-size:13px; padding:0 2px;
+}
+.db-merge-checks .wb-sub { flex:1 1 200px; overflow-wrap:anywhere; }
 .db-page-fill {
   display: flex;
   flex-direction: column;
@@ -1301,3 +1306,82 @@ dialog.db-replay[open] {
 .db-access fieldset label {display:flex;align-items:center;gap:8px}
 .db-access input[type=checkbox] {width:15px;height:15px;margin:0;accent-color:var(--ink)}
 .db-proposal {background:var(--db-blue-bg);border-color:var(--db-blue-border);justify-items:start;white-space:normal}
+
+/* Project settings share a single overlay and keep the factory mounted. */
+.ss-overlay{
+  position:fixed;inset:0;z-index:100;display:grid;place-items:center;
+  background:rgba(6,12,22,.42);backdrop-filter:blur(7px);
+  --paper:light-dark(#fff,#1c1e22);--line:light-dark(#e1e6ee,#34363c);
+  --ink:light-dark(#172134,#f0f2f5);--subtle:light-dark(#58657b,#afb4bf);
+  --secondary:light-dark(#f5f7fb,#16181b);--highlight:light-dark(#e7eefd,#303134);
+  --db-focus-accent:light-dark(#325cd1,#f6cd7d);--db-focus-on:light-dark(white,#211d16);
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:var(--ink)
+}
+body:has(.ss-overlay)>.db-modal-backdrop{z-index:110}
+.ss-panel,.ss-panel *{box-sizing:border-box}
+.ss-panel{display:grid;grid-template-columns:202px minmax(0,1fr);width:min(856px,calc(100vw - 36px));height:min(582px,calc(100dvh - 36px));overflow:hidden;
+  background:var(--paper);border:1px solid var(--line);border-radius:20px;box-shadow:0 24px 90px #070b1640;outline:none}
+.ss-panel aside{background:var(--secondary);padding:28px 14px;border-right:1px solid var(--line)}
+.ss-title{font-size:18px;font-weight:650;padding:0 12px}
+.ss-project{display:block;padding:2px 12px 21px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--subtle);font-size:13px}
+.ss-panel nav{display:grid;gap:5px}
+.ss-panel button:not(.studio-switch),.ss-panel input{
+  appearance:none;color:var(--ink);background:var(--paper);font:inherit;line-height:1.35;min-height:36px;
+  border:1px solid var(--line);padding:7px 13px;border-radius:9px;white-space:nowrap;box-shadow:none
+}
+.ss-panel button{cursor:pointer}
+.ss-panel button:not(.studio-switch):hover:enabled{background:var(--secondary);border-color:var(--subtle)}
+.ss-panel button:disabled{opacity:.48;cursor:default}
+.ss-panel button:focus-visible,.ss-panel input:focus{outline:2px solid var(--db-focus-accent);outline-offset:2px}
+.ss-panel nav button:not(.studio-switch){display:flex;gap:11px;align-items:center;text-align:left;padding:11px 12px;border:0;background:none}
+.ss-panel nav button:not(.studio-switch):is([aria-current],:hover:enabled){background:var(--highlight)}
+.ss-panel nav button[aria-current]{font-weight:600!important}
+.ss-panel nav button[aria-current] svg{color:var(--db-focus-accent)}
+.ss-body{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ss-body header,.ss-body footer,.ss-line,.ss-hint{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.ss-body header,.ss-body footer{padding:0 30px;flex:none;margin:0}
+.ss-body header{min-height:72px}
+.ss-body h2{font-size:20px;letter-spacing:-.02em;line-height:1.35;margin:0;font-weight:640}
+.ss-body header button:not(.studio-switch){border:none;background:none;font-size:24px;padding:0;width:36px;color:var(--subtle)}
+.ss-body footer{border-top:1px solid var(--line);min-height:70px;justify-content:flex-end}
+.ss-body footer>span:first-child{margin-right:auto}
+.ss-body footer span,.ss-body small,.ss-fields label,.ss-hint,.ss-body p{color:var(--subtle);font-size:13px}
+.ss-body p{margin:5px 0 0;line-height:1.55}
+.ss-body button.ss-primary:not(.studio-switch):is(:enabled,:disabled){color:var(--db-focus-on);background:var(--db-focus-accent);border-color:transparent;font-weight:600}
+.ss-body button.ss-primary:enabled:hover{filter:brightness(1.08)}
+.ss-content{display:flex;flex-direction:column;gap:24px;padding:12px 30px 26px;overflow:auto;min-height:0;flex:1;scrollbar-width:thin;overscroll-behavior:contain}
+.ss-content strong{font-size:15px;font-weight:610;overflow-wrap:anywhere}
+.ss-line .studio-picker{min-width:124px}
+.ss-divider{border-top:1px solid var(--line);padding-top:19px}
+.ss-box{border:1px solid var(--line);border-radius:13px;padding:0 18px}
+.ss-box .ss-line{min-height:52px;padding:9px 0}
+.ss-box .ss-line+.ss-line{border-top:1px solid var(--line)}
+.ss-box .ss-line strong{font-size:14px}
+.ss-error{font-size:13px;color:light-dark(#a32727,#ffab9e);overflow-wrap:anywhere}
+.ss-fields{display:grid;grid-template-columns:minmax(152px,.87fr) minmax(166px,1.13fr);gap:12px 18px;margin:13px 0}
+.ss-fields label,.ss-fields>div{display:grid;gap:5px;min-width:0;align-content:start}
+.ss-fields input{width:100%;min-width:0;height:37px;font-size:14px}
+.ss-native{margin-top:11px;gap:9px}
+.ss-native .studio-picker{width:155px}
+.ss-native span[role=status]{margin-right:auto;color:var(--subtle);font-size:13px}
+.ss-themes{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:-10px 0 3px}
+.ss-panel .ss-themes button:not(.studio-switch){display:grid;gap:9px;padding:5px 5px 9px;border-radius:13px;font-size:13px}
+.ss-panel .ss-themes button:not(.studio-switch)[aria-selected=true]{border-color:var(--db-focus-accent);box-shadow:0 0 0 1px var(--db-focus-accent);color:var(--db-focus-accent);font-weight:600}
+.ss-sample{display:grid;place-items:center;border-radius:8px;overflow:hidden}
+.ss-sample svg{width:100%}
+.ss-sample.dark{background:#252a31;color:#f8cb74}
+.ss-sample.light{background:#edf2fb;color:#486cd3}
+.ss-sample.auto{background:linear-gradient(119deg,#edf2fb 49%,#252a31 49.5%);color:#8496ba}
+.ss-hint{justify-content:flex-start;padding:15px;border-radius:12px;background:var(--secondary);gap:7px;margin-top:auto}
+.ss-hint kbd{padding:1px 7px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:5px;font:12px/1.5 ui-monospace,monospace}
+.ss-hint kbd:not(:first-child){margin-left:14px}
+@media(max-width:810px){
+  .ss-panel{grid-template-columns:164px minmax(0,1fr)}
+  .ss-panel aside{padding-inline:7px}
+  .ss-panel .ss-body header,.ss-body footer,.ss-content{padding-inline:18px}
+  .ss-native,.ss-hint{flex-wrap:wrap}
+}
+@media(prefers-reduced-motion:no-preference){
+  .ss-panel{animation:ss-open .2s cubic-bezier(.2,.7,.25,1)}
+  @keyframes ss-open{from{opacity:0;transform:translateY(7px) scale(.985)}}
+}
