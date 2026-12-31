@@ -3,12 +3,10 @@ import type { ArtifactRef, VisualDiffPayload } from '../types';
 import { bi } from '../lib/i18n';
 import { DetailModal } from './DetailModal';
 
-type ImageName = 'actual' | 'truth' | 'aligned' | 'diff' | 'original';
 type ReadArtifact = (ref: ArtifactRef, offset: number) => Promise<{
   base64: string; nextOffset: number | null; offset?: number; size?: number;
 }>;
 interface Comparison extends VisualDiffPayload {
-  images?: Partial<Record<ImageName, ArtifactRef>>;
   algorithm?: string;
   status?: string;
   summary?: string;
@@ -32,7 +30,7 @@ export interface VisualDiffCardProps {
 
 // Fetch only the images currently being inspected. Never put long data URLs
 // into run JSON or hold on to decoded images when closing the evidence panel.
-function useAsset(ref: ArtifactRef | undefined, read?: ReadArtifact, json = false) {
+export function useAsset(ref: ArtifactRef | undefined, read?: ReadArtifact, json = false) {
   const reader = useRef(read);
   reader.current = read;
   const [result, setResult] = useState<{ key: string; src?: string; text?: string; error?: boolean }>();

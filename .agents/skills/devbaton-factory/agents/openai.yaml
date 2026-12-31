@@ -1,0 +1,5 @@
+interface:
+  display_name: "DevBaton · 软件工厂 / Software factory"
+  short_description: "$devbaton-factory · 打开任务看板、查看阻塞与验收证据"
+  brand_color: "#D46024"
+  default_prompt: "Use $devbaton-factory to open the software factory in this chat and show the tasks that need my attention."

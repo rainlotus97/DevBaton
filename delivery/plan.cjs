@@ -286,14 +286,15 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   if(development)risks.enforce(testCoverage);
   const sourceCards=development ? await require('./source-context.cjs').prepare(config.repo,draft) : undefined;
   const settings = settingsFor(config);
+  const mergeVerification = profile === 'delivery' && (config.release?.autoMerge ?? config.github?.autoMerge) === true;
   const planHash = revisionFor([compiled.revision, candidateSha, settings, endpoints, contracts,
-    visualBaselines, autoDraftPR, ...(sourceCards?[sourceCards]:[]), ...(modelRoles ? [modelRoles] : [])]);
+    visualBaselines, autoDraftPR, ...(mergeVerification ? ['merge-checks/v1'] : []), ...(sourceCards?[sourceCards]:[]), ...(modelRoles ? [modelRoles] : [])]);
   const coverage = draft.behaviors.map(behavior => ({
     behavior: behavior.id, tasks: draft.tasks.filter(task => task.behaviors.includes(behavior.id)).map(task => task.id),
     cases: draft.cases.filter(test => behavior.cases.includes(test.id)).map(({ id, check, owner }) => ({ id, check, owner }))
   }));
   const dispatch = require('./dispatch-info.cjs').dispatchInfo(config, development ? draft.tasks : [], checks);
-  return { ...compiled, ...info, dispatch, sourceCards, testCoverage, ...(modelRoles && {modelRoles}), planHash, settings, endpoints, contracts, visualBaselines, coverage, autoDraftPR, excluded };
+  return { ...compiled, ...info, ...(mergeVerification && {mergeVerification}), dispatch, sourceCards, testCoverage, ...(modelRoles && {modelRoles}), planHash, settings, endpoints, contracts, visualBaselines, coverage, autoDraftPR, excluded };
 }
 
 module.exports = { validateAgent, validateArkUI, deviceWarning, plan, projectInfo, settingsFor, validateWeb, visualPins };

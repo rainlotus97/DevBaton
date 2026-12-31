@@ -12,6 +12,7 @@ import { IconSparkle, IconUpload } from '../components/Icons';
 
 interface BriefStudioProps {
   project: Project;
+  initialNote?: string;
   briefId: string;
   info: ProjectInfo | null;
   deps: WorkbenchViewDeps;
@@ -30,7 +31,7 @@ function encodeFile(file: File): Promise<{ name: string; base64: string }> {
   });
 }
 
-export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info, deps, onReload }) => {
+export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info, deps, onReload, initialNote }) => {
   const inbox = project.profile === 'inbox';
   const [checkedProposal,checkProposal]=useState('');
   const [selected,setSelected]=useState<Record<string,string>>({});
@@ -51,7 +52,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     },150);
     return ()=>{live=false;clearTimeout(timer);};
   },[project.id,briefId,query,offset]);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(initialNote || '');
   const [uploaded, setUploaded] = useState<File[]>([]);
   const [dragover, setDragover] = useState(false);
   const [status, setStatus] = useState('');
@@ -100,7 +101,7 @@ export const BriefStudio: React.FC<BriefStudioProps> = ({ project, briefId, info
     if (!briefId) {
       setLoading(false);
       setBrief(null);
-      setNote('');
+      setNote(initialNote || '');
       setUploaded([]);
       setStatus('');
       return;

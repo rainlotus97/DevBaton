@@ -51,7 +51,7 @@ function route(){
     if(Object.hasOwn(legacy,location.hash))return legacy[location.hash];
   }
   if(['tests','testui'].includes(url.get('view')))return 'tests';
-  if(url.get('view')==='plan')return 'plan';
+  if(['plan','factory'].includes(url.get('view')))return 'plan';
   if(url.get('view')==='archive')return 'archive';
   if(url.get('view')==='assets'||(!url.has('mode')&&url.has('projectId')&&url.has('collection')&&!url.has('view')))return 'assets';
   return url.has('mode')||['tasks','delivery'].includes(url.get('view'))?'':'home';
@@ -74,14 +74,14 @@ function forget(id){
 }
 function go(screen,id=recentProject,record=true){
   if(busy||!standalone)return;
-  view=['home','plan','tests','assets','archive'].includes(screen)?screen:'';
+  view=screen==='factory'?'plan':['home','plan','tests','assets','archive'].includes(screen)?screen:'';
   mode=validMode(screen);
   projects=allProjects.filter(p=>!p.example||p.id===id);
   if(!projects.some(p=>p.id===id))id='';
   fillProjects();
   if(record){
     const url=new URL('/',location.origin);
-    if(view&&view!=='home')url.searchParams.set('view',view);
+    if(view&&view!=='home')url.searchParams.set('view',screen);
     if(mode)url.searchParams.set('mode',mode);
     if(id){
       if(view==='home')url.searchParams.set('view',view);

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/components.css';
 import type { Project, WorkbenchViewDeps } from './types';
+import { FactoryPanel } from './components/FactoryPanel';
 import { HomeView } from './views/HomeView';
 import { PlanView } from './views/PlanView';
 import { TestsView } from './views/TestsView';
@@ -33,6 +34,12 @@ if (typeof window !== 'undefined') {
 function subscribeLang(cb: () => void) {
   listeners.add(cb);
   return () => { listeners.delete(cb); };
+}
+
+export function renderFactoryPreview(container:HTMLElement|null,visible:boolean,projects:Project[],go:WorkbenchViewDeps['go']) {
+  if(!container || (!visible && !roots.has(container)))return;
+  mountView(container,visible?<FactoryPanel projects={projects} choose={id=>go(id?'factory':'home',id)}
+    close={()=>go('home','')}/>:<></>);
 }
 
 export function createHomeView(deps: WorkbenchViewDeps) {

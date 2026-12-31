@@ -15,7 +15,8 @@ const { git } = require('../delivery/git.cjs');
 const { formatCommitSubject } = require('../delivery/release-policy.cjs');
 const { artifacts, revisionFor, evidence, VERSION } = require('../delivery/protocol.cjs');
 const { receipt } = require('./delivery-agent-fixture.cjs');
-const { passingCase } = require('./delivery-trace-fixture.cjs');
+const { testing } = require('../delivery/testing.cjs');
+const { encodePng } = require('../packages/verifier/png-diff.js');
 
 test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-pr-e2e-'));
@@ -31,7 +32,24 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   await git(root, ['clone', remoteDir, repoDir]);
   fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
   fs.writeFileSync(path.join(repoDir, 'src/app.js'), 'export const v = 1;\n');
-  await git(repoDir, ['add', 'src/app.js']);
+  fs.writeFileSync(path.join(repoDir, 's.cjs'), `
+    const old = require('node:fs').readFileSync('src/app.js','utf8').includes('v = 1');
+    require('node:http').createServer((req,res) => {
+      res.setHeader('Content-Type', 'text/html');
+      res.end('<div data-testid="ok">' + (old ? 'old' : 'fixed') + '</div>');
+    }).listen(Number(process.argv[2]),'127.0.0.1');`);
+  fs.writeFileSync(path.join(repoDir, 'card.html'), `<style>body { margin:0; background:#fff }
+    @media (prefers-color-scheme:dark) {body {background:#191b20}}
+    #ok { width:40px;height:8px; background:#ff803f; position:absolute;left:8px;top:8px }
+    </style><div data-ir-id="card" style="width:120px;height:80px"><div id="ok"></div></div>`);
+  fs.writeFileSync(path.join(repoDir, 'ir.json'), JSON.stringify({ root: { id: 'card', type: 'Box',
+    layout: { boundingBox: { x: 0, y: 0, width: 120, height: 80 } } } }));
+  for (const [name,background] of [['light',[255,255,255,255]],['dark',[25,27,32,255]]]) {
+    const buf = Buffer.alloc(120*80*4, Buffer.from(background));
+    for(let y=8;y<16;y++) buf.fill(Buffer.from([255,128,63,255]),(120*y+8)*4,(120*y+48)*4);
+    fs.writeFileSync(path.join(repoDir, name+'.png'), encodePng(120,80,buf));
+  }
+  await git(repoDir, ['add', '.']);
   await git(repoDir, ['commit', '-m', 'chore(init): seed dev']);
   await git(repoDir, ['push', 'origin', 'HEAD:refs/heads/dev']);
   const baseSha = await git(repoDir, ['rev-parse', 'HEAD']);
@@ -128,8 +146,10 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
     target: 'dev',
     agents: { dev: { provider: 'codex' }, qa: { provider: 'codex' }, review: { provider: 'codex' } },
     defaultAgent: 'dev', qaAgent: 'qa', reviewAgent: 'review',
-    requiredChecks: ['functional', 'qa', 'review'],
-    checks: { functional: { mode: 'web', start: ['node', 's.cjs', '{port}'], origin: 'http://127.0.0.1:49000' } },
+    requiredChecks: ['functional', 'visual', 'night', 'qa', 'review'],
+    checks: { functional: { mode: 'web', start: ['node', 's.cjs', '{port}'], origin: 'http://127.0.0.1:0', stepTimeoutMs: 800 },
+      visual: { mode: 'visual', ir: 'ir.json', truth: 'light.png', html: 'card.html', theme: 'light' },
+      night: { mode: 'visual', ir: 'ir.json', truth: 'dark.png', html: 'card.html', theme: 'dark' } },
     github: {
       provider: 'github',
       repository: 'acme/devbaton',
@@ -164,12 +184,15 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
     platform: 'web',
     title: '修复 PR 自动合并流程',
     baseSha,
-    behaviors: [{ id: 'B01', requirement: '支持 dev 自动合并', flow: '提交并合并', api: { decision: 'none' }, ui: { kind: 'none' }, cases: ['C01'] }],
+    behaviors: [{ id: 'B01', requirement: '支持 dev 自动合并', flow: '提交并合并', api: { decision: 'none' }, ui: { kind: 'none' }, cases: ['C01','V01','V02'] }],
     tasks: [{ id: 'T01', title: '修复分支自动合并逻辑', paths: ['src/app.js'], behaviors: ['B01'] }],
-    cases: [{ id: 'C01', owner: 'T01', check: 'functional', expected: '合并成功', steps: [{ action: 'visible', testId: 'ok' }] }]
+    cases: [{ id: 'C01', owner: 'T01', check: 'functional', expected: '合并成功', steps: [{ action: 'text', testId: 'ok', value: 'fixed' }] },
+      { id: 'V01', owner: 'T01', check: 'visual', expected: '浅色布局保持一致' },
+      { id: 'V02', owner: 'T01', check: 'night', expected: '深色布局保持一致' }]
   };
 
   const store = artifacts(path.join(stateDir, 'artifacts'));
+  const runChecks = testing(config, stateDir, store);
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
 
@@ -199,8 +222,14 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
       return { state: 'FINISHED', result: { status: 'PASS', candidateSha: sha, files: ['src/app.js'], inputSha: baseSha, ...receipt(request.agent, 'developer') } };
     } }],
     ['test', { call: async (tool, { request } = {}) => tool === 'describe_stage'
-      ? { version: VERSION, stage: 'test', platform: 'web', project: 'devbaton-e2e', checks: ['functional', 'qa'], contract: 'test' }
-      : { state: 'FINISHED', result: { status: 'PASS', checks: [evidence(request, 'functional', 'PASS', { cases: draft.cases.map(c => passingCase(c, store)) }), evidence(request, 'qa', 'PASS', receipt(request.qaAgent, 'qa'))] } } }],
+      ? { version: VERSION, stage: 'test', platform: 'web', project: 'devbaton-e2e', checks: ['functional', 'visual', 'night', 'qa'], contract: 'test' }
+      : await (async () => {
+        if (request.operation === 'tdd-red') assert.equal(roundNum, 0);
+        const result = await runChecks({ ...request, includeQA: false },
+          { key: request.jobKey, signal: AbortSignal.timeout(45000) });
+        if (request.includeQA) result.checks.push(evidence(request, 'qa', 'PASS', receipt(request.qaAgent, 'qa')));
+        return { state: 'FINISHED', result };
+      })() }],
     ['review', { call: async (tool, { request } = {}) => tool === 'describe_stage'
       ? { version: VERSION, stage: 'review', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'review' }
       : { state: 'FINISHED', result: { status: 'PASS', check: evidence(request, 'review', 'PASS', receipt(request.agent, 'review')) } } }],
@@ -219,6 +248,7 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   }), /受保护分支 main 禁止自动合并/);
 
   const plan = await runner.tools.validate_draft.call({ draft });
+  assert.equal(plan.mergeVerification, true);
   const run = await runner.tools.approve_and_start.call({
     draftId: 'draft-e2e', version: 1, planHash: plan.planHash, approval: plan.revision
   });
@@ -226,7 +256,11 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   // Drive round 1 through awaiting_acceptance -> publish Draft PR #10
   for (let i = 0; i < 8; i++) await runner.tick();
   const r1 = await runner.tools.run_status.call({ runId: run.id });
-  assert.equal(r1.phase, 'awaiting_acceptance');
+  assert.equal(r1.phase, 'awaiting_acceptance', JSON.stringify([r1.hold, r1.evidence]));
+  assert.deepEqual(r1.mergeChecks.tdd.redIds, ['C01']);
+  assert.equal(r1.mergeChecks.visual.status, 'PASS', JSON.stringify(r1.mergeChecks));
+  assert.deepEqual(r1.mergeChecks.visual.comparisons.map(v=>[v.theme,v.diffPercent]),[['light',0],['dark',0]]);
+  assert.equal(r1.mergeChecks.eligible, true, JSON.stringify(r1.mergeChecks));
   assert.equal(r1.candidateSha, candidate1);
 
   await runner.tools.accept_candidate.call({
@@ -265,6 +299,26 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   assert.equal(afterPub2.pr.number, 11);
   assert.match(afterPub2.pr.branch, /-repair-2$/);
 
+  assert.equal(afterPub2.mergeChecks.round, 2);
+  assert.equal(afterPub2.mergeChecks.candidateSha, candidate2);
+  assert.equal(afterPub2.mergeBase, baseSha);
+  // Stored labels cannot authorize either API. Simulate loss after approval.
+  const args = { runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 11,
+    sha: candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true };
+  for (const [tool, ref] of [
+    ['merge_pr', afterPub2.stageAttempts.find(a => a.stage === 'tdd-red').result.checks[0].cases[0].trace],
+    ['github_merge', afterPub2.evidence.find(e => e.check === 'visual').images.diff]
+  ]) {
+    const file = path.join(stateDir, 'artifacts', ref.sha256);
+    const bytes = fs.readFileSync(file);
+    fs.writeFileSync(file, 'corrupt');
+    const status = await runner.tools.run_status.call({runId:run.id});
+    assert.equal(status.mergeChecks.eligible,false);
+    assert.equal(status.mergeBase,undefined);
+    await assert.rejects(runner.tools[tool].call(args), /视觉差异与 TDD/);
+    assert.equal(mergedCount, 0);
+    fs.writeFileSync(file, bytes);
+  }
   const merge2 = await runner.tools.merge_pr.call({
     runId: run.id, repository: 'acme/devbaton', target: 'dev', number: 11,
     sha: candidate2, baseSha, acceptanceKey: afterPub2.decision.acceptanceKey, confirm: true
@@ -272,4 +326,7 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   assert.equal(merge2.status, 'merged');
   assert.equal(merge2.sha, candidate2);
   assert.equal(mergedCount, 1);
+  const final = await runner.tools.run_status.call({runId:run.id});
+  assert.equal(final.mergeBase, undefined);
+  assert.equal((await runner.tools.list_runs.call({})).runs[0].mergePending,false);
 });

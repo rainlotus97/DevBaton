@@ -318,7 +318,7 @@ export const ReleaseConfigModal: React.FC<ReleaseConfigModalProps> = ({
         </div>
 
         </>}
-        {wantsPR && <small className="wb-sub">{bi('自动提交草稿会在满足条件后发起提审。自动合入还需满足仓库权限、审核与分支保护要求。','Automatic draft submission creates the PR when eligible. Merge still depends on permissions, review and branch protection.')}</small>}
+        {wantsPR && <small className="wb-sub">{bi('创建草稿和合入分别授权。自动合入须通过开发前后同一用例的 TDD 红绿验证、全部视觉差异检查，以及仓库的审核和分支规则。缺少任一证据时禁止合入。','Draft creation and merge require separate approval. Merging requires red and green results on the same approved tests, all visual comparisons and repository checks. Missing evidence blocks the merge.')}</small>}
         {message && <p className="wb-sub" style={{ margin: 0 }}>{message}</p>}
       </div>
     </DetailModal>

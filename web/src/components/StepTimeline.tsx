@@ -4,11 +4,8 @@ import type { ArtifactRef, CheckCaseEvidence } from '../types';
 import { bi } from '../lib/i18n';
 
 type Case = CheckCaseEvidence & {
-  trace?: ArtifactRef;
-  frames?: ArtifactRef[];
   log?: ArtifactRef;
   scriptWarnings?: {message:string;step?:number}[];
-  capture?: { initial?: number; reason?: string };
 };
 type Step = {
   step: number;

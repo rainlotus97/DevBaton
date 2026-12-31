@@ -1,3 +1,4 @@
+const mergeChecks = require('./merge-checks.cjs');
 const manual = require('./manual-acceptance.cjs');
 const { randomUUID } = require('node:crypto');
 const gates = require('./gates.cjs');
@@ -52,6 +53,16 @@ function createRunner(db, config, artifacts, clients = new Map()) {
   function display(run) {
     const ts = runTimestamps(run.id);
     const { baseline, manualPrevious, ...state } = run;
+    const mergeEnabled = run.profile === 'delivery' && (config.release?.autoMerge ?? config.github?.autoMerge) === true;
+    if (run.mergeVerification || mergeEnabled) {
+      const pendingPR = run.phase === 'complete' && run.pr?.number && !['merged','already-merged'].includes(run.mergeResult?.status);
+      // Published evidence can disappear after acceptance. Never offer the
+      // action on the strength of an earlier summary alone.
+      if (pendingPR || !state.mergeChecks || state.mergeChecks.round !== run.round || state.mergeChecks.candidateSha !== run.candidateSha ||
+          state.mergeChecks.revision !== run.revision || state.mergeChecks.baseSha !== baseline.baseSha) {
+        state.mergeChecks = mergeChecks.evaluate(config, run, artifacts);
+      }
+    }
     if (manual.eligible(config,run)) state.canTakeover=true;
     if (run.manual) state.manual={...run.manual,previewAvailable:preview.available};
     state.jobs = Object.fromEntries(Object.entries(state.jobs).map(([key, job]) => [key, {
@@ -71,7 +82,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     } : undefined;
     return { ...state, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}),
       ...(ts.createdAt && { createdAt: ts.createdAt }), ...(ts.updatedAt && { updatedAt: ts.updatedAt }),
-      ...(run.pr && gates.mergeAllowed(run) && (config.github?.autoMerge === true || config.release?.autoMerge === true) && run.settings === settingsFor(config) &&
+      ...(run.pr?.status === 'PASS' && run.phase === 'complete' && !run.paused && mergeEnabled && state.mergeChecks?.eligible &&
+        !require('./release-policy.cjs').isProtectedBranch(run.target,config.release?.protectedBranches ?? config.github?.protectedBranches) &&
+        !['merged','already-merged'].includes(run.mergeResult?.status) && run.pr.candidateSha === run.candidateSha &&
+        gates.mergeAllowed(run) && run.settings === settingsFor(config) &&
       { mergeBase:baseline.baseSha }), ...(gitHandoff && { gitHandoff }), canRetest: canRetest(run), acceptance: run.phase === 'awaiting_acceptance' ? packet(run) : undefined,
       ...(run.hold?.stage==='review'&&run.hold.result?.status==='REVIEW'&&{
         evidenceReview:(( {keys,...state} )=>state)(require('./review-evidence.cjs').proofState(run))}),
@@ -352,6 +366,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(compiled.notApplicable && {notApplicable:compiled.notApplicable}),
       ...(compiled.pool && { pool:compiled.pool }),
       ...(compiled.modelRoles && { modelRoles:compiled.modelRoles,modelModes:require('./model-store.cjs').initialRoles(config).modes }),
+      ...(compiled.mergeVerification && {mergeVerification:true}),
       planHash, settings, policy, ...(config.v3 && {workflowSnapshot: structuredClone(config.v3)}), coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
       componentChecks, phase: preflight ? 'preflight' : candidateSha ? 'test' : 'develop', paused: false, candidateSha,
       qualityChecks, preflightEvidence: [], excluded: compiled.excluded, autoDraftPR: compiled.autoDraftPR,
@@ -513,7 +528,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         id, expected, owner, check, status: rows.find(item => item.id === id)?.status || 'NOT_RUN'
       })),
       checks: run.evidence.map(({ check, status, summary, images, hap, findings }) => ({ check, status, summary, images, hap, findings })),
-      previewAvailable: preview.available, previousFailures: (run.stageAttempts || []).filter(item => item.status !== 'PASS').length
+      previewAvailable: preview.available, previousFailures: (run.stageAttempts || []).filter(item => item.stage!=='tdd-red' && item.status !== 'PASS').length
     };
   }
 
@@ -670,7 +685,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     if (!job.unit) {
       (run.stageAttempts ||= []).push({
         jobId: key, round: run.round, stage: job.request.operation || job.stage, candidateSha: job.request.candidateSha,
-        status: result.status, result
+        status: result.status, result, ...(wasStopped && {stopped:true})
       });
     }
     if (job.unit) {
@@ -713,6 +728,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         unit.inputSha = result.inputSha;
         unit.rebase = false;
       }
+    } else if (job.request.operation === 'tdd-red') {
+      // This is a measurement on the approved base, never a candidate failure
+      // or a reason to dispatch repairs. An invalid red blocks merge only.
+      run.mergeChecks = mergeChecks.evaluate(config, run, artifacts);
     } else if (job.stage === 'test' && run.sessionMode && run.manual?.localOnly) {
       run.evidence = result.checks || [];
       run.manual.gaps = localGaps(run);
@@ -764,6 +783,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       }
     } else if (job.stage === 'test') {
       run.evidence = result.checks || [];
+      if (run.mergeVerification) run.mergeChecks = mergeChecks.evaluate(config, run, artifacts);
       const missing = evidenceGaps(run, run.requiredChecks.filter(check => check !== 'review'));
       if ((result.status==='PASS' || (result.status==='BLOCK' && gates.blocks(run).length)) && !missing.length) {
         run.phase = run.requiredChecks.includes('review') ? 'review' : run.profile==='candidate' ? 'complete' : 'awaiting_acceptance';
@@ -885,10 +905,11 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         }
         // Pin the small step traces before accepting a remote result. Re-read
         // them locally at review, acceptance and publication to detect loss.
-        if (job.stage === 'test' && outcome.state === 'FINISHED' && ['PASS','BLOCK'].includes(outcome.result?.status)) {
+        if (job.stage === 'test' && outcome.state === 'FINISHED' && (['PASS','BLOCK'].includes(outcome.result?.status) ||
+            (job.request.operation === 'tdd-red' && outcome.result?.status === 'FAIL'))) {
           for(const check of outcome.result.checks||[]){
-            if(config.v3&&config.checks?.[check.check]?.mode==='visual'){
-              for(const ref of [check.report,check.snapshot,...Object.values(check.images||{})].filter(Boolean)){
+            if(config.checks?.[check.check]?.mode==='visual'){
+              for(const ref of [check.report,check.snapshot,check.structure,check.baseline?.ir,check.baseline?.truth,...Object.values(check.images||{})].filter(Boolean)){
                 try{await evidenceBytes(artifactRef(ref),[run.endpoints.test]);}catch{/* fail closed in evidenceGaps */}
               }
             }
@@ -942,6 +963,15 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     if (run.paused || run.sessionMode || ['complete', 'awaiting_acceptance'].includes(run.phase)) return;
     if (run.phase === 'develop') {
       if (holdForSchedule(run)) return save(run, 'WAITING_FOR_TASKS', run.waiting);
+      if (run.mergeVerification && run.round === 1 && run.requiredChecks.includes('functional') &&
+          !run.stageAttempts?.some(attempt => attempt.stage === 'tdd-red') &&
+          run.order.every(id => !run.units[id].attempts.length)) {
+        if (Object.keys(run.jobs).length) return;
+        queue(run, 'test', null, { operation: 'tdd-red', candidateSha: run.baseline.baseSha,
+          checks: ['functional'], includeQA: false, cases: run.baseline.cases.filter(c => c.check === 'functional'),
+          mergeVerification: { stage: 'red', planHash: run.planHash, round: run.round } });
+        return save(run, 'TDD_RED_QUEUED', { baseSha: run.baseline.baseSha });
+      }
       for (const key of run.order) {
         const unit = run.units[key];
         const task = run.baseline.tasks.find(item => item.id === key);
@@ -1004,6 +1034,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         commits: run.order.map(key => run.units[key]).filter(unit => unit.commit !== unit.inputSha).map(unit => unit.commit) });
     } else if (run.phase === 'test') {
       queue(run, 'test', null, { checks: expectedChecks(run), includeQA: run.requiredChecks.includes('qa'),
+        ...(run.mergeVerification && { mergeVerification: { stage: 'green', planHash: run.planHash, round: run.round } }),
         qaAgent: run.qaAgent, cases: run.baseline.cases });
     } else if (run.phase === 'review') {
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
@@ -1074,8 +1105,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     const policy = require('./release-policy.cjs').policyFor(config);
     const publishMod = require('./publish.cjs');
     const receipt = policy.provider === 'github'
-      ? await publishMod.mergeGitHub(config, run, args)
-      : await publishMod.mergePullRequest(config, run, args);
+      ? await publishMod.mergeGitHub(config, run, args, undefined, artifacts)
+      : await publishMod.mergePullRequest(config, run, args, undefined, artifacts);
     const latest = load(args.runId);
     requireThat(latest.phase === 'complete' && latest.candidateSha === args.sha &&
       latest.decision?.acceptanceKey === args.acceptanceKey, 'Candidate changed');
@@ -1340,6 +1371,10 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         const tokenTotal = summarizeTokens(promptHistory(run)).total;
         return { id: run.id, ...(run.manual?.localOnly && {localCheckStatus:run.manual.checkStatus}), sessionMode:!!run.sessionMode, title: run.baseline.title, platform: run.platform, phase: run.phase, deliveryStatus: classifyRunStatus(run), ...(waitingForCandidate(run) && {waitingForCandidate:true}), paused: run.paused, ...(run.decision?.manual && {manualAccepted:true}), ...(run.decision?.action === 'closed' && { closed: true }),
           ...(ts?.createdAt && { createdAt: ts.createdAt }), ...(ts?.updatedAt && { updatedAt: ts.updatedAt }),
+          ...(run.mergeVerification && run.pr?.number && {pr:{number:run.pr.number}, mergeResult:run.mergeResult,
+            mergePending:!['merged','already-merged'].includes(run.mergeResult?.status),
+            dualPassed:run.mergeChecks?.eligible === true && run.mergeChecks?.candidateSha===run.candidateSha && run.mergeChecks?.round===run.round}),
+          ...(Object.values(run.jobs).some(j=>j.request?.operation==='tdd-red') && {testingBase:true}),
           modelCalls:tokenTotal.attempts,
           ...(tokenTotal.hasUsage && { tokens: { input: tokenTotal.input, output: tokenTotal.output, cacheRead: tokenTotal.cacheRead, total: tokenTotal.total } }),
           candidateSha: run.candidateSha, candidateRef: run.candidateRef, draftId: run.draftId, round: run.round,

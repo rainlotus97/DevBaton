@@ -162,7 +162,8 @@ console.log(JSON.stringify({session_id:'dev-settings',result:'changed'}));`);
       evidence(request,'functional','PASS',{cases:request.cases.map(row=>passingCase(row,store,'/'))}),
       evidence(request,'qa','PASS',receipt('qa','qa'))]}};
     const failed = ++reviews===1;
-    const findings = failed ? [{severity:'blocking',path:'delivery-options.json',summary:'Repair the candidate'}] : [];
+    const findings = failed ? [{severity:'blocking',path:'delivery-options.json',summary:'Repair the candidate'}]
+      : [{severity:'note',path:'delivery-options.json',summary:'The second candidate includes the requested repair.'}];
     return {state:'FINISHED',result:{status:failed?'FAIL':'PASS',findings,
       check:evidence(request,'review',failed?'FAIL':'PASS',{...receipt('reviewer','review'),findings})}};
   }});
@@ -195,6 +196,7 @@ console.log(JSON.stringify({session_id:'dev-settings',result:'changed'}));`);
   assert.equal(calls.filter(x=>x==='test').length,2);
   assert.equal(state.evidence.find(x=>x.check==='qa').status,'PASS');
   assert.equal(state.evidence.find(x=>x.check==='review').status,'PASS');
+  assert.equal(state.evidence.find(x=>x.check==='review').findings[0].severity,'note');
   assert.equal(state.decision,undefined);
   assert.ok(!calls.includes('publish'));
 });

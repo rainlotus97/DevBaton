@@ -120,11 +120,16 @@ function validBlackboxEvidence(test, row, platform) {
 
 // Compare the actual sequence, including intermediate assertions, without
 // exposing values entered into controls or URLs with query strings.
-function checkedTrace(test, row, platform, artifacts, candidateSha) {
-  requireThat(validBlackboxEvidence(test, row, platform), '缺少用例断言');
+function checkedTrace(test, row, platform, artifacts, candidateSha, red = false) {
+  if (red) {
+    requireThat(row.id === test.id && row.status === 'FAIL' && row.category === 'ASSERTION' && !row.timeout &&
+      row.capture?.status === 'captured' && Number.isInteger(row.step) && row.step > 0 && row.step <= test.steps.length &&
+      row.steps === row.step - 1 && artifactRef(row.trace).type === (platform === 'web' ? 'web/steps' : 'uitest/steps'),
+      '基线没有可复核的失败断言');
+  } else requireThat(validBlackboxEvidence(test, row, platform), '缺少用例断言');
   test = normalized(test);
   const rows = JSON.parse(artifacts.get(row.trace));
-  requireThat(Array.isArray(rows) && rows.length === test.steps.length, '步骤记录不完整');
+  requireThat(Array.isArray(rows) && rows.length === (red ? row.step : test.steps.length), '步骤记录不完整');
   const snapshots = new Set();
   if (row.capture) {
     requireThat(!candidateSha || row.capture.candidateSha === candidateSha, '步骤证据版本不匹配');
@@ -136,9 +141,10 @@ function checkedTrace(test, row, platform, artifacts, candidateSha) {
       (platform === 'arkui' && row.capture.status === 'unavailable' && row.capture.reason &&
        row.capture.code === 'SCREENSHOT_UNAVAILABLE'), '截图证据无效');
   }
-  for (const [index, step] of test.steps.entries()) {
+  for (const [index, step] of test.steps.slice(0, rows.length).entries()) {
     const result = rows[index];
-    requireThat(result.step === index + 1 && result.status === 'PASS' && result.testId === step.testId &&
+    const failure = red && index === rows.length - 1;
+    requireThat(result.step === index + 1 && result.status === (failure ? 'FAIL' : 'PASS') && result.testId === step.testId &&
       result.client === step.client && result.action === step.action && result.expected === brief(expected(step)), '步骤与用例不一致');
     if (row.capture) {
       requireThat(Number.isFinite(result.durationMs) && result.durationMs >= 0 && result.at, '步骤时间无效');
@@ -157,6 +163,15 @@ function checkedTrace(test, row, platform, artifacts, candidateSha) {
       }
       if (row.capture.status === 'captured' && (controls.includes(step.action) || index === rows.length - 1))
         requireThat(result.frame != null, '关键步骤缺少截图');
+    }
+    if (failure) {
+      const mismatch = controls.includes(step.action) && step.action !== 'visible';
+      const response = step.action === 'response' && /^HTTP [2-4]\d{2}(?: · .*)?$/.test(result.observed) &&
+        result.observed !== 'HTTP ' + step.status && !/非 JSON 响应|缺少响应字段/.test(result.observed);
+      requireThat((mismatch || response) && result.observed != null && result.observed !== '[已隐藏]' &&
+        result.expected !== result.observed && row.observed === result.observed && row.expected === result.expected &&
+        row.frame === result.frame && row.action === result.action && row.testId === result.testId, '基线未记录实际值差异');
+      continue;
     }
     if (controls.includes(step.action)) {
       requireThat(result.observed === result.expected && (step.action === 'visible' || step.value === result.expected ||

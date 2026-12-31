@@ -12,7 +12,7 @@ test('each DevBaton shortcut has discoverable bilingual metadata and invokes its
   const root=path.join(__dirname,'../.agents/skills');
   assert.ok(!fs.existsSync(path.join(root,'uiforge/SKILL.md')));
   const names=new Set();
-  for(const command of ['','full','task','brief','plan','assets','test','read','help']){
+  for(const command of ['','full','task','brief','plan','factory','assets','test','read','help']){
     const name=['devbaton',command].filter(Boolean).join('-');
     const read=file=>fs.readFileSync(path.join(root,name,file),'utf8');
     const frontmatter=parse(read('SKILL.md').split(/^---\s*$/m)[1]);
@@ -96,7 +96,7 @@ test('focused commands preserve the private handoff and filter values independen
   await assert.rejects(open('read','--selection','invalid'));
   await assert.rejects(open('panel','--selection',history.hash.split('=')[1]));
   const before=calls.length;
-  for(const [command,view] of Object.entries({test:'tests',plan:'plan',assets:'assets',full:'home',testui:'testui'})){
+  for(const [command,view] of Object.entries({test:'tests',plan:'plan',factory:'factory',assets:'assets',full:'home',testui:'testui'})){
     assert.equal((await open('-'+command)).url,base+'/?view='+view+'&projectId=notes');
   }
   assert.equal(calls.length,before);

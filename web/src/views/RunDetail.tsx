@@ -10,6 +10,7 @@ import type {
   WorkbenchViewDeps
 } from '../types';
 import { bi, fmtTokens, formatDate, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
+import { currentChecks, mergeState, verdict } from '../lib/mergeChecks';
 import { CandidatePreview } from '../components/CandidatePreview';
 import { AgentSessionSummary } from '../components/AgentSessionSummary';
 import { FileChips } from '../components/CardPrimitives';
@@ -18,7 +19,7 @@ import { TestEvidence,readAttachment } from '../components/TestEvidence';
 import { verifiedEvidence } from '../components/StageDetails';
 import { buildPipelineStages, PipelineGraph } from '../components/PipelineGraph';
 
-type Decision = 'archive' | 'publish' | 'close' | 'retest';
+type Decision = 'merge' | 'archive' | 'publish' | 'close' | 'retest';
 
 function RunConfirmation({decision, subject, retestDetail, onCancel, onApprove}:{
   decision:Decision; subject:string; retestDetail:string; onCancel:()=>void; onApprove:()=>void;
@@ -31,6 +32,10 @@ function RunConfirmation({decision, subject, retestDetail, onCancel, onApprove}:
     return ()=>node.close();
   },[]);
   const [title,description,action]={
+    merge:[bi('核对并合并 PR','Verify and merge PR'),
+      bi('仅授权下方 PR 和提交。服务会复核视觉差异、TDD、分支和仓库检查。条件满足时将修改目标分支，本次只尝试一次。',
+        'Authorize one attempt for this PR and commit. The service verifies visual evidence, TDD, branches and repository checks before changing the target branch.'),
+      bi('确认合入','Confirm merge')],
     archive:[bi('验收并归档到本地','Accept and archive locally'),
       bi('本轮运行将结束。提交和验收记录仅保留在本机。','Ends this run and keeps the commit and evidence locally. No remote push.'),
       bi('确认归档','Archive locally')],
@@ -123,7 +128,8 @@ export const RunDetail: React.FC<RunDetailProps> = ({
   const [accMsg, setAccMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const [decision,setDecision]=useState<{action:Decision;key:string}>();
-  const decisionKey=JSON.stringify([project.id,runId,run?.candidateSha,run?.phase,run?.acceptance?.acceptanceKey]);
+  const decisionKey=JSON.stringify([project.id,runId,run?.candidateSha,run?.phase,run?.acceptance?.acceptanceKey,
+    run?.decision?.acceptanceKey,run?.pr?.number,run?.mergeBase,run?.repository,run?.target]);
   useEffect(()=>setDecision(undefined),[decisionKey]);
   const [returnCaseId, setReturnCaseId] = useState('');
   const [waivedKey,setWaivedKey]=useState('');
@@ -279,6 +285,10 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     setModalArtifact(null);
   };
 
+  const gate=currentChecks(run);
+  const canMerge=gate?.eligible && gate.tdd.status==='PASS' && gate.visual.status==='PASS' &&
+    !run.simulation && run.mergeBase===gate.baseSha && run.pr?.number && run.decision?.action==='draft_pr' &&
+    run.decision.acceptanceKey && run.candidateSha && run.repository && run.target;
   const acc = run.acceptance;
   const deliveryLabel=acc?.prMode==='push'?'推送候选分支':acc?.prMode==='local_branch'?'创建本地分支':acc?.prMode==='ready_pr'?'推送并发起正式提审':'推送并创建草稿 PR';
   const needsWaiver=!!acc?.blocks?.length;
@@ -301,6 +311,18 @@ export const RunDetail: React.FC<RunDetailProps> = ({
     const {action}=decision;
     setDecision(undefined);
     if(action==='close')return handleCloseRun();
+    if(action==='merge') {
+      if(!canMerge || !run?.pr || !run.decision)return;
+      setBusy(true);
+      setCtrlMsg('');
+      try {
+        await deps.wf.invoke(project.id,'merge_pr',{ runId:run.id, repository:run.repository, target:run.target,
+          number:run.pr.number, sha:run.candidateSha, baseSha:run.mergeBase, acceptanceKey:run.decision.acceptanceKey, confirm:true });
+        setReloadNonce(n=>n+1);
+      } catch(e) { setCtrlMsg(String(e)); }
+      finally { setBusy(false); }
+      return;
+    }
     if(action==='retest'){
       if(!run?.canRetest||!run.candidateSha)return;
       setBusy(true);
@@ -325,6 +347,7 @@ export const RunDetail: React.FC<RunDetailProps> = ({
       <LoadingBar active={loading} />
       {decision?.key===decisionKey&&<RunConfirmation decision={decision.action} retestDetail={retestDetail}
         subject={[run.title||run.id,run.candidateSha?.slice(0,10),
+          decision.action==='merge'&&[run.repository+' #'+run.pr?.number,run.candidateSha,run.target+' @ '+run.mergeBase].join(' → '),
           decision.action==='publish'&&[deliveryLabel,acc?.repository,acc?.target].filter(Boolean).join(' → '),
           (decision.action==='publish'||decision.action==='archive')&&waiveBlocks&&bi('含环境豁免','Includes waiver')].filter(Boolean).join(' · ')}
         onCancel={()=>setDecision(undefined)} onApprove={approve}/>}
@@ -344,6 +367,18 @@ export const RunDetail: React.FC<RunDetailProps> = ({
         onAction={()=>handleSelectStage('release')}
         onSelectStage={handleSelectStage}
       />
+
+      {gate && <div className="db-merge-checks" data-testid="run.mergeChecks">
+        <strong>{mergeState(run)}</strong>
+        {([['TDD',gate.tdd],[bi('视觉差异','Visual diff'),gate.visual]] as const).map(([name,check])=>
+          <span key={name} className={'db-badge '+(check.status==='PASS'?'green':check.status==='FAIL'?'red':'')}>
+            {name} · {verdict(check)}
+          </span>)}
+        <small className="wb-sub">{[gate.tdd.reason || (gate.tdd.redIds?.length && gate.tdd.redIds.join(', ')+' · '+bi('红 → 绿','Red → green')),
+          gate.visual.reason || gate.visual.comparisons?.map(v=>v.check+' Δ '+v.diffPercent+'% / '+v.maxDiffPercent+'%').join(' · ')].filter(Boolean).join(' · ')}</small>
+        {canMerge && <button disabled={busy} data-testid="run.merge" onClick={()=>ask('merge')}>
+          {bi('核对并合并','Verify and merge')} PR #{run.pr!.number}</button>}
+      </div>}
 
       <section className="wb-card db-pane-card">
         <div className="wb-card-head" style={{ flex: 'none' }}>

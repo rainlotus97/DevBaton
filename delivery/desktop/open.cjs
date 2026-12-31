@@ -16,6 +16,7 @@ const help = `DevBaton · Delivery workspace / 软件交付工作台
   workflow    Project delivery / 项目交付    status     Progress / 交付状态
   test        Test center / 测试中心         testui     Export UI tests / 导出 UI 测试
   review      Review / 评审                  pr         Pull requests / 合并请求
+  factory     Software factory / 软件工厂
   settings    Folder bindings / 目录绑定     plan       Task planning / 任务编排
   help        Command guide / 命令面板       read       Read handoff as JSON / 读取交接
 
@@ -30,7 +31,7 @@ const help = `DevBaton · Delivery workspace / 软件交付工作台
 // Keep older task links usable without adding extra entry paths to the menu.
 const modes=['task','brief','ui','bug','tech'];
 const tabs=['review','pr','status'];
-const views=['assets','help','testui','test','plan'];
+const views=['assets','help','testui','test','plan','factory'];
 const commands=new Set([...modes,...tabs,...views,'panel','workflow','tasks','settings','demo','full','read']);
 
 // Resolve a prefixed command only in command position. Leave option values,
@@ -72,7 +73,7 @@ async function destination(argv,base=origin){
   }
   let url=new URL('/',base);
   if(views.includes(page))url.searchParams.set('view',page==='test'?'tests':page);
-  if(['full','assets','plan','test','testui'].includes(page)){
+  if(['full','assets','plan','test','testui','factory'].includes(page)){
     const {projectId}=await online('open_workspace',{directory,lookupOnly:true},endpoint);
     if(page==='full')url.searchParams.set('view','home');
     if(projectId){
