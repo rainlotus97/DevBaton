@@ -90,6 +90,15 @@ test('C42 light diff blocks automatic release and identifies the responsible tas
   assert.match(result.visual.reason,/浅色差异超限/);
   assert.equal(result.visual.owner,'T01');
   assert.throws(decide,/浅色差异超限/);
+  // Neither a forged pass nor a failing summary with unchanged pixels
+  // can prove that an approved baseline has a real developer regression.
+  assert.notEqual(result.visual.reproduced,true);
+  light.images.actual=light.images.truth;
+  light.status=light.cases[0].status='FAIL';
+  light.metrics.diffPercent=99;
+  resign();
+  assert.notEqual(read().visual.reproduced,true);
+  assert.equal(read().eligible,false);
   assert.equal(hub.writes.length,0);
 });
 

@@ -64,8 +64,11 @@ const digestStore = { put(type, data) {
 function visual(run, attempt, store, name, spec) {
   const row = receipt(run, attempt, name);
   const cases = run.baseline.cases.filter(c => c.check === name);
-  requireThat(row.status === 'PASS' && !row.notApplicable && cases.length <= 1 &&
-    (row.cases || []).length === cases.length && cases.every(c => row.cases[0].id === c.id && row.cases[0].status === 'PASS'),
+  // Recompute a reported failure too. Only an independently reproduced
+  // mismatch against pinned bytes may go straight to the developer.
+  const reportedFailure = !spec.verifier && row.status === 'FAIL' && cases.length === 1;
+  requireThat((row.status === 'PASS' || reportedFailure) && !row.notApplicable && cases.length <= 1 &&
+    (row.cases || []).length === cases.length && cases.every(c => row.cases[0].id === c.id && row.cases[0].status === row.status),
     '视觉检查未全部通过');
   const ir = read(store, row.baseline.ir, 'ir2/document');
   const truthPng = read(store, row.baseline.truth, 'image/png');
@@ -94,13 +97,18 @@ function visual(run, attempt, store, name, spec) {
   }
   const result = runBuiltinVisualGate({ ...spec, truthPng, actualPng, irJson: external ? undefined : JSON.parse(ir),
     snapshot, cases, artifacts: digestStore, outputDir: undefined });
-  requireThat(result.status === 'PASS', '视觉差异超出阈值');
+  if (!reportedFailure) requireThat(result.status === 'PASS', '视觉差异超出阈值');
   if (!external && row.original) {
     read(store, row.original, 'image/png');
     result.images.original = row.original;
   }
   if (!external) requireThat(json(result.visualDiff) === json(row.visualDiff) && json(result.images) === json(row.images) &&
     json(result.structure) === json(row.structure), '视觉差异与实测结果不符');
+  if (reportedFailure) {
+    requireThat(result.status === 'FAIL' && result.metrics.diffPercent > result.metrics.maxDiffPercent,
+      '视觉失败未复现');
+    throw Object.assign(new Error('视觉差异超出阈值'), { reproduced: true });
+  }
   return { check: name, theme, diffPercent: result.metrics.diffPercent,
     maxDiffPercent: result.metrics.maxDiffPercent };
 }
@@ -166,7 +174,7 @@ function evaluate(config, run, store) {
         const exceeded = error.message === '视觉差异超出阈值' ||
           (failed?.status === 'FAIL' && failed.metrics?.diffPercent > failed.metrics?.maxDiffPercent);
         result.visual = { ...fail(theme + (exceeded ? '差异超限' : '视觉差异未通过或证据不完整')),
-          check:name, owner:run.baseline.cases.find(c => c.check === name)?.owner };
+          ...(error.reproduced && { reproduced:true }), check:name, owner:run.baseline.cases.find(c => c.check === name)?.owner };
         break;
       }
     }

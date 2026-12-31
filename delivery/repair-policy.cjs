@@ -42,7 +42,11 @@ function routeFailures(run, stage, result) {
           !/^(未找到|控件不可见|同 ID)/.test(c.observed);
         if (c.timeout && !valueMismatch) return stop('TEST_TIMEOUT','同一用例复测仍超时，已停止重试，请检查测试环境。');
         const spec = run.baseline.cases.find(item => item.id === c.id);
-        const triage = classifyTestFailure({...c,summary:c.summary||check.summary});
+        const verdict=run.mergeChecks;
+        const confirmed=verdict?.visual?.reproduced===true && verdict.visual.status==='FAIL' &&
+          verdict.visual.check===check.check && verdict.visual.owner===spec?.owner &&
+          verdict.candidateSha===run.candidateSha && verdict.round===run.round && verdict.revision===run.revision;
+        const triage = confirmed ? {kind:'app_bug'} : classifyTestFailure({...c,summary:c.summary||check.summary});
         if(!['app_bug','test_script'].includes(triage.kind) && (run.workflowSnapshot || triage.kind!=='unknown'))
           return {...stop('DIAGNOSE_'+triage.kind.toUpperCase(),triage.reason),
             signatures:[revisionFor([check.check,c.id,c.step,c.testId,triage.kind])],ownerRole:'diagnose'};
@@ -50,7 +54,7 @@ function routeFailures(run, stage, result) {
           ...c,
           failureKind: triage.kind,
           ownerRole: triage.kind === 'test_script' ? 'test-dev' : 'developer',
-          summary: c.summary || check.summary
+          summary: confirmed ? verdict.visual.reason : c.summary || check.summary
         };
         if (!spec || (check.check !== 'qa' && spec.check !== check.check) ||
             !add(spec.owner, 'cases', enriched, [check.check, c.id, c.step, c.testId])) return ambiguous();

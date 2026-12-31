@@ -12,7 +12,7 @@ function fixture(t){
  const machine={trial:false,returns:0,env,run,state};
  const setup=()=>createAcceptance({state,repo:state,project:'demo',getRun:async()=>run,
    deployment:async()=>({...env,receipt:revisionFor(env)}),verifyTrial:async()=>machine.trial,
-   rework:async()=>{machine.returns++;return {count:1,round:2,feedback:'已保留'}}});
+   rework:async(action,args)=>{machine.note=args.note;machine.returns++;return {count:1,round:2,feedback:'已保留'}}});
  machine.call=(action,row={},note)=>setup()('accept.'+action,{runId:run.id,taskId:'T02',receipt:row.receipt,version:row.version,note},{actor:'local',canRun:true});
  return machine;
 }
@@ -43,6 +43,9 @@ test('C56/C57/C69 early feedback survives a rebuild but signed experience cannot
  const s=fixture(t),row=await s.call('open');
  const sent=await s.call('return',row,'环境白屏');
  assert.equal(sent.repair.count,1);
+ assert.equal(s.note,'环境白屏');
+ assert.equal(row.trial,false);
+ assert.deepEqual(await s.call('history'),[]);
  await s.call('return',row,'环境白屏');assert.equal(s.returns,1);
  s.env.build='443';s.env.round=s.run.round=2;
  const fresh=await s.call('open');

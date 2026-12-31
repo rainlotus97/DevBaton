@@ -138,7 +138,7 @@ async function environment(t,remote,pulls){
   return {name:'test',origin};
 }
 
-function pipeline(t,fixture,reviewed,ci){
+function pipeline(t,fixture,reviewed,ci,{lightRegression=false}={}){
   const {clients,store,runChecks,runner,draft,repoDir,root}=fixture;
   t.after(()=>runner.close());
   const red=new Set();
@@ -170,7 +170,8 @@ function pipeline(t,fixture,reviewed,ci){
     const updated=repair?before.replace("document.querySelector('#count').textContent = '—';",countFix):
       before.replace("document.querySelector('#selected').textContent = 'A';",selectFix);
     assert.notEqual(before,updated);
-    fs.writeFileSync(file,updated);
+    const problem="if(matchMedia('(prefers-color-scheme: light)').matches)document.querySelector('main').style.background='black';";
+    fs.writeFileSync(file,lightRegression?updated+problem:updated);
     await git(cwd,['commit','-am',draft.tasks[0].title]);
     const candidateSha=await git(cwd,['rev-parse','HEAD']);
     return done({status:'PASS',candidateSha,inputSha:draft.baseSha,files:['src/app.js'],...receipt(request.agent,'developer')});
@@ -186,6 +187,16 @@ function pipeline(t,fixture,reviewed,ci){
     const result=await runChecks({...request,includeQA:false},{key:request.jobKey,signal:AbortSignal.timeout(60000)});
     const cases=result.checks.find(c=>c.check==='functional').cases;
     const baseline=request.operation==='tdd-red';
+    if(lightRegression&&!baseline){
+      const visual=result.checks.find(c=>c.check==='visual');
+      const night=result.checks.find(c=>c.check==='night');
+      assert.equal(result.checks.find(c=>c.check==='functional').status,'PASS');
+      assert.equal(night.status,'PASS');
+      assert.equal(visual.status,'FAIL');
+      assert.ok(visual.metrics.diffPercent>0);
+      assert.equal(result.status,'FAIL');
+      return done(result);
+    }
     assert.equal(result.status,baseline?'FAIL':'PASS',JSON.stringify(result.checks.map(c=>[c.check,c.status,c.summary])));
     const trace=cases.map(row=>checkedTrace(request.cases.find(c=>c.id===row.id),row,'web',store,request.candidateSha,
       baseline&&row.status==='FAIL'));
@@ -226,6 +237,7 @@ function pipeline(t,fixture,reviewed,ci){
       await runner.tick();
       row=await status();
       assert.equal(row.paused,false,JSON.stringify([row.hold,row.jobs,row.mergeChecks]));
+      if(lightRegression&&row.phase==='develop'&&row.units.T01.repairs===1)return row;
       if(row.candidateSha&&!observed){
         observed=true;
         if(onCandidate)await onCandidate(row,status);
@@ -305,14 +317,20 @@ async function desktop(t,browser,service,project){
   const node=key=>page.getByTestId(key);
   const click=key=>node(key).click();
   const value=async(key,text)=>assert.equal(await node(key).textContent(),text);
-  async function open(runId,build){
+  async function open(runId,build,{exit=false,experienced=false}={}){
     await page.goto(origin+'/'+runId);
     await click('pipeline.open');
     await click('deploy.verify');
     await click('accept.open');
     await value('accept.build',build);
     await value('layout.navigationHeight','0');
-    assert.equal(await node('accept.confirm').isDisabled(),true);
+    assert.equal(await node('accept.confirm').isDisabled(),!experienced);
+    await value('trial.state',experienced?'已体验':'待体验');
+    if(exit){
+      await click('accept.exit');
+      await node('accept.exit').waitFor({state:'detached'});
+      return;
+    }
     const frame=node('trial.frame').contentFrame();
     await frame.getByTestId('trial.refresh').waitFor();
     const application=page.frames().find(f=>f.parentFrame()===page.mainFrame());
@@ -322,6 +340,10 @@ async function desktop(t,browser,service,project){
     assert.equal(await frame.getByTestId('results').textContent(),build==='441'?'—':'1');
     await page.waitForFunction(()=>document.querySelector('[data-testid="accept.confirm"]')?.disabled===false);
     await value('trial.state','已体验');
+    await click('accept.evidence');
+    await value('evidence.build',build);
+    await click('accept.trial');
+    assert.equal(await frame.getByTestId('trial.selected').textContent(),'B');
   }
   return {open,value,click,node};
 }
@@ -352,6 +374,16 @@ test('C69 C70 real browser red/green, two local Git merges, trial, repair, stale
   const service=createService(options);
   const a=await deliver();
   assert.equal(a.pr.number,86);
+  const published=await service('pipeline.sync',{runId:a.id});
+  assert.deepEqual(published.red,{caseId:'C01',actual:'A',status:'FAIL'});
+  assert.deepEqual(published.green,{caseId:'C01',actual:'B',status:'PASS'});
+  assert.equal(published.checks.tdd.status,'PASS');
+  t.diagnostic(JSON.stringify({runId:a.id,red:published.red,green:published.green,tdd:published.checks.tdd}));
+  assert.equal(published.pr.head,a.candidateSha);
+  assert.equal(published.pr.state,'已合入');
+  assert.equal(published.mergeCount,1);
+  assert.equal(published.premergeCount,0);
+  assert.equal(fixture.mergedCount,1);
   const deploy=async row=>{
     const proof=await service('deploy.retry',{runId:row.id});
     assert.equal(proof.verified,true,JSON.stringify(proof));
@@ -364,6 +396,32 @@ test('C69 C70 real browser red/green, two local Git merges, trial, repair, stale
   const original=await open(a.id);
   assert.equal(original.status,'待体验');
   await assert.rejects(service('accept.trial',original),/体验/);
+  // A separate acceptance store exercises the alternative archive path for 441.
+  // Keep the main pilot untouched so it can return the same build for repair.
+  const alternate={...options,state:path.join(stateDir,'separate-acceptance')};
+  const archiveService=createService(alternate);
+  const clientA=await desktop(t,browser,archiveService,project);
+  const clientB=await desktop(t,browser,createService(alternate),project);
+  await clientA.open(a.id,'441',{exit:true});
+  const args={runId:a.id,taskId};
+  const left=await archiveService('accept.open',args);
+  assert.equal(left.status,'待体验');
+  assert.equal(left.decisionId,undefined);
+  assert.equal(left.repair,undefined);
+  assert.deepEqual(await archiveService('accept.history',args),[]);
+  await clientA.open(a.id,'441');
+  await clientB.open(a.id,'441',{experienced:true});
+  await clientA.click('accept.confirm');
+  await clientA.value('archive.state','已归档');
+  await clientB.click('accept.return');
+  await clientB.node('return.note').fill('仍有问题');
+  await clientB.click('return.submit');
+  await clientB.node('accept.overview').waitFor();
+  await clientB.value('accept.status','决定冲突');
+  const archived=await createService(alternate)('accept.archive',args);
+  assert.equal(archived.archive.build,'441');
+  assert.equal(archived.repair,undefined);
+  assert.equal((await archiveService('accept.history',args)).length,1);
   const ui=await desktop(t,browser,service,project);
   await ui.open(a.id,'441');
   await ui.click('accept.return');
@@ -372,6 +430,11 @@ test('C69 C70 real browser red/green, two local Git merges, trial, repair, stale
   await ui.node('repair.feedback').waitFor();
   const sent=await open(a.id);
   assert.equal(sent.status,'已打回');
+  assert.equal(sent.repair.owner,taskId);
+  assert.equal(sent.repair.round,2);
+  assert.equal(sent.repair.thread,'S28');
+  assert.equal(sent.repair.originalPr,86);
+  assert.equal(sent.repair.checks,'待重验');
   const repair={taskId,runId:a.id,decisionId:sent.decisionId};
   const resumed=await service('repair.resume',repair);
   assert.equal(resumed.status,'已恢复',JSON.stringify(resumed));
@@ -420,4 +483,25 @@ test('C69 C70 real browser red/green, two local Git merges, trial, repair, stale
   t.diagnostic(JSON.stringify({provider:'loopback',trial:'automated',deployments:[first,second].map(
     ({build,sourceSha,commit,digest,pr,runId})=>({runId,pr,build,sourceSha,commit,digest})),
     archived:saved.archive.rounds,regression:resumed.regression.id}));
+});
+
+
+test('C42 light-only visual regression enters developer repair before any PR', {timeout:120000},async t=>{
+  const browser=await launchBrowser(require('playwright-core').chromium);
+  t.after(()=>browser.close());
+  const fixture=await createPrFixture(t,true,{seed:repo=>seed(browser,repo)});
+  const {deliver}=pipeline(t,fixture,new Set(),new Set(),{lightRegression:true});
+  const row=await deliver();
+  assert.equal(row.units.T01.repairs,1);
+  assert.equal(row.phase,'develop');
+  assert.equal(row.candidateSha,undefined);
+  assert.equal(fixture.pulls.size,0);
+  assert.equal(fixture.mergedCount,0);
+  const inspect=createService({project:row.project,repo:fixture.repoDir,state:fixture.stateDir,
+    config:fixture.config,getRun:async runId=>fixture.runner.tools.run_status.call({runId}),access:{canRun:true}});
+  const status=await inspect('pipeline.sync',{runId:row.id});
+  assert.equal(status.taskState,'返修中');
+  assert.equal(status.pr.blocker,'浅色差异超限');
+  assert.equal(status.canMerge,false);
+  assert.equal(status.mergeCount,0);
 });

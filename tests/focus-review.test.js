@@ -27,7 +27,7 @@ function fixture(t) {
   const open=(options={})=>createReview({project:'A',repo:state,state,getRun:async()=>structuredClone(run),provider,...options});
   const admin={canManage:true,canRun:true};
   const call=(action,args={},access=admin)=>open()('review.'+action,{runId:run.id,...args},access);
-  return {call,open,run,provider,config,packets,admin};
+  return {call,open,run,provider,config,packets,admin,state};
 }
 test('C39 关闭时零出站，授权后跨实例持久化并对同一轮只投递一次',async t=>{
   const {call,packets,run}=fixture(t);
@@ -123,4 +123,40 @@ test('缺少主评审身份或声明外阻塞意见时不得附加复核，附�
   assert.equal(result.eligible,false);
   assert.equal(result.status,'阻塞');
   assert.equal((await call('audit')).eligible,false);
+});
+
+test('C70 verification crossing a candidate change reports conflict and reloads only the unverified new candidate',async t=>{
+  const {run,state}=fixture(t);
+  const {createService}=require('../delivery/studio/service.cjs');
+  run.draftId='draft';
+  run.planHash=revisionFor('plan');
+  run.mergeBase='c'.repeat(40);
+  const read=Promise.withResolvers(),release=Promise.withResolvers();
+  const client={call:async name=>{
+    assert.equal(name,'get_draft');
+    read.resolve();
+    await release.promise;
+    return {draft:{tasks:[],cases:run.caseExpectations,behaviors:[]}};
+  }};
+  const inspect=createService({client,project:run.project,repo:state,state,access:{canRun:true},getRun:async()=>structuredClone(run)});
+  const args={runId:run.id};
+  const first=inspect('checks.verify',args);
+  await read.promise;
+  run.candidateSha='b'.repeat(40);
+  run.round++;
+  run.evidence=[];
+  run.mergeChecks={candidateSha:run.candidateSha,eligible:false};
+  const before=structuredClone(run);
+  release.resolve();
+  const rejected=await first;
+  assert.match(rejected.message||'',/版本冲突/);
+  assert.equal(rejected.candidateSha,run.candidateSha);
+  assert.equal(rejected.checks.eligible,false);
+  assert.equal(rejected.canMerge,false);
+  assert.equal(rejected.canApprove,false);
+  const next=await inspect('pipeline.sync',args);
+  assert.equal(next.candidateSha,run.candidateSha);
+  assert.equal(next.checks.state,'待重验');
+  assert.equal(next.canMerge,false);
+  assert.deepEqual(run,before);
 });

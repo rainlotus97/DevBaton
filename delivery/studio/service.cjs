@@ -50,6 +50,8 @@ function createService(ctx){
     const runId=args.runId||(await runs())[0]?.id;
     if(!runId)return {message:'该项目还没有可核对的运行',canMerge:false,canApprove:false};
     const run=await getRun(runId);
+    const identity=({candidateSha,revision,planHash,round})=>[candidateSha,revision,planHash,round];
+    const original=identity(run);
     const draft=await draftFor(run).catch(()=>null)||{tasks:run.tasks,behaviors:run.planBehaviors,cases:run.caseExpectations};
     const checks=run.mergeChecks||{};
     const review=auditEvidence(run);
@@ -62,11 +64,21 @@ function createService(ctx){
       requireThat(!preview,'预览不可执行部署');
       deploy=await deployment(name.slice('pipeline.'.length),{runId},access);
     }
+    // Loading a draft, reading Git and probing a deployment all yield to other
+    // clients. Do not return controls or evidence for a superseded candidate.
+    const latest=await getRun(runId);
+    if(identity(latest).some((value,i)=>value!==original[i])){
+      return {runId,title:latest.title,candidateSha:latest.candidateSha,
+        message:'版本冲突，候选已变化，请重新核对当前版本。',checks:{state:'待重验',eligible:false},
+        canMerge:false,canApprove:false};
+    }
+    const awaitingChecks=run.candidateSha&&run.round>1&&!run.evidence?.length;
     const stale=review.status==='已过期'||run.mergeResult?.code==='PR_CHANGED';
     const code=run.mergeResult?.code;
     const reason=run.mergeResult?.status==='authorization-required'?'未授权':
       ({REVIEW_REQUIRED:'仓库审批未满足',CI_FAILED:'持续集成未通过',CI_PENDING:'等待持续集成',MERGE_AUTHORIZATION_REQUIRED:'未授权',PR_CHANGED:'PR 已变化'})[code]||code;
     const repairing=run.phase==='develop'&&Object.values(run.units||{}).some(u=>u.repairs>0);
+    const repairReason=repairing&&Object.values(run.units||{}).find(u=>u.state!=='PASS'&&u.repairs>0)?.failure?.cases?.[0]?.summary;
     const redStage=run.stageAttempts?.find(a=>a.stage==='tdd-red');
     const eligibility=review.eligible&&checks.eligible===true&&!stale;
     const first=(attempts,stage)=>attempts?.filter(a=>a.stage===stage).at(-1)?.result?.checks?.find(c=>c.check==='functional')?.cases;
@@ -74,10 +86,10 @@ function createService(ctx){
     const failed=cases.find(c=>c.status==='FAIL');
     const observed=run.evidence?.find(e=>e.check==='functional'&&e.candidateSha===run.candidateSha)?.cases?.find(c=>c.id===failed?.id);
     const summary=c=>({caseId:c?.id,actual:c?.lastAssertion?.observed??c?.observed,status:c?.status});
-    return {runId,title:run.title,...(preview&&{message:'隔离预览，不可发布'}),candidateSha:run.candidateSha,scope,checks:{...checks,state:stale?'已过期':review.status,eligible:eligibility},
+    return {runId,title:run.title,...(preview&&{message:'隔离预览，不可发布'}),candidateSha:run.candidateSha,scope,checks:{...checks,state:stale?'已过期':awaitingChecks?'待重验':review.status,eligible:eligibility},
       review,red:failed?summary(failed):{status:redStage?.status},green:summary(observed),device:run.deviceEvidence,
       pr:{head:run.mergeResult?.observedHead||run.pr?.candidateSha,state:merged?'已合入':run.pr?'等待合入':'尚未创建',
-        blocker:run.hold?.message||reason||
+        blocker:run.hold?.message||reason||repairReason||
           (checks.visual?.status!=='NOT_APPLICABLE'&&checks.visual?.reason)||checks.tdd?.reason||undefined},
       mergeCount:merged?1:0,premergeCount:run.decisions?.filter(d=>!d.automatic&&d.action==='draft_pr').length||0,
       taskState:run.paused?'已暂停':repairing?'返修中':run.phase,
