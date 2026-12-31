@@ -120,3 +120,38 @@ function serveStudio(registry,create){
   return handler;
 }
 module.exports.serveStudio=serveStudio;
+
+// Browser requests carry intentions only. The registry supplies project paths,
+// local privileges and the MCP handle on the trusted side of the bridge.
+function projectService(context,extend){
+  const {client,preview,config}=context;
+  const access=Object.freeze({actor:'local',canManage:!preview&&config?.readOnly!==true&&client.info?.readOnly!==true,
+    canRun:!preview&&config?.readOnly!==true&&client.info?.readOnly!==true});
+  const talk=require('../studio/conversation.cjs').discussion(context);
+  const baseline=require('../verify/theme-baselines.cjs').createBaselines(context);
+  const getRun=runId=>client.call('run_status',{runId});
+  const review=require('../studio/independent-review.cjs').createReview({...context,getRun});
+  const extra=extend?.({...context,access,getRun,talk});
+  return {...talk,async call(name,args={}){
+    if(name.startsWith('baseline.')){
+      if(!['baseline.list','baseline.preview','baseline.verify','baseline.confirm','baseline.restore'].includes(name))
+        throw Error('不允许从面板写入采集结果');
+      return baseline(name,args,access);
+    }
+    if(name.startsWith('review.'))return review(name,args,access);
+    if(name==='requirements.prepare'){
+      if(!access.canManage)throw Error('预览或只读模式不可创建项目需求');
+      const current=await talk.call('talk.get',{id:args.id});
+      const input=require('../studio/requirements.cjs').fromTalk(current,args.version);
+      const {briefId,version}=await client.call('create_brief',{input});
+      return {briefId,version};
+    }
+    if(/^(native|provider|talk)\./.test(name)){
+      if(!access.canRun&&['native.probe','provider.save','provider.test','talk.send'].includes(name))throw Error('项目只读');
+      return talk.call(name,args);
+    }
+    if(extra)return extra(name,args);
+    throw Error('未知项目操作');
+  }};
+}
+module.exports.projectService=projectService;

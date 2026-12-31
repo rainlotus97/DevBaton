@@ -30,7 +30,7 @@ function html(){
     const selectCss=fs.readFileSync(path.resolve(__dirname,'../extensions/svg-inbox/select.css'),'utf8');
     const deskCss=fs.readFileSync(path.join(__dirname,'desktop/workbench.css'),'utf8');
     const tokenCss=fs.readFileSync(path.resolve(__dirname,'../web/src/styles/tokens.css'),'utf8');
-    const compCss=['components','factory'].map(name=>
+    const compCss=['components','factory','discussion'].map(name=>
       fs.readFileSync(path.resolve(__dirname,'../web/src/styles/'+name+'.css'),'utf8')).join('\n');
     bundled=fs.readFileSync(path.join(__dirname,'desktop/card.html'),'utf8')
       .replace('</style>',()=>selectCss+'\n'+deskCss+'\n'+tokenCss+'\n'+compCss+'\n</style>').replace('/*CARD*/',()=>js.replace(/<\/script/gi,'<\\/script'));
@@ -179,7 +179,7 @@ function bridge(registry,port=address.port){
   const shared=require('./desktop/selection.cjs').selections(registry);
   const codex=require('./desktop/codex.cjs').panels(()=>'http://127.0.0.1:'+server.address().port,Date.now,registry);
   const mcp=require('./desktop/http.cjs').mcpHttp(()=>session(registry,shared,'http://127.0.0.1:'+server.address().port));
-  const studio=require('./desktop/http.cjs').serveStudio(registry,context=>require('./studio/conversation.cjs').discussion(context));
+  const studio=require('./desktop/http.cjs').serveStudio(registry,require('./desktop/http.cjs').projectService);
   const tools=workspaceTools(registry);
   const allowed=['open_workspace','design_catalog','design_preview','design_manage','compose_brief','design_context','design_turn','find_reference','read_reference','task'];
   const cardDispatcher=entries=>dispatcher('inbox',Object.fromEntries(allowed.map(k=>[k,entries[k]])));

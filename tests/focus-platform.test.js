@@ -38,3 +38,19 @@ test('file transfer and preview are binary, session scoped and read back identic
   assert.deepEqual(Buffer.from(await image.arrayBuffer()),data);
   assert.equal(image.headers.get('cache-control'),'no-store');
 });
+test('desktop project services never promote browser frames, even with forged management flags',async t=>{
+  const {projectService}=require('../delivery/desktop/http.cjs');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'本地面板-'));
+  const client={info:{},call:async()=>{throw Error('no workflow access')}};
+  const service=projectService({project:'desktop',repo:dir,state:dir,client,config:{},preview:true});
+  t.after(()=>{service.close();fs.rmSync(dir,{recursive:true,force:true})});
+  assert.equal((await service.call('baseline.list',{})).canManage,false);
+  await assert.rejects(service.call('baseline.stage',{canStage:true}),/不允许/);
+  await assert.rejects(service.call('baseline.confirm',{canManage:true}),/权限/);
+  await assert.rejects(service.call('requirements.prepare',{}),/预览/);
+  assert.equal((await service.call('review.settings',{})).cross,false);
+  await assert.rejects(service.call('review.save',{cross:true}),/权限/);
+});
+test('workbench embeds custom discussion styles even when the card bundle excludes css',()=>{
+  assert.ok(require('../delivery/desktop.cjs').html().includes('.qd-layer{'));
+});
