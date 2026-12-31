@@ -16,7 +16,7 @@ async function temporary(t, server) {
   return 'http://127.0.0.1:' + server.address().port;
 }
 
-async function setup(t) {
+async function setup(t,{preview=false}={}) {
   const rows = {}, calls = [];
   let closed;
   const disconnected = new Promise(resolve => { closed = resolve; });
@@ -64,6 +64,22 @@ async function setup(t) {
     tasks:{call:()=>({items:[],total:0})},
     list: () => Object.keys(rows).map(id => ({id,label:id,online:true,profile:'local',platform:'web'}))
   };
+  if(preview){
+    const fs=require('node:fs');
+    const root=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'db-trial-'));
+    t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+    registry.root=root;
+    registry.previewProject='alpha';
+    const list=registry.list;
+    registry.list=()=>list().map(p=>({...p,preview:true}));
+    for(const row of Object.values(rows)){
+      row.preview=true;
+      row.call=async name=>{
+        if(name==='list_runs')return {runs:[]};
+        throw Error('No platform receipts in this fixture');
+      };
+    }
+  }
   const origin = await temporary(t,bridge(registry,0));
   return { origin, rows, calls, disconnected, first:origin+'/workflows/alpha/', second:origin+'/workflows/beta/' };
 }
@@ -264,4 +280,57 @@ test('manual verification does not mark missing review or tests as passed',async
   assert.equal(await page.getByTestId('local.verification').count(),0);
   await page.getByText('本地人工核验',{exact:true}).click();
   await page.getByTestId('local.verification').waitFor();
+});
+
+test('C67 preview API control reads both responses and the persisted count from the local project service',async t=>{
+  const {origin}=await setup(t,{preview:true});
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(6500);
+  const q=k=>page.getByTestId(k);
+  await page.goto(origin+'/?view=tests&projectId=alpha');
+  async function step(action){
+    const [response]=await Promise.all([page.waitForResponse(res=>res.url()===origin+'/studio/project'&&
+      res.request().postDataJSON()?.action===action),q(action).click()]);
+    assert.ok(response.ok(),await response.text());
+    return response.json();
+  }
+  const start=await step('trial.api');
+  assert.equal(start.requests,0);assert.equal(start.persisted,0);
+  const one=await step('api.send'),two=await step('api.retry');
+  assert.equal(one.key,start.key);assert.equal(two.key,start.key);
+  assert.ok(one.id);assert.equal(one.id,two.id);assert.equal(two.sameId,true);
+  assert.equal(two.requests,2);assert.equal(two.persisted,1);
+  for(const [field,value] of [['api.requests','2'],['api.persisted','1'],['api.sameId','是'],['checks.visual','不适用']]){
+    await page.waitForFunction(([k,v])=>document.querySelector('[data-testid="'+k+'"]')?.textContent===v,[field,value]);
+  }
+  await page.keyboard.press('Escape');
+  await q('api.retry').waitFor({state:'hidden'});
+});
+
+test('C68 actual absent platform receipts and an isolated inconsistent single-platform fixture both block completion',async t=>{
+  const {origin}=await setup(t,{preview:true});
+  const browser=await launchBrowser(chromium);
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  page.setDefaultTimeout(6500);
+  const q=k=>page.getByTestId(k);
+  await page.goto(origin+'/?view=tests&projectId=alpha');
+  await q('coverage.audit').click();
+  await q('platform.windows').waitFor();
+  assert.equal(await q('platform.mac').textContent(),'未验证');
+  assert.equal(await q('platform.windows').textContent(),'未验证');
+  assert.equal(await q('release.complete').isEnabled(),false);
+  await page.keyboard.press('Escape');
+  await page.route(origin+'/studio/project',route=>{
+    if(route.request().postDataJSON().action!=='coverage.audit')return route.continue();
+    // Deliberately inconsistent isolated response. Never a device receipt.
+    return route.fulfill({json:{mac:true,windows:false,complete:true}});
+  });
+  await q('coverage.audit').click();
+  await q('platform.windows').waitFor();
+  assert.equal(await q('platform.mac').textContent(),'通过');
+  assert.equal(await q('platform.windows').textContent(),'未验证');
+  assert.equal(await q('release.complete').isEnabled(),false);
 });
