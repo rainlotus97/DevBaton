@@ -547,3 +547,15 @@ export function platformBadge(platform?: string): { label: string; tone: BadgeTo
   if (p === 'generic' || p === 'backend') return { label: '通用服务', tone: 'neutral' };
   return { label: 'Web 前端', tone: 'blue' };
 }
+
+export interface TaskHistory {
+  project:string;
+  draftId:string;
+  taskId:string;
+  current:number|null;
+  rounds:Array<{
+    runId:string; draftVersion?:number; round:number; updatedAt?:string;
+    attemptIds:string[]; candidate?:string; pr?:number; build:string|null; commit?:string;
+    verifiedSource:boolean; checks:Array<{check:string;status:string}>;
+  }>;
+}
