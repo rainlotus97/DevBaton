@@ -35,7 +35,7 @@ async function execute(refs,dir){
       diagnostics.push(data.message);continue;
     }
     if(!['test:pass','test:fail'].includes(type))continue;
-    const file=data.file?path.relative(process.cwd(),data.file):'';
+    const file=data.file?path.relative(process.cwd(),data.file).split(path.sep).join('/'):'';
     const status=type==='test:fail'?'FAIL':data.skip||data.todo?'SKIP':'PASS';
     const item={file,name:data.name,line:data.line,status,ms:data.details?.duration_ms};
     if(status==='FAIL')item.error=String(data.details.error?.cause?.stack||data.details.error?.message);

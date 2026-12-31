@@ -168,3 +168,16 @@ test('ime composition and open task details prevent idle presentation, Escape di
   assert.equal(await p.getByRole('dialog').count(),0);
   assert.equal(await mode(),'日常');
 });
+
+test('manual presentation leaves time to reach exit, then hides tools until top-edge movement',async t=>{
+  const {p,q}=await fixture(t,{clock:true});
+  await q('factory.present').click();
+  await p.mouse.move(400,400);
+  await p.clock.fastForward(3000);
+  assert.equal(await q('display.exit').isVisible(),true);
+  await p.clock.fastForward(2100);
+  assert.equal(await q('display.exit').isVisible(),false);
+  await p.mouse.move(500,2);
+  await q('display.exit').click();
+  assert.equal(await q('display.mode').textContent(),'日常');
+});

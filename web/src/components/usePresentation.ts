@@ -37,13 +37,13 @@ export function usePresentation(board:RefObject<HTMLDivElement|null>){
       if(showing||!seconds||blurred||document.hidden||busy||composing||dragging)return;
       idle=window.setTimeout(()=>{if(blocks())reset();else change(true,false)},seconds*1000);
     };
-    const peek=()=>{
+    const peek=(duration=1800)=>{
       clearTimeout(hide);
       shell.dataset.tools='true';
       hide=window.setTimeout(()=>{
         if(tools.matches(':hover,:focus-within'))peek();
         else delete shell.dataset.tools;
-      },1800);
+      },duration);
     };
     const leaveFullscreen=()=>{
       if(ownsFullscreen&&document.fullscreenElement===document.documentElement)
@@ -69,7 +69,11 @@ export function usePresentation(board:RefObject<HTMLDivElement|null>){
         delete shell.dataset.tools;
         leaveFullscreen();
         if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});
-      }else if(manual)peek();
+      }else if(manual){
+        // Let the entry animation finish and leave time to reach the exit
+        // control. Pointer and keyboard reveals remain transient.
+        peek(5000);
+      }
       layout();
       if(!reduce.matches)parts.forEach((part,i)=>{
         const end=part.getBoundingClientRect();
