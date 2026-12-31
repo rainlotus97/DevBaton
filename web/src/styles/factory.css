@@ -260,7 +260,9 @@ dialog.ff-shell {
 .ff-output small,.ff-muted { font:11px/1.6 -apple-system,BlinkMacSystemFont,sans-serif; color:var(--dim); white-space:normal; }
 .ff-output .ff-load { padding:3px 8px; background:light-dark(#e2f7ef,#263b35); color:var(--green); margin-top:6px; }
 .ff-shell .ff-pair { display:flex; gap:5px; width:100%; margin-top:3px; padding:2px; text-align:center; cursor:zoom-in; }
-.ff-pair>span { flex:1; min-width:0; }
+.ff-shell .ff-pair>button { flex:1; min-width:0; padding:4px; display:flex; flex-direction:column; gap:4px; cursor:zoom-in; }
+.ff-shell .ff-pair>button small { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+.ff-shell .ff-compare { padding:4px 7px; font-size:12px; color:var(--accent,var(--dim)); }
 .ff-pair img { width:100%; display:block; object-fit:contain; height:56px; }
 .ff-shell .ff-captures { margin:auto; padding:12px; width:min(95vw,1500px); background:light-dark(#f8fafc,#18191c); border:1px solid light-dark(#293a5420,#ffffff30); border-radius:15px; }
 .ff-captures::backdrop { background:#06070ad9; }
@@ -268,9 +270,13 @@ dialog.ff-shell {
 .ff-capture-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex:none; padding:0 0 6px 6px; }
 .ff-capture-head strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:600 14px/1.4 system-ui,sans-serif; }
 .ff-shell .ff-capture-head button { flex:none; width:34px; height:34px; padding:0; color:var(--dim); }
-.ff-captures .ff-pair { cursor:auto; flex-wrap:wrap; gap:16px; min-height:0; overflow:auto; overscroll-behavior:contain; }
-.ff-captures .ff-pair>span { flex-basis:min(400px,100%); }
-.ff-captures img { height:auto; max-height:75vh; }
+.ff-captures .ff-pair { cursor:auto; gap:12px; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.ff-captures .ff-pair>button { justify-content:space-between; }
+@media(max-width:680px) {
+  .ff-captures .ff-pair { flex-wrap:wrap; }
+  .ff-captures .ff-pair>button { flex-basis:100%; }
+}
+.ff-captures .ff-pair img { height:auto; max-height:calc(94dvh - 135px); }
 .ff-captures small { margin-top:6px; font-size:14px; }
 .ff-board,.ff-lane,.ff-main { min-height:0; }
 .ff-lanes { grid-template-rows:minmax(0,1fr); }
@@ -594,7 +600,7 @@ body:has(.fb-root){overflow:hidden}
 .fb-root .ft-trace .fb-history{margin-top:0}
 .fb-root .ft-trace .ff-copy{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:0;background:none}
 .fb-root .ft-trace .ff-copy textarea{width:100%;color:var(--ink);background:var(--paper)}
-.fb-root .ft-trace button.ff-pair img{height:clamp(128px,23vh,250px)}
+.fb-root .ft-evidence>.ff-pair img{height:clamp(128px,23vh,250px)}
 .fb-root .ft-trace .ff-captures{background:var(--paper);color:var(--ink)}
 @media(prefers-reduced-motion:no-preference){
   .fb-drawer:has(.ft-trace){animation:ft-enter .25s cubic-bezier(.22,.8,.22,1)}

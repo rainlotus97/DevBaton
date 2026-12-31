@@ -170,6 +170,14 @@ test('component host has seven distinct states and the workbench reads PNG chunk
   await card.locator('button[aria-pressed]').nth(2).click();
   await card.locator('img[src^="blob:"]').waitFor();
   assert.ok((await page.evaluate(() => window.reads)).some(([key, offset]) => key === 'heat' && offset === 20));
+  await card.locator('img[src^="blob:"]').click();
+  await card.getByTestId('capture.viewer').waitFor();
+  assert.equal(await card.getByTestId('capture.title').innerText(),'热力图');
+  await card.getByTestId('capture.select.actual').click();
+  assert.equal(await card.getByTestId('capture.title').innerText(),'实际');
+  assert.equal((await page.evaluate(()=>window.reads)).filter(([key])=>key==='heat').length,2);
+  await page.keyboard.press('Escape');
+  await card.getByTestId('capture.viewer').waitFor({state:'hidden'});
   await card.getByTestId('visual.version.1').click();
   assert.equal(await card.getByTestId('visual.version.1').getAttribute('aria-selected'),'true');
   assert.equal(await card.locator('.db-badge.red').textContent(), 'FAIL');
