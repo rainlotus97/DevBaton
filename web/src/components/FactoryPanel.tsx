@@ -301,7 +301,7 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId,previewO
   const toggle=()=>{show();setDemo(!demo);pause(matchMedia('(prefers-reduced-motion: reduce)').matches);};
   const cancel=()=>{if(query)setQuery('');else if(group)show();else close?.();};
   return createPortal(<dialog className="ff-shell" ref={dialog} data-testid={previewOnly?'demo.panel':'factory.panel'} data-appearance={theme} data-paused={demo && paused}
-    aria-label={bi('软件工厂','Software factory')} style={{'--zoom-from':origin} as React.CSSProperties}
+    aria-label="DevBaton" style={{'--zoom-from':origin} as React.CSSProperties}
     onCancel={e=>{e.preventDefault();if(!creating)cancel();}}
     onKeyDown={e=>{if(!creating && (e.metaKey || e.ctrlKey) && e.key==='k'){e.preventDefault();search.current?.focus();}}}
     onClickCapture={e=>{
@@ -311,7 +311,7 @@ function Overview({source,close,projects,choose,startOnBoard,startRunId,previewO
     }}>
     <header className="ff-head">
       <div className="ff-logo"><Icon name="factory"/></div>
-      <div><strong>DevBaton <span>{bi('软件工厂','Software Factory')}</span></strong>
+      <div><strong>DevBaton</strong>
         <small>{demo ? bi('交互演示 · 模拟数据','Interactive demo · Sample data') :
           source?.project.profile==='inbox'?bi('本地任务与需求','Local tasks and briefs'):bi('项目实况','Live project')}</small></div>
       {choose && <select aria-label={bi('切换项目','Switch project')} className="ff-project"

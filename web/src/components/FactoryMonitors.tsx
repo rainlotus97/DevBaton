@@ -3,6 +3,7 @@ import type { ArtifactRef, BriefDetail, CheckCaseEvidence, CheckEvidence, DraftD
 import { bi, fmtTokens, labelCheck, labelUnitState } from '../lib/i18n';
 import { currentChecks, verdict, mergeState } from '../lib/mergeChecks';
 import { lanes, type FactoryItem } from '../lib/factory';
+import {FactoryTrace,CaseResults} from './FactoryTrace';
 import { demoActors, demoScenario } from '../lib/factoryDemo';
 import { verifiedEvidence } from './StageDetails';
 import { useAsset, type VisualDiffCardProps } from './VisualDiffCard';
@@ -138,7 +139,7 @@ function issuesFirst(a:{status:string}, b:{status:string}) {
   return Number(a.status==='PASS')-Number(b.status==='PASS');
 }
 
-function liveScreens(run:RunDetail,source:Connection): Screen[] {
+function liveScreens(run:RunDetail,source:Connection,trace?:{unitId?:string}): Screen[] {
   const {wf,projectId,info}=source;
   const matchesPlan=(e:CheckEvidence)=>(!e.revision || e.revision===run.revision) && (!e.platform || e.platform===run.platform);
   const evidence=(run.evidence||[]).filter(e=>run.candidateSha && e.candidateSha===run.candidateSha && matchesPlan(e));
@@ -192,7 +193,14 @@ function liveScreens(run:RunDetail,source:Connection): Screen[] {
       ...eventLines.slice(1)
     ]}/>},
     {title:bi('测试证据','Tests'),highlight:tdd?.status==='FAIL'||tests.some(e=>e.status==='FAIL'),body:<>
-      <Lines items={[
+      {trace?<div className="ft-result">
+        <Lines items={[...redSummary,...history.lines,
+          ...tests.flatMap(e=>[labelCheck(e.check,info)+' · '+e.status,e.summary]),
+          ...baseline.map(e=>bi('基线 ','Base ')+e.check+' · '+e.status),
+          waiting.length?bi('待核验 · ','Pending · ')+waiting.map(k=>labelCheck(k,info)).join(' / '):'',
+          !gate?bi('尚无匹配当前版本的 TDD 红绿记录','No verified TDD pair for this version'):'']}/>
+        <CaseResults run={run} tests={tests} unit={trace.unitId}/>
+      </div>:<Lines items={[
       ...redSummary, ...history.lines,
       ...tests.flatMap(e=>[labelCheck(e.check,info)+' · '+e.status,e.summary,...(e.cases||[]).slice().sort(issuesFirst).flatMap(c=>
         [c.id+' · '+c.status,c.summary,cases.find(x=>x.check===e.check && x.id===c.id)?.expected])]),
@@ -200,7 +208,7 @@ function liveScreens(run:RunDetail,source:Connection): Screen[] {
       waiting.length?bi('待核验 · ','Pending · ')+waiting.map(k=>labelCheck(k,info)).join(' / '):'',
       ...baseline.map(e=>bi('基线 ','Base ')+e.check+' · '+e.status),
       !gate?bi('TDD 前后对照未核验','TDD pair not verified'):''
-    ]}/>
+    ]}/>}
     {tdd?.status==='PASS' && redIds.map(id=>{
       const before=red?.cases?.find(c=>c.id===id && c.status==='FAIL');
       const after=tests.find(e=>e.check==='functional')?.cases?.find(c=>c.id===id && c.status==='PASS');
@@ -402,13 +410,25 @@ function ExpandedScreen({screen,close,run,projectId}:{screen:Screen;close:()=>vo
   </dialog>;
 }
 
-export function FactoryMonitors({card,source,color,labels}:{
-  card?:FactoryItem;source?:Connection;color:string;labels:string[]
+export function FactoryMonitors({card,source,color,labels,trace,children}:{
+  card?:FactoryItem&{unitId?:string};source?:Connection;color:string;labels:string[];trace?:boolean;children?:React.ReactNode
 }) {
   const {data,retry}=useSelection(card,source);
   const [inspecting,inspect]=useState<number>();
   useEffect(()=>inspect(undefined),[card?.key,card?.run?.candidateSha,card?.run?.round]);
   const gate=currentChecks(data?.run);
+  if(trace&&card&&source){
+    const run=data?.run;
+    const screens=run?liveScreens(run,source,card):undefined;
+    const panels=screens?.slice(1).map(({title,body},i)=>
+      <section className="ft-block" key={title}>
+        <h3>{title}</h3>
+        <div className="ft-evidence">{body}</div>
+        {i===2&&run&&!run.simulation&&<ReviewPrompt run={run} projectId={source.projectId}/>}
+      </section>);
+    return <FactoryTrace key={JSON.stringify([card.key,card.id,card.run?.round,card.run?.candidateSha])}
+      card={card} data={data} retry={retry} panels={panels}>{children}</FactoryTrace>;
+  }
   const demo=card && !source && demoScenario(card).component!=='Brief';
   const simulated=demo && (card.lane==='attention'||card.lane==='end'||card.role===3);
   const badges=gate ? [
