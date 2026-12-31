@@ -17,6 +17,44 @@ const { git } = require('./git.cjs');
 const { estimateTokenCost } = require('./runners/cost.cjs');
 const { buildRunDigest } = require('./runners/digest.cjs');
 
+function mergeConsent(config,plan,baseSha,consent) {
+  if(consent===undefined)return;
+  const {policyFor,isProtectedBranch}=require('./release-policy.cjs');
+  const policy=policyFor(config),settings={...config.github,...config.release};
+  const {repository,target,planHash}=plan;
+  requireThat(plan.profile==='delivery'&&config.profile==='delivery'&&plan.mergeVerification===true&&
+    consent===planHash&&/^[a-f0-9]{64}$/.test(consent)&&/^[a-f0-9]{40}$/.test(baseSha)&&
+    repository&&repository===settings.repository&&target&&target===settings.target&&(!config.target||config.target===target)&&
+    policy.autoMerge&&policy.provider==='github'&&policy.prMode==='ready_pr'&&
+    !isProtectedBranch(target)&&!isProtectedBranch(target,policy.protectedBranches),'此计划或发布目标不允许自动合入');
+  return {repository,target,planHash,baseSha,autoMerge:true,at:new Date().toISOString()};
+}
+
+// Re-read the run before every irreversible operation and before writing its receipt.
+// A stale poll must not undo a revocation, a repair or a manual reconciliation.
+async function advancePublished(id,{load,save,matches,merge}) {
+  const run=load(id);
+  if(run.phase!=='complete'||!run.decision?.policyMerge||!run.mergeAuthorization||run.paused||
+    !run.pr?.number||run.mergeResult&&run.mergeResult.status!=='waiting'||
+    (run.nextMergePoll||0)>Date.now()||!matches(run))return;
+  const before=json(run);
+  const current=()=>matches(run)&&json(load(id))===before;
+  let result;
+  try {result=await merge(run,current)}
+  catch(error){
+    result={status:'waiting',code:error.verdict?.code||'CHECK_UNAVAILABLE'};
+  }
+  if(!current())return;
+  run.mergeResult=result;
+  if(result.status==='waiting')run.nextMergePoll=Date.now()+30000;
+  else delete run.nextMergePoll;
+  if(['return-to-developer','base-changed'].includes(result.status)){
+    run.paused=true;
+    run.hold={stage:'merge',status:'BLOCKED',message:'发布目标或可合入状态已变化，请重新核对基线与任务归属'};
+  }
+  save(run,'POLICY_MERGE',{number:run.pr.number,...result});
+}
+
 function createRunner(db, config, artifacts, clients = new Map()) {
   db.exec(`CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL,
@@ -285,7 +323,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     return bindPool(compiled, draft, pool);
   }
 
-  async function start({ draftId, version, approval, candidateSha, planHash, autoDraftPR, pool }) {
+  async function start({ draftId, version, approval, candidateSha, planHash, autoDraftPR, autoMerge, pool }) {
     requireThat(config.v3?.workflow.execution!=='desktop'||candidateSha,'桌面执行模式不派发后台开发');
     requireThat(autoDraftPR === undefined || (autoDraftPR && autoDraftPR === planHash),
       '自动 Draft PR 必须单独确认本次计划和发布目标');
@@ -295,7 +333,9 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     requireThat(compiled.revision === approval && saved === compiled.revision, 'Requirements service returned a different baseline');
     requireThat(planHash && planHash === compiled.planHash, 'Execution plan changed, validate and approve it again');
     requireThat(!compiled.dispatch.some(row => row.offline), '桌面接管离线，未派发。请在「Agent 与模型」绑定 CLI 后重新校验，或连接桌面执行器。');
-    return createRun({ draftId, version, baseline, compiled, candidateSha });
+    requireThat(autoMerge===undefined||autoDraftPR===undefined,'不能同时授权两种发布模式');
+    const grant=mergeConsent(config,compiled,baseline.baseSha,autoMerge);
+    return createRun({ draftId, version, baseline, compiled, candidateSha, grant });
   }
 
   async function testDraft({ draftId, version, baseSha, taskId }) {
@@ -336,7 +376,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     return createRun({draftId:null, version, baseline, compiled, candidateSha:baseSha, testOnly:true});
   }
 
-  function createRun({ draftId, version, baseline, compiled, candidateSha, testOnly = false }) {
+  function createRun({ draftId, version, baseline, compiled, candidateSha, grant, testOnly = false }) {
     const { order, revision, profile, endpoints, contracts, requiredChecks, target, policy, repository, planHash } = compiled;
     baseline = selectTasks(baseline).draft;
     const componentChecks = verifyComponents(baseline);
@@ -367,6 +407,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       ...(compiled.pool && { pool:compiled.pool }),
       ...(compiled.modelRoles && { modelRoles:compiled.modelRoles,modelModes:require('./model-store.cjs').initialRoles(config).modes }),
       ...(compiled.mergeVerification && {mergeVerification:true}),
+      ...(grant&&{mergeAuthorization:grant}),
       planHash, settings, policy, ...(config.v3 && {workflowSnapshot: structuredClone(config.v3)}), coverage: compiled.coverage, visualBaselines: compiled.visualBaselines, round: 1, decisions: [], attempts: 0, deadline: Date.now() + policy.maxMinutes * 60000,
       componentChecks, phase: preflight ? 'preflight' : candidateSha ? 'test' : 'develop', paused: false, candidateSha,
       qualityChecks, preflightEvidence: [], excluded: compiled.excluded, autoDraftPR: compiled.autoDraftPR,
@@ -827,7 +868,18 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         }
         run.retesting = false;
         run.hold = null;
-        if (run.autoDraftPR && !gates.blocks(run).length) {
+        if (run.mergeAuthorization) {
+          try{
+            const policy=require('./publish.cjs').automaticDecision(config,run,artifacts);
+            requireThat(policy&&settingsFor(config)===run.settings,'发布授权已失效');
+            run.decision=policy;
+            run.decisions.push(policy);
+            run.phase='publish';
+          }catch(error){
+            run.paused=true;
+            run.hold={stage:'review',status:'BLOCKED',message:error.message};
+          }
+        } else if (run.autoDraftPR && !gates.blocks(run).length) {
           const consent = run.prAuthorization;
           requireThat(run.profile === 'delivery' && config.github?.autoDraftPR === true && consent?.planHash === run.planHash &&
             consent.repository === run.repository && consent.target === run.target, '自动 Draft PR 缺少开工授权');
@@ -864,6 +916,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       Object.values(initial.jobs).every(job=>job.stage==='test' && job.request.includeQA===false);
     const matches = localCheck ? manual.settingsMatch(config,initial) : initial.settings===settingsFor(config);
     if (!initial.policy || !matches ||
+      (initial.phase==='publish'&&initial.decision?.policyMerge&&(!initial.mergeAuthorization||
+        json(initial.decision.authorization)!==json(initial.mergeAuthorization)))||
       (initial.phase === 'publish' && (initial.decision?.action !== 'draft_pr' || initial.decision.acceptanceKey !== acceptanceKey(initial)))) {
       if (initial.hold?.code !== 'PLAN_CHANGED') {
         initial.paused = true;
@@ -1039,6 +1093,7 @@ function createRunner(db, config, artifacts, clients = new Map()) {
     } else if (run.phase === 'review') {
       queue(run, 'review', null, { requiredChecks: run.requiredChecks.filter(check => check !== 'review'),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, behaviors: run.baseline.behaviors, cases: run.baseline.cases,
+        ...(run.notApplicable?.length&&{tasks:run.baseline.tasks.map(({paths})=>({paths})),components:run.baseline.components}),
         deliveryHistory:{runId:run.id,round:run.round,attempts:run.modelAttempts,
           ...require('./review.cjs').reviewHistory(db,run,config,artifacts),
           verifiedSteps:require('./review-evidence.cjs').verifiedSteps(run,artifacts),
@@ -1059,7 +1114,8 @@ function createRunner(db, config, artifacts, clients = new Map()) {
         return save(run, 'PUBLISH_BLOCKED', run.hold);
       }
       const request = { ...common(run), target: run.target, cases: run.baseline.cases.filter(test => test.check === 'functional'),
-        ...(run.notApplicable?.length && {scope:{behaviors:run.baseline.behaviors,cases:run.baseline.cases,components:run.baseline.components}}),
+        ...((run.notApplicable?.length||run.decision?.policyMerge) && {scope:{behaviors:run.baseline.behaviors,
+          cases:run.baseline.cases,components:run.baseline.components,tasks:run.baseline.tasks.map(({paths})=>({paths}))}}),
         reviewAgent: run.reviewAgent ?? config.reviewAgent,
         ...(run.requiredChecks.includes('qa') ? { qaAgent: run.qaAgent ?? config.qaAgent } : {}),
         evidence: run.evidence, baselineEvidence: run.preflightEvidence, decision: run.decision, round: run.round,
@@ -1083,6 +1139,11 @@ function createRunner(db, config, artifacts, clients = new Map()) {
           save(run, 'WORKFLOW_ERROR', run.hold);
         }
       }
+      const pending=db.prepare(`SELECT id FROM runs WHERE json_extract(data,'$.phase')='complete'
+        AND json_extract(data,'$.decision.policyMerge')=1 AND json_extract(data,'$.mergeAuthorization.autoMerge')=1
+        AND COALESCE(json_extract(data,'$.mergeResult.status'),'waiting')='waiting'`).all();
+      for(const {id} of pending)await advancePublished(id,{load,save,matches:r=>r.settings===settingsFor(config),
+        merge:(run,guard)=>require('./publish.cjs').autoMergeAfterPublish(config,run,artifacts,AbortSignal.timeout(25000),guard)});
     } finally { ticking = false; }
   };
   const toolRunId = object({ runId: string }, ['runId']);
@@ -1360,8 +1421,21 @@ function createRunner(db, config, artifacts, clients = new Map()) {
       object({ draft: record, pool: record, candidateSha: string, autoDraftPR: { type: 'boolean' } }, ['draft']), validate),
     import_component: tool('Export and pin a DevBaton component and its content hashes.', object({ bundleId: string, itemId: string }, ['bundleId', 'itemId']),
       ({ bundleId, itemId }) => importComponent(bundleId, itemId)),
-    approve_and_start: tool('Start exactly the human-approved draft revision.', object({ ...draftProps, approval: string, pool: record, planHash: string, candidateSha: string, autoDraftPR: string },
+    approve_and_start: tool('Start exactly the human-approved draft revision.', object({ ...draftProps, approval: string, pool: record, planHash: string, candidateSha: string, autoDraftPR: string, autoMerge:string },
       ['draftId', 'version', 'approval', 'planHash']), start),
+    revoke_merge: tool('Withdraw unattended publication permission for this run and plan.',
+      object({runId:string,planHash:string},['runId','planHash']),({runId,planHash})=>{
+        const run=load(runId);
+        requireThat(run.planHash===planHash&&run.mergeAuthorization&&!['merged','already-merged'].includes(run.mergeResult?.status),
+          '没有对应的自动合入授权');
+        delete run.mergeAuthorization;
+        if(run.phase==='publish'){
+          run.paused=true;
+          run.hold={stage:'publish',status:'BLOCKED',message:'自动发布授权已撤销'};
+        }
+        save(run,'MERGE_PERMISSION_REVOKED',{planHash});
+        return display(run);
+      }),
     list_runs: tool('List resumable delivery runs.', object(), () => {
       const timestamps = new Map(db.prepare('SELECT run, min(at) AS createdAt, max(at) AS updatedAt FROM events GROUP BY run')
         .all().map(row => [row.run, row]));
@@ -1690,4 +1764,4 @@ function shouldAdvanceModel(selection, unavailable) {
   return !!(selection?.next && unavailable);
 }
 
-module.exports = { createRunner, shouldAdvanceModel };
+module.exports = { createRunner, shouldAdvanceModel, mergeConsent, advancePublished };
