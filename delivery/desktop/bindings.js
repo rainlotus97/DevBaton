@@ -204,12 +204,15 @@ export function enableBindings($,element,initial,mac){
           return;
         }
       }
+      // A migration should land on the copied records so the operator can
+      // verify them immediately. A newly bound, empty project opens the factory.
+      const inspectCopy=!!migration?.tasks;
       const data=await send(true);
       field.value=directory;
       pending=dialog.inert=false;
       await refresh();
       const next=new URL('/',location.origin);
-      next.searchParams.set('view',$('onboardPublish').checked?'home':'factory');
+      next.searchParams.set('view',inspectCopy||$('onboardPublish').checked?'home':'factory');
       next.searchParams.set('projectId',data.projectId);
       if($('onboardPublish').checked)next.searchParams.set('setup','release');
       location.assign(next.toString());
