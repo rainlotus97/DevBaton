@@ -64,6 +64,7 @@ export function StudioSelect({label,value,items,onChange,testId,disabled}:Select
     </button>
     {open&&<div role="listbox" id={list} aria-label={label} className={'studio-options'+(above?' above':'')}>
       {items.map((item,n)=><div role="option" key={item.value} id={list+'-'+n} data-value={item.value}
+        data-testid={testId==='factory.projects.trigger'?'project.'+item.value:undefined}
         aria-disabled={item.disabled||undefined} aria-selected={n===current} data-active={n===cursor}
         onMouseDown={e=>e.preventDefault()} onClick={()=>choose(n)}>{item.label}</div>)}
     </div>}
