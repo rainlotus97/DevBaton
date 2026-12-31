@@ -18,7 +18,7 @@ const { receipt } = require('./delivery-agent-fixture.cjs');
 const { testing } = require('../delivery/testing.cjs');
 const { encodePng } = require('../packages/verifier/png-diff.js');
 
-test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
+for (const automatic of [false,true])test(automatic?'full delivery workflow: start consent, real red, green, paired render and unattended local PR':'full delivery workflow: publish Draft PR -> conflict bounce-back -> single-commit repair -> auto-merge on dev (blocked on main)', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'devbaton-pr-e2e-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -56,7 +56,7 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
 
   // Mock GitHub REST API supporting PR #10 (conflicting) and PR #11 (clean & mergeable)
   const pulls = new Map();
-  let nextNumber = 10;
+  let nextNumber = automatic ? 11 : 10;
   let mergedCount = 0;
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -79,7 +79,7 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
         const pr = {
           number: num,
           state: 'open',
-          draft: true,
+          draft: automatic ? body.draft : true,
           merged: false,
           mergeable: num === 11,
           mergeable_state: num === 11 ? 'clean' : 'dirty',
@@ -176,6 +176,7 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
     },
     stages: { requirements: 'req', implement: 'impl', test: 'test', review: 'review', publish: 'pub' }
   };
+  if(automatic)config.github.prMode=config.release.prMode="ready_pr";
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
 
   const draft = {
@@ -192,6 +193,11 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   };
 
   const store = artifacts(path.join(stateDir, 'artifacts'));
+  function scopedReceipt(agent,role){
+    const row=receipt(agent,role);
+    if(automatic)row.log=store.put(row.log.type,Buffer.from('local fixture '+role));
+    return row;
+  }
   const runChecks = testing(config, stateDir, store);
   const db = new DatabaseSync(':memory:');
   t.after(() => db.close());
@@ -227,12 +233,12 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
         if (request.operation === 'tdd-red') assert.equal(roundNum, 0);
         const result = await runChecks({ ...request, includeQA: false },
           { key: request.jobKey, signal: AbortSignal.timeout(45000) });
-        if (request.includeQA) result.checks.push(evidence(request, 'qa', 'PASS', receipt(request.qaAgent, 'qa')));
+        if (request.includeQA) result.checks.push(evidence(request, 'qa', 'PASS', scopedReceipt(request.qaAgent, 'qa')));
         return { state: 'FINISHED', result };
       })() }],
     ['review', { call: async (tool, { request } = {}) => tool === 'describe_stage'
       ? { version: VERSION, stage: 'review', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'review' }
-      : { state: 'FINISHED', result: { status: 'PASS', check: evidence(request, 'review', 'PASS', receipt(request.agent, 'review')) } } }],
+      : { state: 'FINISHED', result: { status: 'PASS', check: evidence(request, 'review', 'PASS', scopedReceipt(request.agent, 'review')) } } }],
     ['pub', { call: async (tool, { request } = {}) => {
       if (tool === 'describe_stage') return { version: VERSION, stage: 'publish', platform: 'web', project: 'devbaton-e2e', checks: ['functional'], contract: 'publish' };
       const res = await publisher(request, { signal: AbortSignal.timeout(10000) });
@@ -250,9 +256,24 @@ test('full delivery workflow: publish Draft PR -> conflict bounce-back -> single
   const plan = await runner.tools.validate_draft.call({ draft });
   assert.equal(plan.mergeVerification, true);
   const run = await runner.tools.approve_and_start.call({
-    draftId: 'draft-e2e', version: 1, planHash: plan.planHash, approval: plan.revision
+    draftId: 'draft-e2e', version: 1, planHash: plan.planHash, approval: plan.revision, ...(automatic&&{autoMerge:plan.planHash})
   });
 
+  if(automatic){
+    for(let i=0;i<14;i++)await runner.tick();
+    const row=await runner.tools.run_status.call({runId:run.id});
+    assert.equal(row.phase,'complete',JSON.stringify([row.hold,row.mergeChecks]));
+    assert.equal(row.decision.policyMerge,true);
+    assert.equal(row.mergeResult?.status,'merged',JSON.stringify(row.mergeResult));
+    assert.equal(row.mergeResult.sha,candidate1);
+    assert.equal(row.pr.number,11);
+    assert.deepEqual(row.mergeChecks.tdd.redIds,['C01']);
+    assert.deepEqual(row.mergeChecks.visual.comparisons.map(v=>[v.theme,v.diffPercent]),[['light',0],['dark',0]]);
+    assert.equal(row.decisions.length,1);
+    assert.equal(mergedCount,1);
+    await runner.close();
+    return;
+  }
   // Drive round 1 through awaiting_acceptance -> publish Draft PR #10
   for (let i = 0; i < 8; i++) await runner.tick();
   const r1 = await runner.tools.run_status.call({ runId: run.id });
