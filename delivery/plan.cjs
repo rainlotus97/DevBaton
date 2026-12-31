@@ -123,7 +123,10 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
   const { draft, excluded } = selectTasks(saved);
   const info = projectInfo(config);
   const {applicable}=require('./applicability.cjs');
-  const selected=applicable(config,draft,info.requiredChecks);
+  const {verificationScope,changedFiles}=require('./verification-scope.cjs');
+  const changedPaths=candidateSha&&config.repo?await changedFiles(config.repo,draft.baseSha,candidateSha):undefined;
+  info.verificationScope=verificationScope({config,draft,changedPaths});
+  const selected=applicable(config,draft,info.requiredChecks,changedPaths);
   const skipped=info.requiredChecks.filter(k=>!selected.includes(k));
   if(skipped.length)Object.assign(info,{requiredChecks:selected,notApplicable:skipped});
   const { project, platform, profile, requiredChecks: checks } = info;
@@ -174,7 +177,7 @@ async function plan(config, saved, candidateSha, endpoint, connect, autoDraftPR 
     'Configure a GitHub repository and matching target or choose profile local');
   if (checks.includes('review')) {
     requireThat(info.agents.includes(info.reviewAgent), 'Configure a review agent');
-    requireThat(applicable(config,draft,config.reviewNeeds || []).every(key => key !== 'review' && checks.includes(key)), 'Missing review prerequisite');
+    requireThat(applicable(config,draft,config.reviewNeeds || [],changedPaths).every(key => key !== 'review' && checks.includes(key)), 'Missing review prerequisite');
   }
   if (checks.includes('qa')) requireThat(info.agents.includes(info.qaAgent), 'Configure a QA agent');
   if (development) {

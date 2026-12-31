@@ -636,6 +636,11 @@ function testing(config, stateDir, artifacts, reserve = resourceQueue()) {
              approved.some(test => !validBlackboxEvidence(test, result.cases.find(row => row.id === test.id), request.platform)))) {
             result = { ...result, status: 'NOT_RUN', summary: 'Approved functional case evidence is missing' };
           }
+          if(check==='functional'&&request.mergeVerification?.stage==='green'){
+            // Read both pinned trees. Never accept a path summary supplied by the developer.
+            const changedPaths=await require('./verification-scope.cjs').changedFiles(directory,request.baseSha,request.candidateSha,signal);
+            result={...result,changedPaths};
+          }
           checks.push(evidence(request, check, result.status, { ...result, ...(needsDevice && device?.hap ? device : {}) }));
         } catch (error) {
           if (signal.aborted) throw error;
