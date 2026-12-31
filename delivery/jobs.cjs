@@ -17,6 +17,12 @@ function protectEnvironment(config) {
   for (const key of [config.caseLibrary?.tokenEnv, config.publishGrantEnv, config.github?.tokenEnv, config.github?.grantEnv,config.release?.tokenEnv,config.release?.grantEnv]) if (key) privateEnvironment.add(key);
 }
 
+function filteredEnvironment(source=process.env){
+  const env={...source};
+  for(const key of privateEnvironment)delete env[key];
+  return env;
+}
+
 function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpawn, onStdout, processEnv, maxCapture = 2 ** 20 } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(new Error('Canceled'));
@@ -31,8 +37,7 @@ function runProcess(command, args, { cwd, signal, timeout = 300000, input, onSpa
         command = process.execPath;
       }
     }
-    const env = { ...(processEnv??process.env) };
-    for (const key of privateEnvironment) delete env[key];
+    const env = filteredEnvironment(processEnv??process.env);
     child = spawn(command, args, {
       env, cwd, windowsHide: true, detached: process.platform !== 'win32',
       stdio: ['pipe', 'pipe', 'pipe']
@@ -145,4 +150,4 @@ function stageJobs(db, perform) {
   return { start, status: read, cancel, close };
 }
 
-module.exports = { protectEnvironment, database, runProcess, stageJobs };
+module.exports = { filteredEnvironment, protectEnvironment, database, runProcess, stageJobs };

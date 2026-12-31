@@ -115,3 +115,106 @@ test('私有检查点不可用时，无论客户端或公开运行状态提供�
   assert.equal(attempts[0].thread,'S28');
   assert.doesNotMatch(JSON.stringify(await call('get')),/spoofed|account-1|foreign/);
 });
+
+test('C51 本机工作台从私有开发检查点恢复，换号、旧记录、只读或伪造线程不能派发', {skip:process.platform==='win32'}, async t=>{
+  const {repo,options,run,latest}=await fixture(t);
+  const {state}=options;
+  const {projectService}=require('../delivery/desktop/http.cjs');
+  const {createService}=require('../delivery/studio/service.cjs');
+  const {artifacts,revisionFor}=require('../delivery/protocol.cjs');
+  const draft=require('../delivery/examples/demo/draft.cjs').drafts(latest).original;
+  draft.project=run.project;
+  const bin=path.dirname(repo),calls=path.join(bin,'calls'),login=path.join(bin,'login');
+  const fake=path.join(bin,'claude');
+  fs.writeFileSync(fake,`#!${process.execPath}
+    const fs=require('node:fs'),args=process.argv.slice(2);
+    if(args[0]==='auth'){
+      console.log(JSON.stringify({loggedIn:true,authMethod:'claude.ai',email:fs.readFileSync(${JSON.stringify(login)},'utf8')}));
+    }else{
+      fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify({args,cwd:process.cwd()})+'\\n');
+      if(args.includes('--resume'))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1700);
+      console.log(JSON.stringify({session_id:'private-001',result:'ok'}));
+    }`,{mode:0o755});
+  fs.writeFileSync(login,'user@example.invalid');
+  const old=process.env.PATH;
+  process.env.PATH=bin+path.delimiter+old;
+  t.after(()=>{process.env.PATH=old});
+  const config={project:run.project,repo,state,platform:draft.platform,defaultAgent:'dev',agents:{dev:{provider:'claude'}}};
+  const tree=path.join(state,'implement'),store=path.join(bin,'blobs');
+  const worker=require('../delivery/worker.cjs').worker(config,tree,{...artifacts(store),root:store});
+  run.revision=revisionFor(draft);
+  const result=await worker({...draft,revision:run.revision,runId:run.id,jobKey:'one',task:draft.tasks[0]},
+    {signal:new AbortController().signal});
+  assert.equal(result.status,'PASS');
+  const taskId=draft.tasks[0].id;
+  run.units={[taskId]:{state:'PASS',attempts:[{result}],commit:result.candidateSha,sessionId:'spoofed'}};
+  const client={info:{},call:async name=>{assert.equal(name,'run_status');return run}};
+  const make=()=>projectService({...options,config,client,resolveOwner:undefined,resumeOwner:undefined},createService);
+  const data={runId:run.id,taskId,decisionId:'D2'};
+  const studio=make();
+  let adapters;
+  const capture=projectService({project:run.project,repo,state,config,client},host=>{adapters=host});
+  t.after(()=>{capture.close();studio.close()});
+  const repair=createRework({...options,resolveOwner:adapters.resolveOwner,resumeOwner:adapters.resumeOwner,privateOwner:true});
+  const request={...data,receipt:'b'.repeat(64),note:'筛选丢失'};
+  const saved=await repair('repair.return',request,{canRun:true});
+  assert.equal(saved.status,'待准备');
+  const rows=()=>fs.readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(rows().length,1);
+  const resume=()=>studio.call('repair.resume',{...data,thread:'spoofed',cwd:repo});
+  fs.writeFileSync(login,'other@example.invalid');
+  const blocked=await resume();
+  assert.match(blocked.reason,/账号/);
+  assert.equal(blocked.branchCount,0);assert.equal(rows().length,1);
+  fs.writeFileSync(login,'user@example.invalid');
+  config.readOnly=true;
+  const readOnly=make();
+  await assert.rejects(readOnly.call('repair.resume',data),/权限/);readOnly.close();
+  config.readOnly=false;
+  assert.equal((await resume()).status,'恢复中');
+  assert.equal((await resume()).status,'恢复中');
+  let ok;
+  for(let i=0;i<70;i++){
+    ok=await studio.call('repair.get',data);
+    if(ok.status!=='恢复中')break;
+    await new Promise(resolve=>setTimeout(resolve,100));
+  }
+  assert.equal(ok.status,'已恢复');
+  assert.equal((await resume()).status,'已恢复');
+  assert.equal(rows().length,2);
+  const sent=rows()[1];
+  assert.equal(sent.args[sent.args.indexOf('--resume')+1],'private-001');
+  assert.match(sent.args.at(-1),/筛选丢失/);
+  assert.equal(await git(sent.cwd,['branch','--show-current']),ok.branch);
+  assert.notEqual(sent.cwd,repo);
+  assert.doesNotMatch(JSON.stringify(ok),/private-001|example.invalid|spoofed/);
+  const marker=path.join(tree,fs.readdirSync(tree).find(name=>/^unit-.*\.json$/.test(name)));
+  const oldMarker=JSON.parse(fs.readFileSync(marker,'utf8'));
+  assert.doesNotMatch(JSON.stringify(oldMarker),/example.invalid/);
+  delete oldMarker.developer.recovery;
+  fs.writeFileSync(marker,JSON.stringify(oldMarker));
+  await assert.rejects(adapters.resolveOwner({run,taskId}),/检查点/);
+});
+
+test('C51 Codex 只核对本机账号及指定线程，不发送对话或建立会话',async()=>{
+  const {nativeIdentity}=require('../delivery/studio/worker-recovery.cjs');
+  const trace=[];
+  let account={type:'chatgpt',email:'a@example.invalid'},thread='old';
+  const probe=async(command,args,onLine)=>{
+    assert.equal(command,'codex');assert.deepEqual(args,['app-server']);
+    let code;
+    const send=(method,params,id)=>{
+      trace.push([method,params]);
+      if(id)onLine(JSON.stringify({id,result:id===2?{account}:{thread:{id:thread}}}),send,finish);
+    };
+    const finish=value=>{code=value};
+    onLine('{"id":1,"result":{}}',send,finish);
+    return {code};
+  };
+  const inspect=()=>nativeIdentity({provider:'codex'},'old',probe);
+  assert.match(await inspect(),/^[a-f0-9]{64}$/);
+  assert.deepEqual(trace,[['initialized',undefined],['account/read',{refreshToken:false}],['thread/read',{threadId:'old',includeTurns:false}]]);
+  thread='other';assert.equal(await inspect(),undefined);
+  account={type:'apiKey'};assert.equal(await inspect(),undefined);
+  assert.equal(await nativeIdentity({provider:'agy-cli'},'old',()=>assert.fail()),undefined);
+});

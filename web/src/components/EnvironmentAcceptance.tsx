@@ -25,9 +25,10 @@ type Result={
   verified:boolean; build?:string; receipt?:string; version?:number; url?:string; round?:number;
   status:string; trial?:boolean; previous?:string; error?:string;
   evidence?:Evidence; archive?:Archive;
-  repair?:{count:number;feedback?:string;thread?:string;owner?:string;round?:number};
+  decisionId?:string;
+  repair?:{count:number;feedback?:string;owner?:string;round?:number;status?:string;reason?:string;canResume?:boolean};
 };
-type Action='open'|'trial'|'archive'|'confirm'|'return';
+type Action='open'|'trial'|'archive'|'confirm'|'return'|'resume';
 
 const icons={
   exit:'M6 6l12 12M6 18 18 6',back:'M8 5 3 10l5 5M3 10h11a6 6 0 0 1 6 6v2',
@@ -237,7 +238,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
   const eligible=!!ready&&!decided&&!conflict&&['待体验','已体验'].includes(status);
   const trial=eligible&&result?.trial===true&&status==='已体验';
   const immersive=!!(eligible||decided);
-  const transfer=action==='confirm'||action==='return';
+  const transfer=action==='confirm'||action==='return'||action==='resume';
   const canExit=!transfer;
   const repairCount=result?.repair?.count??0;
   const archiveCount=result?.archive?1:0;
@@ -260,6 +261,14 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
     setAction(kind);
     setError('');
     try{
+      if(kind==='resume'){
+        if(!result?.repair?.canResume||!result.decisionId||!target)return;
+        const repair=await studioCall<Result['repair']>(projectId,'repair.resume',{
+          runId,taskId:target,decisionId:result.decisionId
+        });
+        if(nonce===active.current)setResult({...result,repair});
+        return;
+      }
       const next=await studioCall<Result>(projectId,'accept.'+kind,{
         runId,taskId:target,...(kind!=='open'?{receipt:result?.receipt||receipt,version:result?.version}:{}),
         ...(kind==='return'?{note:note.trim()}:{})
@@ -270,6 +279,12 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
       if((next.runId&&next.runId!==runId)||(target&&next.taskId&&target!==next.taskId)||
         (!read&&next.verified&&(next.receipt!==result?.receipt||String(next.build)!==String(result?.build)))||
         (next.archive&&next.build&&String(next.archive.build)!==String(next.build)))throw Error('版本冲突');
+      if(kind==='open'&&next.status==='已打回'&&next.taskId&&next.decisionId){
+        next.repair=await studioCall<Result['repair']>(projectId,'repair.get',{
+          runId,taskId:next.taskId,decisionId:next.decisionId
+        });
+        if(nonce!==active.current)return;
+      }
       // A confirmed trial may refresh the service version without changing the
       // deployment. Keep the same iframe and its component state in that case.
       setResult(!read&&next.verified&&next.receipt===result?.receipt?{...next,url:result?.url,summary:result?.summary}:next);
@@ -305,6 +320,23 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
     void request(archive?'archive':'open');
     return ()=>{active.current++;inFlight.current=false};
   },[]);
+  useEffect(()=>{
+    if(result?.repair?.status!=='恢复中'||!result.decisionId||!result.taskId)return;
+    let stopped=false,timer:number;
+    async function poll(){
+      try{
+        const repair=await studioCall<Result['repair']>(projectId,'repair.get',{
+          runId,taskId:result?.taskId,decisionId:result?.decisionId
+        });
+        if(stopped)return;
+        setResult(current=>current?.decisionId===result?.decisionId&&current?{...current,repair}:current);
+        if(repair?.status!=='恢复中')return;
+      }catch{if(stopped)return}
+      timer=window.setTimeout(poll,2500);
+    }
+    timer=window.setTimeout(poll,1500);
+    return ()=>{stopped=true;window.clearTimeout(timer)};
+  },[projectId,runId,result?.taskId,result?.decisionId,result?.repair?.status]);
   useEffect(()=>{
     if(!link||!eligible||trial||action||writing)return;
     const receive=(event:MessageEvent)=>{
@@ -353,7 +385,15 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
       {decided&&result?.archive?<EvidencePane result={result}/>:result?.status==='已打回'?<div className="ea-message">
         <Glyph name="back"/><h3>已打回原任务</h3>
         <p data-testid="repair.feedback">{result.repair?.feedback}</p>
-        {result.repair?.owner&&<small>负责人 {result.repair.owner}　·　第 {result.repair.round} 轮</small>}
+        {result.repair?.owner&&<small>任务 {result.repair.owner}　·　第 {result.repair.round} 轮</small>}
+        <strong data-testid="repair.status" role="status">{action==='resume'?'正在恢复原开发会话':result.repair?.status}</strong>
+        {result.repair?.reason&&action!=='resume'&&<p>{result.repair.reason}</p>}
+        {result.repair?.canResume&&result.decisionId&&!['已恢复','已合入','恢复中'].includes(result.repair.status||'')&&<>
+          <small>使用原开发账号和会话，在独立分支中处理反馈。</small>
+          <button type="button" className="ea-primary" data-testid="repair.resume" disabled={!!action} onClick={()=>request('resume')}>
+            {result.repair.status==='待准备'?'恢复原开发会话':'重试恢复原会话'}
+          </button>
+        </>}
       </div>:eligible&&result?<>
         {link?<iframe key={result.receipt} ref={frame} title="验收环境" data-testid="trial.frame" src={link.href}
           onLoad={()=>frame.current?.contentWindow?.postMessage({type:'devbaton:environment',receipt:result.receipt,build:result.build},link.origin)}
@@ -382,7 +422,7 @@ function Acceptance({projectId,runId,taskId,close,archive,receipt}:Props){
       {link&&eligible&&!writing&&<a href={link.href} target="_blank" rel="noopener noreferrer" title="在新窗口体验" aria-label="在新窗口体验"><Glyph name="open"/></a>}
       <span className="ea-space"/>
       {decided?<>{result?.archive&&<button type="button" disabled={!!action} data-testid="archive.open" onClick={()=>request('archive')}><Glyph name="proof"/>读取归档</button>}
-        <button type="button" className="ea-primary" onClick={dismiss}>完成</button></>:
+        <button type="button" className="ea-primary" disabled={!canExit} onClick={dismiss}>完成</button></>:
         !writing&&!result?.tasks&&<>
           {!eligible&&<button type="button" disabled={!!action} onClick={()=>request(archive?'archive':'open')}><Glyph name="retry"/>重新读取</button>}
           {eligible&&!trial&&<button type="button" data-testid="trial.record" disabled={!!action} onClick={()=>request('trial')}>我已体验</button>}

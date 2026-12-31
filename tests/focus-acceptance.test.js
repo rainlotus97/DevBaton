@@ -166,11 +166,23 @@ test('blocked acceptance stays compact and readable in both themes, task search 
  const page=await browser.newPage({viewport:{width:1280,height:720}});
  const errors=[];page.on('pageerror',error=>errors.push(error.message));
  const calls=[];
+ let repair,attempts=0;
  await page.route('**/*',async route=>{
    const req=route.request();
    if(req.url()==='http://localhost/studio/project'){
      const {args,action}=req.postDataJSON();
      calls.push([action,args.taskId]);
+     if(repair){
+       if(action==='accept.open')return route.fulfill({json:{verified:true,runId:'run1',taskId:'T11',
+         receipt:'receipt',version:3,status:'已打回',decisionId:'D3',repair:{count:1,status:'待准备'}}});
+       assert.deepEqual(args,{runId:'run1',taskId:'T11',decisionId:'D3'});
+       if(action==='repair.resume'){
+         attempts++;
+         repair={...repair,status:'已恢复',reason:undefined};
+         return route.fulfill({json:{...repair,status:'恢复中'}});
+       }else assert.equal(action,'repair.get');
+       return route.fulfill({json:repair});
+     }
      return route.fulfill({json:await s.read(args)});
    }
    if(req.url()==='http://localhost/'){
@@ -180,12 +192,15 @@ test('blocked acceptance stays compact and readable in both themes, task search 
  });
  page.setDefaultTimeout(12000);
  const node=id=>page.getByTestId(id);
- for(const [theme,width,height] of [['light',1280,720],['dark',1040,620]]){
-   await page.setViewportSize({width,height});
+ const loadApp=async(theme='dark')=>{
    await page.goto('http://localhost/');
    await page.evaluate(key=>localStorage.setItem('devbaton.factory.theme',key),theme);
    for(const file of assets)if(file.path.endsWith('.css'))await page.addStyleTag({content:file.text});
    await page.addScriptTag({content:assets.find(a=>a.path.endsWith('.js')).text});
+ };
+ for(const [theme,width,height] of [['light',1280,720],['dark',1040,620]]){
+   await page.setViewportSize({width,height});
+   await loadApp(theme);
    await node('accept.overview').waitFor();
    await page.getByText('评审缺少回归记录',{exact:false}).first().waitFor();
    assert.match(await node('accept.progress').textContent(),/17\s*\/\s*19/);
@@ -216,5 +231,16 @@ test('blocked acceptance stays compact and readable in both themes, task search 
  await node('accept.trial').click();
  assert.equal(await node('accept.confirm').isDisabled(),true);
  assert.deepEqual(calls.at(-1),['accept.open','T11']);
+ repair={count:1,status:'恢复失败',reason:'请登录原开发账号',feedback:'已保留',canResume:true};
+ await loadApp();
+ await page.getByText('请登录原开发账号',{exact:true}).waitFor();
+ assert.equal(attempts,0);
+ await node('repair.resume').evaluate(button=>{button.click();button.click()});
+ await page.getByText('已恢复',{exact:true}).waitFor();
+ assert.equal(attempts,1);
+ await loadApp();
+ await page.getByText('已恢复',{exact:true}).waitFor();
+ assert.equal(await node('repair.resume').count(),0);
+ assert.equal(attempts,1);
  assert.deepEqual(errors,[]);
 });

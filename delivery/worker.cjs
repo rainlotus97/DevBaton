@@ -350,6 +350,7 @@ function worker(config, stateDir, artifacts) {
     function recordSession(returned) {
       const next = typeof returned === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,255}$/.test(returned) ? returned : sessionId;
       checkpoint.developer = { owner, sessionId: supportsResume(options) ? next : undefined };
+      if(account&&next&&(!sessionId||previous?.account===account))checkpoint.developer.account=account;
       writeAtomic(marker, JSON.stringify(checkpoint));
     }
     const activeFile = path.join(stateDir, `${workerKey}.pid`);
@@ -361,7 +362,8 @@ function worker(config, stateDir, artifacts) {
       }
       requireThat(!alive, 'The previous writer still owns this worktree');
     }
-    let result;
+    let result,account;
+    const {nativeIdentity}=require('./studio/worker-recovery.cjs');
     try {
       const input = mode === 'repair' ? request : await mountComponents(request, stateDir, artifacts);
       let prompt = taskCard(input, checkpoint.inputSha, artifacts, mode);
@@ -378,6 +380,7 @@ function worker(config, stateDir, artifacts) {
         !request.sourceContext?.partial && !request.task.readPaths?.length && !request.failure && !prompt.includes('"details":') &&
         Buffer.byteLength(config.projectRules||'')<=4096 &&
         await ((options.provider==='dsh'||embedded&&options.multiFile)?compactEdit.prepareGroup:compactEdit.prepare)(directory,checkpoint.inputSha,request.task,signal);
+      if(!edit&&!embedded)account=await nativeIdentity(options,sessionId).catch(()=>undefined);
       if(embedded){
         if(!edit||dependencies.length|| (await changedFiles(directory,checkpoint.inputSha,signal)).length){
           return {status:'REVIEW',code:'PI_SCOPE',agent:provider,
@@ -441,6 +444,11 @@ function worker(config, stateDir, artifacts) {
       await git(directory, ['commit', '-m', subject], signal);
     }
     const candidateSha = await git(directory, ['rev-parse', 'HEAD'], signal);
+    if(account&&checkpoint.developer?.account===account&&result.sessionId&&checkpoint.developer.sessionId===result.sessionId&&
+       (!sessionId||sessionId===result.sessionId)&&account===await nativeIdentity(options,result.sessionId).catch(()=>undefined)){
+      checkpoint.developer.recovery={account,commit:candidateSha,project:config.project,paths:request.task.paths};
+      writeAtomic(marker,JSON.stringify(checkpoint));
+    }
     return { ...state, status: 'PASS', candidateSha, files, version: VERSION, inputSha: checkpoint.inputSha };
   };
 }

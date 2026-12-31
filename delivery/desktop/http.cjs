@@ -88,6 +88,7 @@ function serveStudio(registry,create){
       }
       if(!entry){
         const context={project:id,repo:root,state:demo?registry.root:cfg.state||registry.root,config:cfg,preview:demo,client:p,
+          currentConfig:()=>registry.registeredConfigs?.().find(v=>v.id===id),
           previewBaselines:demo&&registry.previewProject===id&&registry.previewBaselines===true};
         entry={key,canRun,service:create(context)};services.set(id,entry);
       }
@@ -140,7 +141,8 @@ function projectService(context,extend){
   const baseline=require('../verify/theme-baselines.cjs').createBaselines(context);
   const getRun=runId=>client.call('run_status',{runId});
   const review=require('../studio/independent-review.cjs').createReview({...context,getRun});
-  const extra=extend?.({...context,access,getRun,talk});
+  const recovery=canRun?require('../studio/worker-recovery.cjs').createWorkerRecovery({...context,getRun}):{privateOwner:true};
+  const extra=extend?.({...context,...recovery,access,getRun,talk});
   return {...talk,async call(name,args={}){
     if(name.startsWith('baseline.')){
       if(!['baseline.list','baseline.preview','baseline.verify','baseline.confirm','baseline.restore'].includes(name))

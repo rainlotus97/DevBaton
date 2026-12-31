@@ -6,6 +6,9 @@ const {id,requireThat,revisionFor,SHA,HASH}=require('../protocol.cjs');
 const {git,worktree}=require('../git.cjs');
 const {publicText}=require('./sessions.cjs');
 
+const {RecoveryError}=require('./worker-recovery.cjs');
+const safeReason=(error,fallback)=>error instanceof RecoveryError?error.message:fallback;
+const missing='缺少可信开发检查点，反馈已保留，不会新建会话';
 const pending=new Map();
 const merged=run=>['merged','already-merged'].includes(run?.mergeResult?.status)&&
   SHA.test(run.mergeResult.sha)&&Number.isSafeInteger(run.pr?.number)&&run.pr.number>0&&
@@ -20,7 +23,7 @@ const sameCheckout=async(a,b)=>{
 // Browser data identifies a decision. Account, thread, commit, build and
 // writable locations are resolved exclusively through trusted local providers.
 function createRework({project,repo,state,getRun,deployment,resolveOwner,
-  resumeOwner,refreshDev,devRef='refs/remotes/origin/dev'}){
+  resumeOwner,privateOwner=false,refreshDev,devRef='refs/remotes/origin/dev'}){
   const root=fs.realpathSync(repo);
   const directory=path.join(state,'studio',revisionFor([project,root]));
   const trees=path.join(directory,'repairs');
@@ -44,13 +47,19 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
   }
   function view(row){
     const {key,identity,sourceDirectory,pid,...visible}=row;
+    if(privateOwner)delete visible.thread;
+    if(visible.status==='恢复中'&&pid){
+      try{process.kill(pid,0)}catch(error){
+        if(error.code==='ESRCH'){visible.status='恢复失败';visible.reason='原执行服务已中断，请检查工作目录后重试'}
+      }
+    }
     return {...visible,owner:row.taskId,count:1,branchCount:row.branch?1:0,originalStatus:'已合入',fresh:0,feedback:'已保留'};
   }
-  async function owner(run,taskId){
+  async function owner(run,taskId,verify=false){
     // A public run, a chat thread, and the browser are never proof of the
     // developer identity. Only a private worker checkpoint can establish it.
     if(typeof resolveOwner!=='function')return;
-    const value=await resolveOwner({run,taskId});
+    const value=await resolveOwner({run,taskId,verify});
     if(!value||!validId(value.thread)||!validId(value.engine)||typeof value.account!=='string'||
       !value.account.trim()||!path.isAbsolute(value.cwd||''))return;
     const {engine,thread,account,cwd}=value;
@@ -69,7 +78,8 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
       env.smoke==='通过'&&HASH.test(receipt)&&env.receipt===receipt&&HASH.test(env.digest)&&
       typeof env.build==='string'&&env.build,'部署环境或证据已变化，请刷新验收');
     const evidence={build:env.build,commit:env.commit,receipt,digest:env.digest,sourceSha:env.sourceSha,environment:env.environment};
-    const dev=await owner(run,taskId).catch(()=>undefined);
+    let dev,reason;
+    try{dev=await owner(run,taskId)}catch(error){reason=safeReason(error,missing)}
     // A new Runner starts at round 1. Preserve the feedback chain across
     // independent Runner IDs without mutating any earlier merge receipt.
     const previous=store(db=>db.prepare(`SELECT body FROM repairs WHERE
@@ -80,7 +90,7 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
     const row={key,runId,taskId,decisionId,note,evidence,originalPr:env.pr,
       round:Math.max(run.round,parent?.round||0)+1,previousDecisionId:parent?.decisionId,
       thread:dev?.thread,identity:dev&&binding(dev),sourceDirectory:dev?.cwd,
-      status:dev?'待准备':'待恢复',checks:'待重验',createdAt:new Date().toISOString(),
+      status:dev?'待准备':'待恢复',reason:dev?undefined:reason||missing,checks:'待重验',createdAt:new Date().toISOString(),
       regression:{id:'R-'+key.slice(0,20),owner:taskId,check:'functional',title:'环境返修回归',feedback:note}};
     const build=revisionFor([runId,taskId,env.build,env.commit]);
     store(db=>db.prepare('INSERT OR IGNORE INTO repairs VALUES (?,?,?)').run(key,build,JSON.stringify(row)));
@@ -101,7 +111,7 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
       }
       requireThat(SHA.test(baseSha),'缺少 dev');
       await git(root,['merge-base','--is-ancestor',row.evidence.commit,baseSha]);
-    }catch{return save(row,{status:'基线不符'})}
+    }catch{return save(row,{status:'基线不符',reason:'无法核对最新 dev 与原合入提交，请检查远端后重试'})}
     const suffix=row.key.slice(0,24),branch='repair/'+suffix;
     try{
       const cwd=await worktree(root,trees,suffix,baseSha);
@@ -109,8 +119,8 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
       const current=await git(cwd,['branch','--show-current']);
       if(!current)await git(cwd,['switch','-c',branch]);
       else requireThat(current===branch,'返修目录已切换');
-    }catch{return save(row,{status:'待恢复'})}
-    return save(row,{baseSha,branch,status:'待恢复'});
+    }catch{return save(row,{status:'待恢复',reason:'无法创建独立返修分支，请检查工作目录'})}
+    return save(row,{baseSha,branch,status:'待恢复',reason:undefined});
   }
   async function resume(row){
     if(row.status==='已恢复'||row.newPr)return row;
@@ -118,33 +128,42 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
       try{process.kill(row.pid,0);return row}
       catch(error){if(error.code!=='ESRCH')return row}
     }
-    if(!row.identity){
+    let dev,cwd;
+    try{
       const original=await getRun(row.runId);
       requireThat(original?.id===row.runId&&original.project===project&&merged(original)&&
         row.evidence.commit===original.mergeResult.sha&&original.pr.number===row.originalPr,'原合入记录不符');
-      const checkpoint=await owner(original,row.taskId).catch(()=>undefined);
-      if(!checkpoint)return row;
-      row=save(row,{thread:checkpoint.thread,identity:binding(checkpoint),sourceDirectory:checkpoint.cwd});
-    }
-    if(typeof resumeOwner!=='function')return save(row,{status:'恢复失败'});
+      dev=await owner(original,row.taskId,true);
+      if(!dev)return save(row,{status:'待恢复',reason:missing});
+      requireThat(await sameCheckout(root,dev.cwd),'原工作目录不符');
+      if(!row.identity)row=save(row,{thread:dev.thread,identity:binding(dev),sourceDirectory:dev.cwd});
+      requireThat(binding(dev)===row.identity&&dev.cwd===row.sourceDirectory,'原开发者身份不符');
+    }catch(error){return save(row,{status:row.identity?'恢复失败':'待恢复',reason:safeReason(error,'请检查原账号、开发目录和合入记录')})}
+    if(typeof resumeOwner!=='function')return save(row,{status:'恢复失败',reason:'未连接原开发执行器'});
     const ready=await prepare(row);
     if(!ready.branch)return ready;
-    let dev,cwd;
     try{
-      dev=await owner(await getRun(row.runId),row.taskId);
-      requireThat(dev&&binding(dev)===row.identity&&dev.cwd===row.sourceDirectory&&await sameCheckout(root,dev.cwd),'原开发者身份不符');
       cwd=fs.realpathSync(path.join(trees,row.key.slice(0,24)));
       requireThat(await sameCheckout(root,cwd)&&await git(cwd,['branch','--show-current'])===ready.branch&&
         await git(cwd,['rev-parse','HEAD'])===ready.baseSha,'返修目录不符');
-    }catch{return save(ready,{status:'恢复失败'})}
-    const active=save(ready,{status:'恢复中',pid:process.pid,attempt:(ready.attempt||0)+1});
-    try{
-      const result=await resumeOwner({...dev,cwd,decisionId:row.decisionId,taskId:row.taskId,runId:row.runId,
-        branch:ready.branch,baseSha:ready.baseSha,note:row.note,round:row.round,
-        regression:structuredClone(row.regression),evidence:structuredClone(row.evidence)});
-      requireThat(binding(result)===row.identity&&result.cwd===cwd,'原开发线程不可用');
-    }catch{return save(active,{status:'恢复失败',pid:null})}
-    return save(active,{status:'已恢复',pid:null});
+    }catch{return save(ready,{status:'恢复失败',reason:'返修分支或工作目录已变化'})}
+    const active=save(ready,{status:'恢复中',reason:undefined,pid:process.pid,attempt:(ready.attempt||0)+1});
+    async function dispatchOwner(){
+      try{
+        const result=await resumeOwner({...dev,cwd,decisionId:row.decisionId,taskId:row.taskId,runId:row.runId,
+          branch:ready.branch,baseSha:ready.baseSha,note:row.note,round:row.round,
+          regression:structuredClone(row.regression),evidence:structuredClone(row.evidence)});
+        requireThat(binding(result)===row.identity&&result.cwd===cwd,'原开发线程不可用');
+      }catch(error){return save(active,{status:'恢复失败',reason:safeReason(error,'原开发会话无法恢复，请检查执行器后重试'),pid:null})}
+      return save(active,{status:'已恢复',pid:null});
+    }
+    // A developer turn can outlive the HTTP deadline. Keep the durable PID
+    // lease while it runs and let the caller poll without sending another turn.
+    const turn=dispatchOwner();
+    if(!privateOwner)return turn;
+    let timer;
+    try{return await Promise.race([turn,new Promise(resolve=>{timer=setTimeout(()=>resolve(active),1500)})])}
+    finally{clearTimeout(timer)}
   }
   async function verify(row,repairRunId){
     if(row.newPr&&row.repairRunId===repairRunId)return row;
@@ -174,12 +193,15 @@ function createRework({project,repo,state,getRun,deployment,resolveOwner,
         requireThat(row.evidence.receipt===args.receipt&&row.note===args.note?.trim(),'重复决定内容冲突');
       }else{
         requireThat(row,'返修决定不存在');
-        if(action==='repair.prepare')row=await prepare(row);
+        if(action==='repair.prepare'){
+          requireThat(!privateOwner,'本机返修需明确恢复原开发会话');
+          row=await prepare(row);
+        }
         else if(action==='repair.resume')row=await resume(row);
         else if(action==='repair.verify')row=await verify(row,args.repairRunId);
         else requireThat(action==='repair.get','未知返修操作');
       }
-      return view(row);
+      return {...view(row),canResume:access.canRun===true&&typeof resumeOwner==='function'};
     }
     const task=(pending.get(lock)||Promise.resolve()).then(dispatch,dispatch);
     pending.set(lock,task);
