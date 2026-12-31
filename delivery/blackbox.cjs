@@ -1,5 +1,5 @@
 // Shared by draft validation, imported case libraries, and both UI executors.
-const { isRecord, requireThat, artifactRef, hash } = require('./protocol.cjs');
+const { isRecord, requireThat, artifactRef, hash, revisionFor, SHA, HASH } = require('./protocol.cjs');
 
 const controls = ['visible', 'text', 'value', 'checked', 'enabled', 'selected'];
 const common = {
@@ -101,8 +101,45 @@ function expected(step) {
     scroll: step.direction === 'up' ? '向上滚动' : '向下滚动', back: '返回上一页', go: '页面打开', reload: '页面刷新', relaunch: '应用重启' })[step.action];
 }
 
+// A contract is deliberately separate from validateWeb. It has no screen,
+// accepts one read-only operation per case and never proves a control action.
+function validateContract(test) {
+  const step = test?.steps?.[0];
+  requireThat(test?.contractOnly === true && test.check === 'functional' && Array.isArray(test.steps) &&
+    test.steps.length === 1 && step?.action === 'response' && (step.method === undefined || step.method === 'GET') &&
+    Object.keys(step).every(k => ['action','method','path','status','field','value'].includes(k)) &&
+    stable(step.path) && /^\/(?!\/)/.test(step.path) && !/[\\?#%]/.test(step.path) &&
+    new URL(step.path,'http://localhost').pathname === step.path &&
+    Number.isInteger(step.status) && step.status >= 200 && step.status < 300 &&
+    stable(step.field) && (step.value === null || ['string','boolean'].includes(typeof step.value) ||
+      Number.isFinite(step.value)), '纯接口用例须指定单个本地 GET、成功状态码和响应字段值');
+  return step;
+}
+
+function contractLog(assertion) {
+  const {id, candidateSha, requestHash, httpStatus, bodyHash, observed, at} = assertion;
+  return {id, candidateSha, requestHash, httpStatus, bodyHash, observed, at};
+}
+
+function validContract(test,row,platform,red=false) {
+  const step = validateContract(test);
+  const a = row.lastAssertion;
+  const status = red ? 'FAIL' : 'PASS';
+  return platform === 'web' && row.id === test.id && row.status === status &&
+    row.capture?.status === 'contract' && !row.frames && row.steps === 1 && row.assertions === 1 &&
+    (!red || (row.category === 'ASSERTION' && !row.timeout && row.step === 1)) &&
+    a.id === test.id && a.step === 1 && a.status === status && a.action === 'response' && a.method === 'GET' &&
+    a.httpStatus === step.status && a.requestHash === revisionFor(step) && a.expected === revisionFor(step.value) &&
+    HASH.test(a.bodyHash) && HASH.test(a.observed) && (a.observed !== a.expected) === red &&
+    SHA.test(a.candidateSha) && a.candidateSha === row.capture.candidateSha && Number.isFinite(Date.parse(a.at)) &&
+    Number.isFinite(a.durationMs) && a.durationMs >= 0 &&
+    artifactRef(row.trace).type === 'api/steps' && row.trace.sha256 === revisionFor([a]) &&
+    artifactRef(row.log).type === 'test/log' && row.log.sha256 === revisionFor(contractLog(a));
+}
+
 function validBlackboxEvidence(test, row, platform) {
   try {
+    if (test.contractOnly === true) return validContract(test,row,platform);
     if (!['web', 'arkui'].includes(platform)) return false;
     (platform === 'web' ? validateWeb : validateNative)(test);
     test = normalized(test);
@@ -120,11 +157,24 @@ function validBlackboxEvidence(test, row, platform) {
 
 // Compare the actual sequence, including intermediate assertions, without
 // exposing values entered into controls or URLs with query strings.
-function checkedTrace(test, row, platform, artifacts, candidateSha) {
-  requireThat(validBlackboxEvidence(test, row, platform), '缺少用例断言');
+function checkedTrace(test, row, platform, artifacts, candidateSha, red = false) {
+  if (test.contractOnly === true) {
+    requireThat(validContract(test,row,platform,red) && (!candidateSha || row.capture.candidateSha === candidateSha),
+      '接口契约回执与用例或候选版本不符');
+    const rows = JSON.parse(artifacts.get(row.trace));
+    requireThat(revisionFor(rows) === row.trace.sha256 && hash(artifacts.get(row.log)) === row.log.sha256,
+      '接口契约留证不完整');
+    return rows;
+  }
+  if (red) {
+    requireThat(row.id === test.id && row.status === 'FAIL' && row.category === 'ASSERTION' && !row.timeout &&
+      row.capture?.status === 'captured' && Number.isInteger(row.step) && row.step > 0 && row.step <= test.steps.length &&
+      row.steps === row.step - 1 && artifactRef(row.trace).type === (platform === 'web' ? 'web/steps' : 'uitest/steps'),
+      '基线没有可复核的失败断言');
+  } else requireThat(validBlackboxEvidence(test, row, platform), '缺少用例断言');
   test = normalized(test);
   const rows = JSON.parse(artifacts.get(row.trace));
-  requireThat(Array.isArray(rows) && rows.length === test.steps.length, '步骤记录不完整');
+  requireThat(Array.isArray(rows) && rows.length === (red ? row.step : test.steps.length), '步骤记录不完整');
   const snapshots = new Set();
   if (row.capture) {
     requireThat(!candidateSha || row.capture.candidateSha === candidateSha, '步骤证据版本不匹配');
@@ -136,9 +186,10 @@ function checkedTrace(test, row, platform, artifacts, candidateSha) {
       (platform === 'arkui' && row.capture.status === 'unavailable' && row.capture.reason &&
        row.capture.code === 'SCREENSHOT_UNAVAILABLE'), '截图证据无效');
   }
-  for (const [index, step] of test.steps.entries()) {
+  for (const [index, step] of test.steps.slice(0, rows.length).entries()) {
     const result = rows[index];
-    requireThat(result.step === index + 1 && result.status === 'PASS' && result.testId === step.testId &&
+    const failure = red && index === rows.length - 1;
+    requireThat(result.step === index + 1 && result.status === (failure ? 'FAIL' : 'PASS') && result.testId === step.testId &&
       result.client === step.client && result.action === step.action && result.expected === brief(expected(step)), '步骤与用例不一致');
     if (row.capture) {
       requireThat(Number.isFinite(result.durationMs) && result.durationMs >= 0 && result.at, '步骤时间无效');
@@ -157,6 +208,20 @@ function checkedTrace(test, row, platform, artifacts, candidateSha) {
       }
       if (row.capture.status === 'captured' && (controls.includes(step.action) || index === rows.length - 1))
         requireThat(result.frame != null, '关键步骤缺少截图');
+    }
+    if (failure) {
+      const mismatch = controls.includes(step.action) && step.action !== 'visible';
+      // Redirects, permission failures, throttling and service errors do not
+      // establish a failing product assertion. A field mismatch must refer to
+      // the exact field observed by the approved response step.
+      const response = step.action === 'response' && typeof result.observed === 'string' &&
+        ((/^HTTP 2\d{2}$/.test(result.observed) && result.observed !== 'HTTP ' + step.status) ||
+          (step.status >= 200 && step.status < 300 && step.field &&
+            result.observed.startsWith('HTTP ' + step.status + ' · ' + step.field + '=')));
+      requireThat((mismatch || response) && result.observed != null && result.observed !== '[已隐藏]' &&
+        result.expected !== result.observed && row.observed === result.observed && row.expected === result.expected &&
+        row.frame === result.frame && row.action === result.action && row.testId === result.testId, '基线未记录实际值差异');
+      continue;
     }
     if (controls.includes(step.action)) {
       requireThat(result.observed === result.expected && (step.action === 'visible' || step.value === result.expected ||
@@ -224,4 +289,4 @@ function caseRecord(test, type, artifacts) {
   };
 }
 
-module.exports = { controls, normalized, validateWeb, validateNative, isBlackbox, validBlackboxEvidence, checkedTrace, routeKey, brief, caseRecord };
+module.exports = { validateContract, contractLog, controls, normalized, validateWeb, validateNative, isBlackbox, validBlackboxEvidence, checkedTrace, routeKey, brief, caseRecord };
