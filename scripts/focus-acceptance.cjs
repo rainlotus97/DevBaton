@@ -30,8 +30,11 @@ async function measure({draft,output,mode,workers=2,stepTimeoutMs=12000,pairs}){
  const plan=revisionFor(draft);
  const themed=c=>pairs&&/^C3[4-8]$/.test(c.id);
  const scene=c=>mode==='candidate'&&['C01','C02','C10','C11','C12','C13','C17','C62','C63','C65','C66'].includes(c.id);
- const batches=split(draft.cases.filter(c=>!themed(c)&&!scene(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
- for(const c of draft.cases.filter(c=>themed(c)||scene(c)))batches.push([c]);
+ // Discussion state lives on the host, independently of browser profiles.
+ // A sent message, cancelled turn or draft may not bleed into the next case.
+ const discussion=c=>/^C(0[789]|1[689]|2[0-5])$/.test(c.id);
+ const batches=split(draft.cases.filter(c=>!themed(c)&&!scene(c)&&!discussion(c)),Math.max(1,Math.min(10,Math.floor(120000/stepTimeoutMs))));
+ for(const c of draft.cases.filter(c=>themed(c)||scene(c)||discussion(c)))batches.push([c]);
  check(!pairs||JSON.parse(fs.readFileSync(pairs[0]+'-themes.json')).sourceSha===draft.baseSha,'Reference revision mismatch');
  const jobs=batches.map((cases,i)=>({cases,i}));
  const results=new Map();
