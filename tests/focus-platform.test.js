@@ -55,3 +55,12 @@ test('workbench embeds custom discussion styles even when the card bundle exclud
   const html=require('../delivery/desktop.cjs').html();
   for(const style of ['.qd-layer{','.studio-picker{'])assert.ok(html.includes(style));
 });
+test('a local isolated reference editor cannot authorize review or model calls',async t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'fixture-pair-'));
+ const studio=require('../delivery/desktop/http.cjs').projectService({project:'pilot',repo:dir,state:dir,
+   client:{info:{}},preview:true,previewBaselines:true});
+ t.after(()=>{studio.close();fs.rmSync(dir,{recursive:true,force:true})});
+ assert.equal((await studio.call('baseline.list')).canManage,true);
+ await assert.rejects(studio.call('review.save',{cross:true}),/权限/);
+ await assert.rejects(studio.call('talk.send',{id:'x'}),/只读/);
+});

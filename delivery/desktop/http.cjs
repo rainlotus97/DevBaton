@@ -82,7 +82,8 @@ function serveStudio(registry,create){
       let entry=services.get(id);
       if(entry&&entry.key!==key)return deny(409,'项目绑定已更改，请重新连接工作台');
       if(!entry){
-        const context={project:id,repo:root,state:demo?registry.root:cfg.state||registry.root,config:cfg,preview:demo,client:p};
+        const context={project:id,repo:root,state:demo?registry.root:cfg.state||registry.root,config:cfg,preview:demo,client:p,
+          previewBaselines:demo&&registry.previewProject===id&&registry.previewBaselines===true};
         entry={key,service:create(context)};services.set(id,entry);
       }
       const service=entry.service;
@@ -136,7 +137,10 @@ function projectService(context,extend){
     if(name.startsWith('baseline.')){
       if(!['baseline.list','baseline.preview','baseline.verify','baseline.confirm','baseline.restore'].includes(name))
         throw Error('不允许从面板写入采集结果');
-      return baseline(name,args,access);
+      // The pilot's registry is an ephemeral, isolated project. Only baseline
+      // promotion there can be enabled by its local test host, never by a request.
+      return baseline(name,args,preview&&context.previewBaselines===true
+        ?{actor:'isolated-pilot',canManage:true}:access);
     }
     if(name.startsWith('review.'))return review(name,args,access);
     if(name==='requirements.prepare'){
