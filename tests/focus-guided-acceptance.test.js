@@ -24,7 +24,7 @@ test('external acceptance keeps the board out of the trial, scopes decisions and
     import React from 'react';import {createRoot} from 'react-dom/client';
     import {EnvironmentAcceptance} from './web/src/components/EnvironmentAcceptance';
     const root=createRoot(document.getElementById('app'));
-    window.show=()=>root.render(<EnvironmentAcceptance projectId="demo" runId="r1" taskId="T01" onTask={id=>window.selected=id} close={()=>root.render(null)}/>);
+    window.show=(task="T01")=>root.render(<EnvironmentAcceptance projectId="demo" runId="r1" taskId={task} onTask={id=>window.selected=id} close={()=>root.render(null)}/>);
     window.show();
   `},write:false,bundle:true,outfile:'guide.js',define:{'process.env.NODE_ENV':'"production"'}}).outputFiles;
   const browser=await launchBrowser(require('playwright-core').chromium);
@@ -79,7 +79,7 @@ test('external acceptance keeps the board out of the trial, scopes decisions and
   assert.equal(trial.url(),env.url);
   assert.equal(await trial.evaluate(()=>window.opener===null),true);
   await trial.close();
-  assert.deepEqual(calls,[['accept.open','T01']]);
+  assert.deepEqual(calls,[['accept.open','T01'],['accept.groups',undefined]]);
   await q('trial.record').click();
   await page.getByRole('alert').waitFor();
   assert.ok(await q('accept.confirm').isDisabled());
@@ -161,6 +161,56 @@ test('external acceptance keeps the board out of the trial, scopes decisions and
     await q('accept.exit').click();
     await page.locator('.ea-root').waitFor({state:'detached'});
   }
-  assert.deepEqual(calls,Array(3).fill([['accept.open','T01'],['accept.trial','T01']]).flat());
+  assert.deepEqual(calls,Array(3).fill([['accept.open','T01'],['accept.groups',undefined],['accept.trial','T01']]).flat());
+  // P14 — a real local acceptance store, with a 100-task build and one stale case.
+  const ids=Array.from({length:100},(_,i)=>'F'+(i+1));
+  run.units=Object.fromEntries(ids.map(id=>[id,{state:'PASS'}]));
+  run.tasks=ids.map(id=>({id,title:'功能 '+id}));
+  run.platform='web';
+  run.caseExpectations=ids.map(owner=>({owner,id:'C'+owner,check:'functional',expected:'ready'}));
+  run.evidence=[{version:require('../delivery/protocol.cjs').VERSION,platform:'web',candidateSha:run.candidateSha,
+    check:'functional',status:'PASS',cases:ids.slice(0,99).map(id=>({id:'C'+id,status:'PASS',trace:{sha256:'c'.repeat(64)}}))}];
+  const groups=[{feature:'看板',platform:'web',path:'/board',tasks:ids.slice(0,3)},
+    {feature:'详情',platform:'web',path:'/details',tasks:ids.slice(3,99)},
+    {feature:'历史',platform:'web',path:'/old',tasks:ids.slice(-1)}];
+  service=createAcceptance({state:path.join(state,'groups'),repo:state,project:run.project,getRun:async()=>run,
+    config:{acceptanceEnvironment:{presentation:'external',groups}},deployment:async()=>env,
+    verifyTrial:async(e,g,actor)=>exercised&&g.path==='/board'&&actor==='tester',
+    rework:async(_,args)=>({count:1,status:'待准备',feedback:args.note,canResume:true})});
+  await page.evaluate(()=>window.show(null));
+  await q('accept.selectEligible').click();
+  assert.equal(await q('accept.selection').innerText(),'已选 3 项');
+  await q('accept.taskFilter').fill('F100');
+  assert.equal(await q('accept.selection').count(),0);
+  assert.ok(await page.getByRole('checkbox',{name:'勾选 功能 F100'}).isDisabled());
+  await q('accept.taskFilter').fill('');
+  await q('accept.selectEligible').click();
+  await page.getByRole('checkbox',{name:'勾选 功能 F2',exact:true}).click();
+  assert.equal(await q('accept.selection').innerText(),'已选 2 项');
+  await q('accept.batchTrial').click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await q('accept.batchConfirm').count(),0);
+  exercised=true;
+  await q('accept.batchTrial').click();
+  await q('accept.batchConfirm').click();
+  await page.waitForFunction(()=>window.selected==='F2');
+  assert.match(await q('accept.completed').innerText(),/2\s*\/\s*100/);
+  assert.equal(await q('accept.selection').count(),0);
+  await q('accept.return').click();
+  await q('return.note').fill('任务信息不准确');
+  await q('return.submit').click();
+  assert.match(await q('repair.feedback').innerText(),/任务信息不准确[\s\S]*board[\s\S]*CF2/);
+  await q('accept.next').click();
+  await page.waitForFunction(()=>window.selected==='F4');
+  await q('accept.exit').click();
+  await page.locator('.ea-root').waitFor({state:'detached'});
+  await page.evaluate(()=>window.show(null));
+  await q('accept.selectEligible').waitFor();
+  assert.match(await page.locator('.ea-member[aria-current=true]').innerText(),/功能 F4/);
+  assert.match(await q('accept.completed').innerText(),/3\s*\/\s*100/);
+  await page.evaluate(()=>window.show('F99'));
+  await page.waitForFunction(()=>window.selected==='F99');
+  await q('accept.selectEligible').click();
+  assert.equal(await q('accept.selection').innerText(),'已选 96 项');
   assert.deepEqual(errors,[]);
 });

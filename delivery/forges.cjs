@@ -226,11 +226,15 @@ function createForgeClient(provider, settings, branch, request, signal) {
       },
       async merge(number, sha) {
         const doMethod = mergeMethod === 'squash' ? 'squash' : mergeMethod === 'rebase' ? 'rebase' : 'merge';
-        const result = await call(base + '/' + number + '/merge', {
+        await call(base + '/' + number + '/merge', {
           method: 'POST',
           body: JSON.stringify({ Do: doMethod, head_commit_id: sha })
         });
-        return { merged: result?.merged !== false, sha: result?.sha || sha };
+        const pr=await call(base+'/'+number);
+        const confirmed=pr?.number===number&&pr.merged===true&&pr.head?.sha===sha&&pr.head?.ref===branch&&
+          pr.base?.ref===target&&[pr.head,pr.base].every(s=>s.repo?.full_name===repository)&&
+          /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(pr.merge_commit_sha)&&!/^0+$/.test(pr.merge_commit_sha);
+        return confirmed?{merged:true,sha:pr.merge_commit_sha}:{merged:false};
       }
     };
   }

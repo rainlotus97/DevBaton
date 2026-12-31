@@ -338,3 +338,76 @@ test('desktop acceptance requires matching native build, platform, and a provide
  const done=await call('accept.confirm',trial,access);
  assert.equal(done.archive.evidence.desktopPlatform,'darwin');
 });
+
+test('P12 one feature, two paths, atomic decisions and per-task proof on the current build',async t=>{
+ const s=fixture(t),{run,env}=s;
+ const ids=['T01','T02','T03','T04','T05','T06'];
+ env.desktopPlatform='darwin';
+ run.platform='web';
+ run.units=Object.fromEntries(ids.map(id=>[id,{state:'PASS'}]));
+ run.caseExpectations=ids.map((owner,i)=>({owner,id:'C'+i,check:i<4?'functional':'cmd',expected:'ready'}));
+ const common={version:VERSION,platform:run.platform,project:run.project,round:run.round,revision:run.revision,candidateSha:run.candidateSha,status:'PASS'};
+ run.evidence=[{...common,check:'functional',cases:ids.slice(0,4).map((_,i)=>({id:'C'+i,status:'PASS',trace:{sha256:'c'.repeat(64)}}))},
+   {...common,check:'cmd',exitCode:0,cases:[4,5].map(i=>({id:'C'+i,status:'PASS',input:'tool -v',observed:'1.0'}))}];
+ const groups=[{feature:'Inspect',path:'preview',platform:'darwin',tasks:ids.slice(0,4)},
+   {feature:'Inspect',path:'version',platform:'cli',tasks:ids.slice(4)}];
+ const host=createAcceptance({state:s.state,repo:s.state,project:run.project,getRun:async()=>run,
+   deployment:async()=>({...env,receipt:revisionFor(env)}),verifyTrial:async(e,g,actor)=>g.path==='preview'&&actor==='local',
+   config:{acceptanceEnvironment:{groups}}});
+ const call=(action,args={},actor='local')=>host('accept.'+action,{runId:run.id,...args},{actor,canRun:true});
+ const page=await call('groups');
+ const [desk,cli]=page.groups;
+ assert.equal(desk.members.length,4);assert.equal(cli.members.length,2);
+ assert.deepEqual(cli.members[0].cases[0].cli,{input:'tool -v',actual:'1.0',exitCode:0});
+ const request=(group,operation)=>({groupId:group.id,operation,receipt:page.receipt,members:group.members.map(({id,version})=>({id,version}))});
+ const start=request(desk,'trial');
+ await assert.rejects(call('batch',start,'someone'));
+ await assert.rejects(call('batch',{...start,members:[start.members[0],{id:'T06',version:0}]}));
+ assert.equal((await call('groups')).groups[0].members[0].version,0);
+ const trial=await call('batch',start);
+ assert.equal(trial.groups[0].status,'已体验');
+ const done=request(trial.groups[0],'confirm');
+ await assert.rejects(call('batch',{...done,members:[done.members[0],{id:'T02',version:0}]}));
+ assert.equal((await call('groups')).groups[0].status,'已体验');
+ done.members.pop();
+ const first=await call('batch',done);
+ assert.equal(first.groups[0].status,'部分完成');
+ assert.deepEqual(await call('batch',done),first);
+ assert.equal((await call('history')).length,3);
+ const record=await call('archive',{taskId:'T02'});
+ assert.deepEqual(record.archive.cases.map(c=>c.id),['C1']);
+ assert.deepEqual(record.archive.checks[0].cases.map(c=>c.id),['C1']);
+ s.env.round=run.round=2;s.env.build='442';
+ await assert.rejects(call('batch',done));
+ const after=await call('groups');
+ assert.equal(after.groups[0].status,'待体验');
+ assert.equal(after.groups[0].canBatch,false);
+});
+
+test('P17 same route and build cannot transfer an exercise between two features or users',async t=>{
+ const {run,state,env}=fixture(t);
+ const ids=['A','B'];
+ run.units={A:{},B:{}};run.platform='web';
+ run.caseExpectations=ids.map(owner=>({owner,id:'C'+owner,check:'functional',expected:owner}));
+ run.evidence=[{check:'functional',platform:'web',version:VERSION,status:'PASS',runId:run.id,round:1,
+   candidateSha:run.candidateSha,revision:run.revision,project:run.project,
+   cases:ids.map(owner=>({id:'C'+owner,status:'PASS',trace:{sha256:'8'.repeat(64)}}))}];
+ const groups=ids.map(id=>({feature:id,platform:'web',path:'/board',tasks:[id]}));
+ const receipt=revisionFor(env);
+ let trial;
+ t.mock.method(globalThis,'fetch',async()=>Response.json(trial));
+ const host=createAcceptance({state,repo:state,project:run.project,getRun:async()=>run,
+   deployment:async()=>({...env,receipt}),config:{acceptanceEnvironment:{groups}}});
+ const call=(method,data={})=>host('accept.'+method,{runId:run.id,...data},{actor:'me',canRun:true});
+ const [a,b]=(await call('groups')).groups;
+ const batch={receipt,groupId:b.id,operation:'trial',members:[{id:'B',version:0}]};
+ trial={...env,receipt,completed:true,actor:'me',path:'/board',platform:'web',task:'A',feature:'A',groupId:a.id};
+ await assert.rejects(call('batch',batch),/体验/);
+ const row=await call('open',{taskId:'B'});
+ await assert.rejects(call('trial',row),/体验/);
+ delete trial.groupId;delete trial.task;delete trial.feature;
+ await assert.rejects(call('batch',batch),/体验/);
+ trial.actor='other';await assert.rejects(call('trial',row),/体验/);
+ trial={...trial,actor:'me',task:'B',feature:'B',groupId:b.id};
+ assert.equal((await call('trial',row)).trial,true);
+});
