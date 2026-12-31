@@ -347,6 +347,10 @@ function review(config, stateDir, artifacts, ask) {
             findings.push({severity:'blocking',summary:'评审记录不完整，请独立复审。缺少 '+receipt.missing.join('、')});
           }
         } else status = 'UNAVAILABLE';
+        if(status==='PASS'&&votes?.length&&!panel.distinctReviewers(context)){
+          status='REVIEW';
+          findings.push({severity:'blocking',summary:'主评审与附加评审缺少不同型号的实际回报。'});
+        }
         for(const vote of votes||[]){
           if(vote.status==='PASS')continue;
           const prefix=vote.member.name+' · '+vote.member.model+' · ';

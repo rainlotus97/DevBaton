@@ -65,7 +65,7 @@ test('review stage requires independent complete receipts for all enabled member
    assert.ok(prompt.includes('exports.count = 1')&&prompt.includes(member.description));
    const report=member.name==='Core'?pass:outcome;
    if(report instanceof Error)throw report;
-   return {text:JSON.stringify(report),model:report.mismatch?'unapproved':member.model,provider:member.provider};
+   return {modelSource:'reported',text:JSON.stringify(report),model:report.mismatch?'unapproved':member.model,provider:member.provider};
  };
  const execute=require('../delivery/review.cjs').review(cfg,stage,artifacts(path.join(config.state,'artifacts')),ask);
  const run=()=>execute(request,{key:request.jobKey,signal:new AbortController().signal});
@@ -114,7 +114,7 @@ test('approval rejects a changed roster and the runner freezes extra reviews eve
    const profile={readOnly:true,command:process.execPath,args:['-e','process.stdin.resume();console.log('+JSON.stringify(JSON.stringify(pass))+')']};
    const stageConfig={...config,agents:{critic:profile}};
    const execute=require('../delivery/review.cjs').review(stageConfig,path.join(config.state,'review'),store,
-     async m=>({provider:m.provider,model:m.model,text:JSON.stringify(pass)}));
+     async m=>({provider:m.provider,model:m.model,modelSource:'reported',text:JSON.stringify(pass)}));
    const result=await execute(request,{key:request.jobKey,signal:new AbortController().signal});
    return {state:'FINISHED',result};
  }});
@@ -148,7 +148,7 @@ test('scoped review permits read-only evidence access and propagates the primary
  const seen=[];
  const ask=async(member,prompt,opts)=>{
    seen.push({opts,prompt});
-   return {...member,text:JSON.stringify(pass)};
+   return {...member,modelSource:'reported',text:JSON.stringify(pass)};
  };
  const agent={readOnly:true,command:process.execPath,args:['-e','process.stdin.resume();console.log('+JSON.stringify(JSON.stringify(pass))+')']};
  const execute=require('../delivery/review.cjs').review({...config,agents:{critic:agent}},
@@ -174,7 +174,7 @@ test('DSH worksheets stay with the primary reviewer, each secondary CLI receives
  const seen=[];
  const ask=async(member,prompt,opts)=>{
    seen.push({opts,prompt});
-   return {...member,text:JSON.stringify(pass)};
+   return {...member,modelSource:'reported',text:JSON.stringify(pass)};
  };
  const agent={readOnly:true,provider:'dsh',model:'deepseek-flash'};
  const execute=require('../delivery/review.cjs').review({...config,agents:{critic:agent}},
@@ -212,4 +212,53 @@ test('a primary receipt never narrows a panel re-audit, including supplemental e
  const repair=previousReview(run,'critic');
  assert.deepEqual(repair.previousBlockers,notes);
  assert.equal(repair.previousCandidateSha,undefined);
+});
+
+test('C08-1 隔离顾问按预算分配，无法禁用文件读取的顾问不启动',async()=>{
+ const {brainstorm}=require('../delivery/studio/panel-agent.cjs');
+ const turn={text:'需要保留哪些权限？'};
+ const team=[{...members[0],provider:'agy-cli',name:'restricted'},...members];
+ let calls=0;
+ const query=async m=>{calls++;return {...m,text:'建议只给只读权限'}};
+ assert.equal((await brainstorm(turn,{members:team},{},query)).calls,0);
+ const result=await brainstorm(turn,{enabled:true,members:team,budget:1},{},query);
+ assert.equal(calls,1);
+ assert.match(result.reports[0].reason,/文件读取/);
+ assert.equal(result.reports[1].status,'OK');
+ assert.match(result.reports[2].reason,/预算/);
+ assert.match(result.turn.text,/采纳与不采纳/);
+ await assert.rejects(brainstorm(turn,{enabled:true,members:[members[1],members[1]]},{},query),/重复/);
+ assert.equal(calls,1);
+});
+test('C08-2/3 按候选、轮次、名单及证据去重，缺票、未实报及阻塞均不通过',async t=>{
+ const {reviewCandidate}=require('../delivery/studio/panel-agent.cjs');
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'review-immutable-'));
+ t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+ const code='diff --git a/a b/a\n+foo()';
+ const input={candidateSha:require('node:crypto').createHash('sha256').update(code).digest('hex'),
+   project:'p',round:1,primary:members[0],enabled:true,members:[members[1]],code,evidence:'build #1'};
+ let calls=0;
+ const invoke=async m=>{calls++;return {...m,modelSource:'reported',text:JSON.stringify(pass)}};
+ const run=(patch={},ask=invoke)=>reviewCandidate({...input,...patch},{state,cwd:state},ask);
+ assert.equal((await run()).crossVerified,true);
+ assert.equal((await run()).cached,true);
+ assert.equal(calls,2);
+ await assert.rejects(run({code:'unexpected'}),/摘要/);
+ assert.equal((await run({budget:0})).status,'REVIEW');
+ assert.equal((await run({round:2},async m=>({...await invoke(m),modelSource:'configured'}))).status,'REVIEW');
+ assert.equal((await run({round:3},async m=>({...await invoke(m),model:'other'}))).status,'REVIEW');
+ assert.equal((await run({round:4},async m=>({...await invoke(m),text:JSON.stringify({status:'PASS',findings:[{severity:'blocking',summary:'bug'}]})}))).status,'FAIL');
+ assert.equal((await run({round:5,enabled:false})).calls,1);
+});
+
+test('P17 a round-bound review cannot accept a missing or earlier vote round',()=>{
+ const {valid}=require('../delivery/review-panel.cjs');
+ const member={provider:'codex',model:'test-b',name:'reviewer'};
+ const identity={candidateSha:'a'.repeat(40),revision:'b'.repeat(64)};
+ const vote={member,...identity,modelSource:'reported',status:'PASS',coverage:{complete:true,digest:revisionFor([])},findings:[{severity:'note',summary:'checked'}]};
+ const row={...identity,context:{provider:'codex',model:'test-a',modelSource:'reported',reviewPanel:[vote]}};
+ const expected={...identity,round:2,reviewPanel:[member]};
+ assert.equal(valid(expected,row),false);
+ vote.round=1;assert.equal(valid(expected,row),false);
+ vote.round=2;assert.equal(valid(expected,row),true);
 });
