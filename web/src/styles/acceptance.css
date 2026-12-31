@@ -1,0 +1,87 @@
+/* The application underneath stays mounted and inert until the decision view exits. */
+body:has(>.ea-root){overflow:hidden}
+body:has(>.ea-root) :is(#top,#rail,#workspaceNav,.fb-head,.fb-input,nav,header,footer,[role=navigation]){display:none!important}
+.ea-root{
+  --ea-ground:light-dark(#f6f8fc,#101214);--ea-paper:light-dark(#fff,#191b1e);
+  --ea-edge:light-dark(#dbe2ec,#33363c);--ea-ink:light-dark(#192334,#f6f7f9);
+  --ea-dim:light-dark(#4e6077,#a7afbd);--ea-accent:light-dark(#305ace,#f9c961);
+  --ea-on:light-dark(white,#16181c);--ea-soft:light-dark(#e9efff,#363126);
+  --ea-success:light-dark(#305ace,#65dab0);--ea-risk:light-dark(#b32e42,#ff999e);
+  color-scheme:light dark;background:var(--ea-ground);color:var(--ea-ink);
+  z-index:125;position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;
+  padding:clamp(16px,2.4vh,32px) clamp(18px,3vw,64px);overflow:hidden;
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  letter-spacing:normal;outline:none;font-variant-numeric:tabular-nums
+}
+.ea-root[data-appearance=light]{color-scheme:light}.ea-root[data-appearance=dark]{color-scheme:dark}
+.ea-root,.ea-root *{box-sizing:border-box}
+.ea-root :is(h2,h3,p,dl,dd){margin:0;letter-spacing:normal;white-space:normal;overflow-wrap:anywhere}
+.ea-root :is(small,p){color:var(--ea-dim);font-size:13px}
+.ea-root h2{font-size:20px;line-height:1.4;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.ea-root h3{font-size:17px}
+.ea-root :is(button,a){display:inline-flex;gap:7px;align-items:center;justify-content:center;padding:9px 14px;border:1px solid var(--ea-edge);
+  border-radius:9px;color:var(--ea-ink);background:var(--ea-paper);font-weight:550;
+  font-family:inherit;font-size:14px;line-height:1.45;white-space:nowrap;box-shadow:none;cursor:pointer;text-decoration:none;margin:0;min-height:0}
+.ea-root :is(button,a):hover:not(:disabled){background:var(--ea-soft)}
+.ea-root :is(button,a,textarea):focus-visible{outline:2px solid var(--ea-accent);outline-offset:3px}
+.ea-root .ea-primary{color:var(--ea-on);border-color:transparent;background:var(--ea-accent)}
+.ea-root .ea-primary:hover:not(:disabled){background:var(--ea-accent);filter:brightness(1.07)}
+.ea-root button:disabled{opacity:.5;cursor:not-allowed}
+.ea-heading,.ea-context,.ea-build,.ea-tabs,.ea-actions,.ea-status,.ea-banner,.ea-feedback,.ea-form>div{display:flex;align-items:center;gap:12px;min-width:0;flex:none}
+.ea-heading{gap:24px}.ea-context{flex:0 1 auto}.ea-context>div{min-width:0}
+.ea-root :is(.ea-icon,a){width:38px;height:38px;padding:0;flex:none}
+.ea-context small,.ea-feedback,.ea-build{color:var(--ea-dim)}
+.ea-build,.ea-feedback,.ea-status{font-size:13px;white-space:nowrap}
+.ea-build span+span{padding-left:12px;border-left:1px solid var(--ea-edge)}
+.ea-space{flex:1}
+.ea-feedback{background:var(--ea-soft);padding:10px 16px;border-radius:9px}
+.ea-feedback b{color:var(--ea-accent)}
+.ea-feedback span{overflow:hidden;text-overflow:ellipsis}
+.ea-tabs{padding:4px;border-radius:11px;gap:2px;background:var(--ea-paper);border:1px solid var(--ea-edge)}
+.ea-root .ea-tabs button{padding:7px 12px;color:var(--ea-dim);border:none;background:transparent;border-radius:7px}
+.ea-root .ea-tabs button[aria-pressed=true]{color:var(--ea-accent);background:var(--ea-soft)}
+.ea-body{position:relative;overflow:hidden;min-height:0;flex:1;background:var(--ea-paper);border:1px solid var(--ea-edge);border-radius:14px}
+.ea-body iframe{width:100%;height:100%;display:block;box-shadow:none;border:0}
+.ea-body iframe[hidden]{display:none!important}
+.ea-root :is(.ea-pick,.ea-reading,.ea-message,.ea-form){width:min(100%,860px);margin:0 auto;max-height:100%;overflow:auto;padding:clamp(18px,3vw,44px);overscroll-behavior:contain}
+.ea-pick h3,.ea-reading h3{margin-bottom:16px}
+.ea-pick button{width:100%;justify-content:space-between;margin-bottom:8px;padding:16px}
+.ea-pick button span{flex:1;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.ea-root .ea-reading h3:not(:first-child){margin-top:24px}
+.ea-reading dl{display:grid;grid-template-columns:108px minmax(0,1fr);gap:14px}
+.ea-reading dt,.ea-pick code{color:var(--ea-dim)}
+.ea-reading code{color:var(--ea-ink);font:13px/1.65 ui-monospace,monospace;background:none;padding:0;white-space:normal}
+.ea-reading p{padding:11px 0;border-top:1px solid var(--ea-edge)}
+.ea-reading p b{margin-right:10px;color:var(--ea-ink)}
+.ea-banner{flex-wrap:wrap;padding:16px 20px;border:1px solid var(--ea-edge);border-radius:12px;background:var(--ea-ground)}
+.ea-banner strong,.ea-message>svg{color:var(--ea-success)}
+.ea-message{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;height:100%;text-align:center}
+.ea-message svg{width:32px;height:32px;flex:none}
+.ea-message p{white-space:pre-wrap;overflow:auto}
+.ea-form p{margin:10px 0 18px}
+.ea-form textarea{display:block;resize:none;width:100%;border-radius:10px;padding:14px 16px;background:var(--ea-ground);
+  color:var(--ea-ink);font:inherit;border:1px solid var(--ea-edge);box-shadow:none}
+.ea-form>div{justify-content:flex-end;margin-top:14px}
+.ea-status{gap:8px;font-weight:600}
+.ea-status i{width:7px;height:7px;border-radius:50%;background:var(--ea-dim)}
+.ea-status[data-ready=true] i{background:var(--ea-success)}
+.ea-error{font-size:13px;color:var(--ea-risk);overflow-wrap:anywhere;max-height:48px;overflow:auto}
+.ea-actions{gap:10px;min-height:41px}
+.ea-sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+@media(prefers-reduced-motion:no-preference){
+  .ea-root{animation:ea-enter .2s ease-out}
+  .ea-root :is(.ea-reading,.ea-form,.ea-pick){animation:ea-slide .24s cubic-bezier(.22,.73,.28,1)}
+  @keyframes ea-enter{from{opacity:0}}
+  @keyframes ea-slide{from{opacity:0;transform:translateY(7px)}}
+}
+@media(max-width:920px),(max-height:640px){
+  .ea-root{padding:12px 16px;gap:10px}
+  .ea-heading,.ea-build{gap:10px}.ea-root h2{font-size:17px}
+  .ea-root :is(button,a){font-size:13px;padding:8px 11px}.ea-root .ea-icon{padding:0}
+  .ea-build span:last-child{display:none}.ea-tabs svg{display:none}
+}
+@media(max-width:690px){
+  .ea-actions,.ea-heading{flex-wrap:wrap;gap:6px}
+  .ea-build{order:3;width:100%}.ea-root .ea-tabs button{padding:6px 8px}
+  .ea-root h2{max-width:28vw}.ea-actions .ea-error{order:4;width:100%}
+}
