@@ -8,16 +8,44 @@ const { createServer } = require('node:http');
 const { once } = require('node:events');
 const { randomBytes } = require('node:crypto');
 const { git } = require('../git.cjs');
-const { VERSION, evidence, hash, revisionFor, acceptanceKey, requireThat } = require('../protocol.cjs');
+const { VERSION, artifacts, evidence, hash, revisionFor, acceptanceKey, requireThat } = require('../protocol.cjs');
 const { policyFor, inspectRelease, validSubject, mergeDecision } = require('../release-policy.cjs');
 const { gitHubPublisher, grantFor, mergeGitHub } = require('../publish.cjs');
 
 const repository = 'local/exercise';
-const target = 'main';
+const target = 'dev';
 const project = 'devbaton';
 const commit = { types: ['fix', 'feat'], template: '{type}({scope}): {description}' };
 const filename = 'flow.json';
 const random = () => randomBytes(16).toString('hex');
+
+// Measure the example before the repair commit as the delivery scheduler does.
+function exerciseChecks(root, repo, baseSha) {
+  const { testing } = require('../testing.cjs');
+  const store = artifacts(path.join(root,'evidence'));
+  const checks = {
+    functional:{mode:'web',origin:'http://127.0.0.1:0',start:['node','server.cjs','{port}'],stepTimeoutMs:800},
+    visual:{mode:'visual',html:'retry.html',ir:'retry.json',truth:'ready.png',maxDiffPercent:0}
+  };
+  const cases = [{id:'retry',check:'functional',steps:[{action:'text',testId:'retry',value:'1'}]},
+    {id:'ready',check:'visual',expected:'Retry indicator is green'}];
+  const revision = revisionFor({baseSha,cases});
+  const planHash = revisionFor({revision,checks});
+  const test = testing({project,repo,platform:'web',checks},root,store);
+  const stageAttempts = [];
+  async function measure(candidateSha) {
+    const red = candidateSha === baseSha;
+    const jobKey = red ? 'before' : 'after';
+    const request = {version:VERSION,project,platform:'web',runId:'merge-ready',jobKey,revision,
+      candidateSha,baseSha,includeQA:false,cases:red?cases.slice(0,1):cases,
+      checks:red?['functional']:Object.keys(checks),operation:red?'tdd-red':undefined,
+      mergeVerification:{planHash,stage:red?'red':'green',round:1}};
+    const result = await test(request,{key:jobKey,signal:AbortSignal.timeout(60000)});
+    requireThat(result.status===(red?'FAIL':'PASS'),'请核对演练项目的基线和候选检查');
+    stageAttempts.push({jobId:jobKey,stage:red?'tdd-red':'test',round:1,candidateSha,status:result.status,result});
+  }
+  return {store,checks,measure,revision,planHash,stageAttempts,cases};
+}
 
 async function createHistory(root) {
   const repo = path.join(root, 'work');
@@ -31,7 +59,26 @@ async function createHistory(root) {
     await run('commit', '-m', message);
     return run('rev-parse', 'HEAD');
   }
+  fs.writeFileSync(path.join(repo,'server.cjs'), `
+    const { retry } = require('./flow.json');
+    require('node:http').createServer((req,res)=>{
+      res.setHeader('Content-Type','text/html');
+      res.end('<main data-testid="retry">'+retry+'</main>');
+    }).listen(Number(process.argv[2]),'127.0.0.1');`);
+  fs.writeFileSync(path.join(repo,'retry.html'), `<body style="margin:0">
+    <div data-ir-id="indicator" style="width:80px;height:40px;background:red"></div>
+    <script>fetch('flow.json').then(r=>r.json()).then(f=>{
+      if(f.retry===1)document.querySelector('div').style.background='#008858';
+    })</script>`);
+  fs.writeFileSync(path.join(repo,'retry.json'),JSON.stringify({root:{id:'indicator',type:'Box',
+    layout:{boundingBox:{x:0,y:0,width:80,height:40}}}}));
+  fs.writeFileSync(path.join(repo,'ready.png'),require('../../packages/verifier/png-diff.js')
+    .encodePng(80,40,Buffer.alloc(80*40*4,Buffer.from([0,136,88,255]))));
+  await run('add','server.cjs','retry.html','retry.json','ready.png');
   const baseSha = await save(0, 5, 'feat(flow): initial');
+  const verification = exerciseChecks(root,repo,baseSha);
+  verification.pins = await require('../plan.cjs').visualPins(repo,baseSha,verification.checks.visual);
+  await verification.measure(baseSha);
   await run('remote', 'add', 'origin', remote);
   await run('push', 'origin', target);
   const candidateSha = await save(1, 5, 'fix(flow): retry');
@@ -39,7 +86,7 @@ async function createHistory(root) {
   await run('checkout', '-b', 'maintenance', baseSha);
   const previous = await save(0, 10, 'fix(flow): timeout');
   await run('update-ref', 'refs/remotes/origin/maintenance', previous);
-  await run('update-ref', 'refs/remotes/historical/main', previous);
+  await run('update-ref', 'refs/remotes/historical/'+target, previous);
   async function verify(sha, timeout = 5) {
     const flow = JSON.parse(await run('show', sha + ':' + filename));
     requireThat(flow.retry === 1 && flow.timeout === timeout, '流程配置复测失败');
@@ -58,7 +105,7 @@ async function createHistory(root) {
     await verify(fixed, 10);
     return fixed;
   }
-  return { repo, remote, run, baseSha, candidateSha, owner, verify, repair };
+  return { repo, remote, run, baseSha, candidateSha, owner, verify, repair, verification };
 }
 
 function mockGitHub(history, token) {
@@ -129,7 +176,7 @@ async function scenarios() {
   }
   try {
     const history = await createHistory(root);
-    const { repo, remote, run, candidateSha, baseSha, owner, repair, verify } = history;
+    const { repo, remote, run, candidateSha, baseSha, owner, repair, verify, verification } = history;
     process.env[tokenEnv] = random();
     process.env[grantEnv] = random();
     hub = mockGitHub(history, process.env[tokenEnv]);
@@ -139,7 +186,7 @@ async function scenarios() {
     const config = { project, repo, platform: 'web', profile: 'delivery', target, requiredChecks: ['build', 'review'],
       agents: { inspector: { command: 'git', readOnly: true, role: 'review' } }, reviewAgent: 'inspector',
       github: { api, testRemote: remote, tokenEnv, grantEnv, repository, target, commit } };
-    const revision = revisionFor({ baseSha, candidateSha, repository, target, commit });
+    const revision = verification.revision;
     const publish = gitHubPublisher(config);
     const titles = { policy: '提交规范', baseline: '历史变更', sandbox: '草稿 PR', conflict: '移植至维护分支', 'merge-ready': '自动合并' };
     const runs = {};
@@ -163,16 +210,25 @@ async function scenarios() {
           promptBytes: Buffer.byteLength(args.join(' ')) },
         findings: [{severity:'note',summary:'Controlled receipt for isolated runner test'}], evidenceGaps: [], log: { version: VERSION, type: 'review/log', sha256: hash(log) }
       })];
-      const planHash = revisionFor({ revision, id });
+      const measured = id==='merge-ready';
+      if (measured) {
+        // Only the merge exercise needs Chromium to test the candidate and
+        // capture the visual comparison. Keep ordinary pilot startup light.
+        if (verification.stageAttempts.length === 1) await verification.measure(candidateSha);
+        request.evidence.push(...verification.stageAttempts[1].result.checks);
+      }
+      const planHash = measured ? verification.planHash : revisionFor({ revision, id });
       const key = acceptanceKey({ ...request, id, planHash });
       request.decision = { action: 'draft_pr', at: new Date().toISOString(), repository, target,
         candidateSha, round: 1, planHash, acceptanceKey: key };
       request.grant = grantFor(process.env[grantEnv], request);
       const pr = await publish(request, { signal: AbortSignal.timeout(15000) });
       requireThat(pr.status === 'PASS', pr.message || pr.code);
-      return { ...request, id, planHash, pr, repository, profile: 'delivery', phase: 'complete', baseline: { baseSha } };
+      return { ...request, id, planHash, pr, repository, profile: 'delivery', phase: 'complete',
+        baseline: { baseSha, cases:verification.cases }, requiredChecks:['functional','visual','build','review'],
+        mergeVerification: measured, stageAttempts:verification.stageAttempts,visualBaselines:{visual:verification.pins} };
     }
-    const auto = { ...config, github: { ...config.github, autoMerge: true, cherryPick: { targets: ['maintenance'] } } };
+    const auto = { ...config, checks:verification.checks, github: { ...config.github, autoMerge: true, cherryPick: { targets: ['maintenance'] } } };
     const pick = (await inspectRelease(auto, runs.conflict)).picks[0];
     let fixed, ready;
     async function exercise({ runId, operation, subject }) {
@@ -213,7 +269,7 @@ async function scenarios() {
         }
         const approval = { confirm: true, runId, repository, target, sha: candidateSha,
           baseSha, number: ready.pr.number, acceptanceKey: ready.decision.acceptanceKey };
-        ready.receipt = await mergeGitHub(auto, ready, approval);
+        ready.receipt = await mergeGitHub(auto, ready, approval, undefined, verification.store);
       }
       return { state: ready?.receipt?.status, mergeCount: hub.merges.length, autoMerge: policy.autoMerge, actions: ['refresh'] };
     }

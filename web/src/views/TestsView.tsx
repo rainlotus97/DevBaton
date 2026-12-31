@@ -16,7 +16,9 @@ import type {
 import { platformBadge } from '../types';
 import { downloadBase64File, requestJson } from '../lib/api';
 import { bi, formatStamp, labelCheck, labelUnitState, runDisplayStatus, t } from '../lib/i18n';
-import { LoadingBar, PageLoading } from '../components/DetailModal';
+import {createPortal} from 'react-dom';
+import {studioCall} from '../components/QuickDiscussion';
+import { DetailModal, LoadingBar, PageLoading } from '../components/DetailModal';
 import { TestEvidence } from '../components/TestEvidence';
 
 interface TestsViewProps {
@@ -40,6 +42,91 @@ function latestForDraft(runs: RunSummary[], draftId: string, version?: number, h
   return runs.filter(r => !r.closed && !r.simulation && r.draftId === draftId && r.draftVersion === version)
     .sort((a,b) => Number(!!head && b.candidateSha===head) - Number(!!head && a.candidateSha===head) ||
       (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''))[0];
+}
+
+type Trial={key:string;requests:number;persisted:number;sameId?:boolean;id?:string|number};
+type Platforms={mac:boolean;windows:boolean;complete:boolean;
+  bridge?:{mac:boolean;windows:boolean;sha:string;url:string}};
+function ProjectChecks({project}:{project:Project}){
+  const [panel,open]=useState<'api'|'platform'>();
+  const [trial,setTrial]=useState<Trial>(),[first,setFirst]=useState<Trial['id']>();
+  const [proof,setProof]=useState<Platforms>();
+  const [busy,setBusy]=useState(false),[error,fail]=useState('');
+  const ticket=React.useRef(0);
+  function close(){
+    ticket.current++;open(undefined);setBusy(false);fail('');setTrial(undefined);setFirst(undefined);setProof(undefined);
+  }
+  async function load(action:'trial.api'|'api.send'|'api.retry'|'coverage.audit'){
+    if(busy)return;
+    const seq=++ticket.current;
+    const audit=action==='coverage.audit';
+    open(audit?'platform':'api');setBusy(true);fail('');
+    try{
+      if(audit){
+        setProof(undefined);
+        const result=await studioCall<Platforms>(project.id,action);
+        if(seq===ticket.current)setProof(result);
+      }else{
+        if(!project.preview)return;
+        const result=await studioCall<Trial>(project.id,action,trial?{key:trial.key}:{});
+        if(seq!==ticket.current)return;
+        if(!result.key||trial&&trial.key!==result.key||!Number.isSafeInteger(result.requests)||!Number.isSafeInteger(result.persisted)||
+          (trial&&result.id==null))throw Error(bi('接口回执不匹配','Unexpected API receipt'));
+        if(action==='api.send')setFirst(result.id);
+        setTrial(result);
+      }
+    }catch(e){if(seq===ticket.current)fail(e instanceof Error?e.message:bi('核对失败','Check failed'))}
+    finally{if(seq===ticket.current)setBusy(false)}
+  }
+  const complete=proof?.mac===true&&proof.windows===true&&proof.complete===true;
+  const state=(verified:boolean)=>verified===true?bi('通过','Passed'):bi('未验证','Unverified');
+  const platform=bi('平台凭证','Platform evidence'),api=bi('接口对照','API control');
+  return <>
+    {project.preview&&<button type="button" data-testid="trial.api" onClick={()=>load('trial.api')}>{api}</button>}
+    <button type="button" data-testid="coverage.audit"
+      title={bi('核对本机凭证及已配置仓库的 GitHub Actions 记录','Check local receipts and GitHub Actions for the configured repository')}
+      onClick={()=>load('coverage.audit')}>{platform}</button>
+    {panel&&createPortal(<DetailModal open onClose={close} subtitle={project.id} title={panel==='api'?api:platform} footer={<>
+      <button type="button" onClick={close}>{bi('关闭','Close')}</button>
+      {panel==='api'&&trial&&<>
+        <button type="button" data-testid="api.send" disabled={busy||first!=null} onClick={()=>load('api.send')}>{bi('首次提交','Submit')}</button>
+        <button type="button" data-testid="api.retry" disabled={busy||first==null} onClick={()=>load('api.retry')}>{bi('同键重试','Retry with same key')}</button>
+      </>}
+      {panel==='platform'&&<button type="button" data-testid="release.complete" disabled={!complete||busy} onClick={close}>
+        {bi('完成核对','Finish verification')}</button>}
+    </>}>
+      <LoadingBar active={busy}/>
+      {error&&<p role="alert">{error}</p>}
+      {panel==='api'&&trial&&<>
+        <p>{bi('在隔离项目中用同一键重复创建，核对请求次数、写入数量与返回编号。','Repeat a create request using the same key in this isolated project.')}</p>
+        <div className="wb-summary-bar">
+          {bi('请求','Requests')} <strong data-testid="api.requests">{trial.requests}</strong>
+          {bi('写入','Persisted')} <strong data-testid="api.persisted">{trial.persisted}</strong>
+          {bi('编号一致','Same ID')} <strong data-testid="api.sameId">{trial.requests<2||first==null?'—':
+            trial.sameId===true&&first===trial.id?bi('是','Yes'):bi('否','No')}</strong>
+        </div>
+        {first!=null&&<p className="wb-sub" style={{overflowWrap:'anywhere'}}>{bi('首次编号','First ID')} · {first}
+          {trial.requests>1&&<>　{bi('重试编号','Retry ID')} · {trial.id}</>}</p>}
+        <p className="wb-sub">{bi('视觉差异','Visual comparison')} · <span data-testid="checks.visual">{bi('不适用','Not applicable')}</span>
+          {bi('。本次仅验证接口写入。',' · API persistence only.')}</p>
+      </>}
+      {panel==='platform'&&proof&&<>
+        <strong>{bi('项目桥接与 Chromium','Project bridge and Chromium')}</strong>
+        {proof.bridge?<div className="wb-summary-bar">
+          macOS <strong data-testid="bridge.mac">{state(proof.bridge.mac)}</strong>
+          Windows <strong data-testid="bridge.windows">{state(proof.bridge.windows)}</strong>
+          <a href={proof.bridge.url} target="_blank" rel="noopener noreferrer">
+            GitHub Actions · {proof.bridge.sha.slice(0,8)}
+          </a>
+        </div>:<p className="wb-sub">{bi('当前提交没有可核实的集成记录。','No verifiable integration record for this commit.')}</p>}
+        <p className="wb-sub">{bi('集成测试仅覆盖部分功能，未测试原生窗口、安装或签名。','Integration tests exclude native windows, installation and signing.')}</p>
+        <strong>{bi('原生桌面验收','Native desktop verification')}</strong>
+        <div className="wb-summary-bar">macOS <strong data-testid="platform.mac">{state(proof.mac)}</strong>
+          Windows <strong data-testid="platform.windows">{state(proof.windows)}</strong></div>
+        {!complete&&<p className="wb-sub">{bi('双平台证据尚不完整，暂不能完成核对。','Both platform receipts are required.')}</p>}
+      </>}
+    </DetailModal>,document.body)}
+  </>;
 }
 
 export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce, langVersion: _lang }) => {
@@ -252,7 +339,10 @@ export const TestsView: React.FC<TestsViewProps> = ({ project, deps, renderNonce
   const drafts = snapshot.drafts || [];
   const runs = snapshot.runs || [];
 
-  const assets = !inbox && <TestAssets key={project.id} projectId={project.id} deps={deps} info={info} cases={cases} runs={runs}/>;
+  const assets = !inbox && <React.Fragment key={project.id}>
+    <TestAssets projectId={project.id} deps={deps} info={info} cases={cases} runs={runs}/>
+    <ProjectChecks project={project}/>
+  </React.Fragment>;
   if (!drafts.length) {
     return (
       <div className="wb-empty db-fade-in">
