@@ -703,3 +703,27 @@ dialog.db-sheet::backdrop,#pickProject::backdrop{background:rgb(12 15 19 / 38%)}
 #leadRoles span{display:grid;align-content:start;gap:3px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 #leadRoles b{font-size:13px;overflow-wrap:anywhere}
 #leadRoles small:last-child{color:var(--danger)}
+
+/* A presentation is windowed until the operator explicitly requests fullscreen.
+   The tools are removed from both the tab sequence and layout while at rest. */
+body:has(.fb-root[data-presentation=true]) :is(#top,#workspaceNav,#rail),
+.fb-root[data-presentation=true] :is(.fb-head,.fb-input,.fb-toolbar,.fb-note button,.fb-flowtop button:not(.studio-choice)){
+  display:none!important;
+}
+.ff-shell.fb-root[data-presentation=true]{
+  grid-template-rows:minmax(0,1fr);padding:var(--gutter) 0;
+}
+.fb-root[data-presentation=true] .fb-work{
+  grid-template-rows:auto minmax(0,1fr);gap:var(--gutter);
+}
+.fb-root[data-presentation=true] .fb-net{height:clamp(160px,26vh,330px)}
+.fb-root[data-presentation=true][data-tools=true] .fb-displaytools{
+  display:flex;position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:8;
+  border:1px solid var(--line);padding:4px;border-radius:12px;gap:2px;
+  background:var(--card);color:var(--ink);box-shadow:0 6px 24px #0002;
+}
+.fb-root[data-presentation=true] .fb-displaytools button[aria-pressed=true]{color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){
+  .fb-root[data-tools=true] .fb-displaytools{animation:fb-tools-in .18s ease-out}
+  @keyframes fb-tools-in{from{opacity:0;transform:translate(-50%,-8px)}}
+}
