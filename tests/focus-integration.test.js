@@ -36,3 +36,19 @@ test('C63 stage, decision and repository writes are unavailable through readback
  for(const op of ['merge_pr','pipeline.submit','baseline.stage','repair.return'])await assert.rejects(svc.call(op,{}));
  assert.ok(calls.every(k=>['list_runs','run_status','get_draft'].includes(k)));
 });
+test('C67 actual isolated API writes are project-scoped and retry persists exactly one result',async t=>{
+ const state=fs.mkdtempSync(path.join(os.tmpdir(),'scope-api-'));
+ t.after(()=>fs.rmSync(state,{recursive:true,force:true}));
+ const build=(project,preview)=>createService({repo:state,state,project,preview,access:{},client:{}});
+ const call=build('alpha',true),other=build('beta',true);
+ const {key}=await call('trial.api',{});
+ await assert.rejects(other('api.send',{key}));
+ await assert.rejects(build('alpha',false)('api.send',{key}));
+ const a=await call('api.send',{key}),b=await build('alpha',true)('api.retry',{key});
+ assert.equal(b.id,a.id);assert.equal(b.requests,2);assert.equal(b.persisted,1);assert.equal(b.sameId,true);
+});
+test('C68 no browser parameter can replace a missing operating system receipt',async t=>{
+ const {svc}=fixture(t);
+ const report=await svc.call('coverage.audit',{mac:true,windows:true,complete:true});
+ assert.equal(report.windows,false);assert.equal(report.complete,false);
+});

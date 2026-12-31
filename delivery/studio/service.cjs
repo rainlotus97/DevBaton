@@ -85,7 +85,41 @@ function createService(ctx){
         canAccept:deploy.verified===true},canMerge:!!(!preview&&access.canRun&&!merged&&eligibility&&run.mergeBase),
       canApprove:!!(!preview&&access.canRun&&eligibility)};
   }
+  function apiTrial(action,args){
+    requireThat(preview,'接口试用仅在隔离项目中开放');
+    const {randomUUID}=require('node:crypto');
+    const db=require('../jobs.cjs').database(require('node:path').join(ctx.state,'studio','api-trials',id(project)),'requests');
+    try{
+      db.exec('CREATE TABLE IF NOT EXISTS requests(k TEXT PRIMARY KEY,n INTEGER NOT NULL,first TEXT); CREATE TABLE IF NOT EXISTS entries(k TEXT PRIMARY KEY,id TEXT UNIQUE)');
+      db.exec('BEGIN IMMEDIATE');
+      if(action==='trial.api'){
+        const key=randomUUID();
+        db.prepare('INSERT INTO requests VALUES(?,0,NULL)').run(key);
+        db.exec('COMMIT');
+        return {key,requests:0,persisted:0};
+      }
+      const key=args.key;
+      requireThat(typeof key==='string'&&key.length===36,'无效请求编号');
+      const history=db.prepare('SELECT n,first FROM requests WHERE k=?').get(key);
+      requireThat(history&&(action!=='api.retry'||history.n>0),'请先在此项目发起请求');
+      db.prepare('INSERT OR IGNORE INTO entries VALUES(?,?)').run(key,randomUUID());
+      const row=db.prepare('SELECT id,count(*) AS count FROM entries WHERE k=?').get(key);
+      db.prepare('UPDATE requests SET n=n+1,first=coalesce(first,?) WHERE k=?').run(row.id,key);
+      db.exec('COMMIT');
+      return {key,id:row.id,requests:history.n+1,persisted:row.count,sameId:history.first===row.id};
+    }finally{db.close()}
+  }
+  async function coverage(){
+    // Only the trusted host can provide a verified, commit-bound platform report.
+    const report=await ctx.getPlatformEvidence?.(project);
+    const covers=platform=>!!report?.candidateSha&&report.project===project&&
+      report.rows?.some(row=>row.platform===platform&&row.sha===report.candidateSha&&row.verified===true)===true;
+    const mac=covers('darwin'),windows=covers('win32');
+    return {mac,windows,complete:mac&&windows};
+  }
   return async(name,args)=>{
+    if(['trial.api','api.send','api.retry'].includes(name))return apiTrial(name,args);
+    if(name==='coverage.audit')return coverage();
     if(name==='task.history')return history(args);
     if(['pipeline.sync','checks.compute','checks.verify','evidence.audit','pipeline.review','pipeline.deploy.verify','pipeline.deploy.retry'].includes(name))
       return inspect(name,args);
