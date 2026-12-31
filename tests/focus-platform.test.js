@@ -1,0 +1,40 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {once}=require('node:events');
+const {serveStudio}=require('../delivery/desktop/http.cjs');
+const {discussion}=require('../delivery/studio/conversation.cjs');
+async function host(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'工厂 project '));
+  let offline=false,binding='bound';
+  const registry={root:dir,registeredConfigs:()=>[{id:'A',project:'A',repo:dir,state:dir}],
+    resolve:async id=>{if(offline)throw Error('离线');return {id,info:{workspaceKey:binding,project:id}}}};
+  const studio=serveStudio(registry,p=>discussion(p));
+  const server=require('node:http').createServer(studio);
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(()=>{server.close();studio.close();fs.rmSync(dir,{recursive:true,force:true})});
+  const url='http://127.0.0.1:'+server.address().port;
+  const post=(action,args={},projectId='A',origin=url)=>fetch(url+'/studio/project',{method:'POST',
+    headers:{Origin:origin,'X-UIForge-Inbox':'1','Content-Type':'application/json'},body:JSON.stringify({action,projectId,args})});
+  return {post,url,setOffline:v=>offline=v,change:()=>binding='replaced'};
+}
+test('project service re-resolves the current binding; failure and other projects never inherit an account',async t=>{
+  const h=await host(t);
+  const s=await (await h.post('talk.create')).json();
+  assert.ok(s.id);
+  assert.equal((await h.post('talk.get',{id:s.id},'B')).status,403);
+  assert.equal((await h.post('talk.create',{},'A','https://example.org')).status,403);
+  h.setOffline(true);assert.equal((await h.post('talk.get',{id:s.id})).status,503);
+  h.setOffline(false);assert.equal((await (await h.post('talk.get',{id:s.id})).json()).id,s.id);
+  h.change();assert.equal((await h.post('talk.get',{id:s.id})).status,409);
+});
+test('file transfer and preview are binary, session scoped and read back identical bytes',async t=>{
+  const {url,post}=await host(t);
+  const row=await (await post('talk.create')).json();
+  const data=Buffer.from('文件内容');
+  const saved=await (await fetch(url+'/studio/file',{method:'POST',body:data,headers:{Origin:url,'X-UIForge-Inbox':'1','X-Project':'A','X-Session':row.id,
+    'X-Version':String(row.version),'X-Name':encodeURIComponent('截图 测试.txt'),'Content-Type':'application/octet-stream'}})).json();
+  const image=await fetch(url+'/studio/preview',{method:'POST',headers:{Origin:url,'X-UIForge-Inbox':'1','Content-Type':'application/json'},
+    body:JSON.stringify({projectId:'A',id:row.id,fileId:saved.files[0].id})});
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()),data);
+  assert.equal(image.headers.get('cache-control'),'no-store');
+});

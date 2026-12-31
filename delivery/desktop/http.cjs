@@ -50,3 +50,73 @@ function mcpHttp(createSession) {
   };
 }
 module.exports={mcpHttp};
+
+// Studio actions are restricted to the local workbench, never the inbox
+// extension, arbitrary MCP input, or a repository path supplied by a caller.
+function serveStudio(registry,create){
+  const services=new Map();
+  const fs=require('node:fs'),path=require('node:path');
+  let closed=false;
+  async function handler(req,res) {
+    res.setHeader('Cache-Control','no-store');
+    const host='127.0.0.1:'+req.socket.localPort;
+    const deny=(status,error)=>send(res,status,{error});
+    if(req.method!=='POST'||req.headers.host!==host||req.headers.origin!=='http://'+host||
+      req.headers['x-uiforge-inbox']!=='1')return deny(403,'只允许本机工作台操作');
+    try{
+      const upload=req.url==='/studio/file',preview=req.url==='/studio/preview';
+      if(!upload&&!preview&&req.url!=='/studio/project')return deny(404,'未知项目操作');
+      if(!req.headers['content-type']?.startsWith(upload?'application/octet-stream':'application/json'))return deny(415,'格式错误');
+      const data=upload?{projectId:decodeURIComponent(req.headers['x-project']||'')}:await body(req);
+      const id=data?.projectId;
+      if(typeof id!=='string'||!/^[a-zA-Z][\w-]{0,31}$/.test(id))return deny(403,'项目不可用');
+      let p;
+      try{p=await registry.resolve(id,{identityOnly:true})}catch{return deny(503,'项目服务离线，请重新连接')}
+      if(closed||!p||p.id!==id)return deny(403,'项目不符');
+      const demo=!!(registry.previewProject||p.preview);
+      const cfg=demo?null:registry.registeredConfigs?.().find(v=>v.id===id);
+      const repo=demo?registry.root:cfg?.repo;
+      if(!repo||!path.isAbsolute(repo)||!p.info?.workspaceKey&&!demo)return deny(403,'项目没有可用工作目录');
+      const root=fs.realpathSync(repo);
+      const key=JSON.stringify([p.info?.workspaceKey,id,root,demo]);
+      let entry=services.get(id);
+      if(entry&&entry.key!==key)return deny(409,'项目绑定已更改，请重新连接工作台');
+      if(!entry){
+        const context={project:id,repo:root,state:demo?registry.root:cfg.state||registry.root,config:cfg,preview:demo,client:p};
+        entry={key,service:create(context)};services.set(id,entry);
+      }
+      const service=entry.service;
+      if(data.action==='platform.info')return send(res,200,{
+        platform:process.platform,arch:process.arch,project:id,
+        mode:demo?'preview':'workspace',connected:true,execution:demo?'isolated':p.info.execution||'local',
+        mcp:!demo&&!!p.call
+      });
+      if(upload){
+        const chunks=[];let size=0;
+        for await (const chunk of req.iterator({destroyOnReturn:false})){
+          size+=chunk.length;
+          if(size>15*1024*1024){req.resume();return deny(413,'附件超过 15 MiB')}
+          chunks.push(chunk);
+        }
+        return send(res,200,service.attach(req.headers['x-session'],{version:Number(req.headers['x-version']),
+          name:decodeURIComponent(req.headers['x-name']||''),bytes:Buffer.concat(chunks)}));
+      }
+      if(preview) {
+        const file=service.preview(data.id,data.fileId);
+        res.writeHead(200,{'Content-Type':file.mime,'Content-Security-Policy':"default-src 'none'; sandbox",
+          'X-Content-Type-Options':'nosniff','Content-Length':file.bytes.length});
+        return res.end(file.bytes);
+      }
+      if(typeof data.action!=='string'||!data.args||typeof data.args!=='object'||Array.isArray(data.args))return deny(400,'缺少请求参数');
+      if(demo&&/^(native\.|provider\.(test|save)|talk\.send|review\.run|deploy\.|merge\.|accept\.confirm|repair\.)/.test(data.action))
+        return deny(403,'隔离预览不可调用真实模型或执行交付');
+      return send(res,200,await service.call(data.action,data.args));
+    }catch(e){
+      const message=e instanceof Error&&!e.code&&!/Bearer |api[_-]?key=|^.*[\\/].*\.(json|sqlite)/i.test(e.message)?e.message:'项目操作失败';
+      return deny(/冲突/.test(message)?409:400,message.slice(0,300));
+    }
+  }
+  handler.close=()=>{closed=true;for(const e of services.values())e.service.close();services.clear()};
+  return handler;
+}
+module.exports.serveStudio=serveStudio;
