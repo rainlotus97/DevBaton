@@ -5,14 +5,11 @@ on:
     inputs:
       action:
         type: choice
-        options: [sync, verify, migrate]
+        options: [sync, verify]
         default: sync
         required: true
       expected:
         description: Optional private release revision
-        type: string
-      prepared:
-        description: Build run ID for the one-time 0.2.2.5 migration
         type: string
   schedule:
     - cron: '21 */2 * * *'
@@ -41,7 +38,6 @@ jobs:
           KEY: ${{ secrets.SOURCE_READ_KEY }}
           GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.expected }}
-          ACTION: ${{ inputs.action }}
         run: |
           set -euo pipefail
           umask 077
@@ -59,14 +55,13 @@ jobs:
           marker=$(printf %s "$revision" | sha256sum | cut -d' ' -f1)
           changed=true
           if grep -qF "mac-source:$marker" "$RUNNER_TEMP/published.json"; then changed=false; fi
-          if [[ "$ACTION" == migrate && "$base" != 0.2.2.4 ]]; then exit 1; fi
-          if [[ "$GITHUB_EVENT_NAME" == schedule && "$base" == 0.2.2.4 ]]; then changed=false; fi
+          [[ "$base" != 0.2.2.4 ]] || exit 1
           printf 'revision=%s\nbase=%s\nprevious=%s\nchanged=%s\n' "$revision" "$base" "$previous" "$changed" >> "$GITHUB_OUTPUT"
           echo "Latest $base · release changes $changed" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: plan
-    if: needs.plan.outputs.changed == 'true' && inputs.action != 'migrate'
+    if: needs.plan.outputs.changed == 'true' || inputs.action == 'verify'
     runs-on: macos-15
     timeout-minutes: 25
     permissions: {}
@@ -121,16 +116,35 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  verify:
+    needs: [plan, build]
+    if: inputs.action == 'verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: candidate-${{ needs.plan.outputs.revision }}
+          path: candidate
+      - name: Check the next version and archive without signing or publishing
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          set -euo pipefail
+          cd candidate
+          next="${BASE%.*}.$((${BASE##*.}+1))"
+          test "$(jq -r .version payload.json)" = "$next"
+          test "$(jq -r .bytes payload.json)" = "$(stat -c %s DevBaton-macos-arm64.zip)"
+          test "$(jq -r .sha256 payload.json)" = "$(sha256sum DevBaton-macos-arm64.zip | cut -d' ' -f1)"
+          echo "Verified $next · no release created" | tee -a "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: [plan, build]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
-      ((inputs.action == 'migrate' && needs.plan.outputs.base == '0.2.2.4' && needs.build.result == 'skipped') ||
-       ((inputs.action == 'sync' || github.event_name == 'schedule') && needs.plan.outputs.base != '0.2.2.4' && needs.build.result == 'success'))
+    if: needs.plan.outputs.changed == 'true' && (inputs.action == 'sync' || github.event_name == 'schedule')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      actions: read
       contents: write
     environment: macos-sign
     env:
@@ -138,21 +152,9 @@ jobs:
       BASE: ${{ needs.plan.outputs.base }}
       PREVIOUS: ${{ needs.plan.outputs.previous }}
     steps:
-      - name: Check the one-time migration build
-        if: inputs.action == 'migrate'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREPARED: ${{ inputs.prepared }}
-        run: |
-          set -euo pipefail
-          [[ "$PREPARED" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARED" |
-            jq -e '.event=="workflow_dispatch" and .conclusion=="success" and .path==".github/workflows/macos-delivery.yml" and .head_branch=="master" and .display_title=="Mac release · verify"'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: candidate-${{ needs.plan.outputs.revision }}
-          github-token: ${{ inputs.action == 'migrate' && github.token || '' }}
-          run-id: ${{ inputs.action == 'migrate' && inputs.prepared || github.run_id }}
           path: candidate
       - name: Verify the archive and sign the update manifest without running project code
         env:
@@ -194,7 +196,7 @@ jobs:
           assert.equal(item.bytes,zip.length);
           assert.equal(item.sha256,crypto.createHash('sha256').update(zip).digest('hex'));
           assert.deepEqual(Object.keys(item).sort(),['build','bytes','platform','product','sha256','time','version']);
-          if(BASE==='0.2.2.4')assert(body.equals(first));
+          assert(item.time>bridge.time);
           const proof=crypto.sign(null,body,crypto.createPrivateKey(RELEASE_KEY));
           assert(crypto.verify(null,body,cloud,proof));
           const current={payload:body.toString('base64'),signature:proof.toString('base64')};
@@ -225,9 +227,7 @@ jobs:
           const {version,time}=JSON.parse(fs.readFileSync('candidate/payload.json'));
           const tag='macos-'+version+'-'+time,marker='<!-- mac-source:'+hash(REVISION)+' -->';
           const name='DevBaton '+version+' · macOS';
-          const intro=version==='0.2.2.5'
-            ? '首页按 ⇧ 空格直达大屏讨论。任务看板可以返回原会话和草稿。项目资产支持多选、放大查看 SVG，并在分派任务时固定设计稿版本。'
-            : '更新适用于 Apple 芯片 Mac。可在「设置 → 通用」中检查更新。';
+          const intro='更新适用于 Apple 芯片 Mac。可在「设置 → 通用」中检查更新。';
           const body=intro+'\n\n默认仅提醒。使用 Ed25519 签名清单和 macOS 临时签名，尚未进行 Apple 公证。\n\n'+marker;
           function matches(row){
             assert.equal(row.tag_name,tag);
