@@ -1,0 +1,121 @@
+name: DevBaton macOS
+run-name: "Mac release · ${{ inputs.action || 'sync' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [verify]
+        default: verify
+        required: true
+      expected:
+        description: Optional private release revision
+        type: string
+      prepared:
+        description: Build run ID for the one-time 0.2.2.5 migration
+        type: string
+permissions: {}
+concurrency:
+  group: devbaton-macos-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'rainlotus97/DevBaton' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    permissions:
+      contents: read
+    environment: macos-source
+    outputs:
+      revision: ${{ steps.plan.outputs.revision }}
+      base: ${{ steps.plan.outputs.base }}
+      previous: ${{ steps.plan.outputs.previous }}
+      changed: ${{ steps.plan.outputs.changed }}
+    steps:
+      - id: plan
+        name: Compare the private delivery branch with the published release
+        env:
+          KEY: ${{ secrets.SOURCE_READ_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.expected }}
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/identity"' EXIT
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/identity"
+          unset KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/identity -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          revision=$(git ls-remote --exit-code git@github.com:rainlotus97/DevBaton-macOS.git refs/heads/release | cut -f1)
+          [[ "$revision" =~ ^[a-f0-9]{40}$ ]] && [[ -z "$EXPECTED" || "$EXPECTED" == "$revision" ]] || exit 1
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" > "$RUNNER_TEMP/published.json"
+          previous=$(jq -r .tag_name "$RUNNER_TEMP/published.json")
+          [[ "$previous" =~ ^macos-([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$ ]] || exit 1
+          base=${BASH_REMATCH[1]}
+          marker=$(printf %s "$revision" | sha256sum | cut -d' ' -f1)
+          changed=true
+          if grep -qF "mac-source:$marker" "$RUNNER_TEMP/published.json"; then changed=false; fi
+          if [[ "$ACTION" == migrate && "$base" != 0.2.2.4 ]]; then exit 1; fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule && "$base" == 0.2.2.4 ]]; then changed=false; fi
+          printf 'revision=%s\nbase=%s\nprevious=%s\nchanged=%s\n' "$revision" "$base" "$previous" "$changed" >> "$GITHUB_OUTPUT"
+          echo "Latest $base · release changes $changed" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true' && inputs.action != 'migrate'
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions: {}
+    environment: macos-source
+    env:
+      INPUT_SHA: ${{ needs.plan.outputs.revision }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      BASE: ${{ needs.plan.outputs.base }}
+    steps:
+      - name: Read only the requested release snapshot
+        env:
+          KEY: ${{ secrets.SOURCE_READ_KEY }}
+        run: |
+          set -eu
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/identity"' EXIT
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/identity"
+          unset KEY
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$RUNNER_TEMP/hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/identity -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/hosts"
+          git init -q
+          git fetch --quiet --depth=1 --no-tags git@github.com:rainlotus97/DevBaton-macOS.git refs/heads/release
+          test "$(git rev-parse FETCH_HEAD)" = "$INPUT_SHA"
+          git checkout --quiet --detach "$INPUT_SHA"
+          test "$(cat macos/Packaging/update-key.pub)" = "3iTW21Xf4HY+zY3K7eRQ8zb0uE0o0Xf6dXEz4113cZw="
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.13.1'
+          architecture: arm64
+          package-manager-cache: false
+      - name: Increment the revision, test, build, launch and verify rollback
+        run: |
+          set -eu
+          export CANDIDATE="$RUNNER_TEMP/candidate"
+          if ! node scripts/mac-cloud-build.cjs > "$RUNNER_TEMP/build.log" 2>&1; then
+            # Emit only diagnostics, never private source snippets or test content.
+            grep -E '^[1-4]/4 |^Building version ' "$RUNNER_TEMP/build.log" || true
+            if test -f "$CANDIDATE/checks.log"; then
+              grep -E '^ℹ (tests|pass|fail|skipped)|^✖ |^npm error code |^Error: |^error: |^  error: |^Build failed|^✘ \[ERROR\]' "$CANDIDATE/checks.log" | cut -c 1-160 | head -25 || true
+            fi
+            exit 1
+          fi
+          grep -E '^[1-4]/4 |^Building version |^Verified version |^ℹ |^PASS: ' "$RUNNER_TEMP/build.log"
+          test "$(stat -f%z "$CANDIDATE/DevBaton-macos-arm64.zip")" -gt 1000000
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-${{ needs.plan.outputs.revision }}
+          path: |
+            ${{ runner.temp }}/candidate/DevBaton-macos-arm64.zip
+            ${{ runner.temp }}/candidate/payload.json
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
