@@ -5,8 +5,8 @@ on:
     inputs:
       action:
         type: choice
-        options: [verify]
-        default: verify
+        options: [sync, verify, migrate]
+        default: sync
         required: true
       expected:
         description: Optional private release revision
@@ -14,6 +14,8 @@ on:
       prepared:
         description: Build run ID for the one-time 0.2.2.5 migration
         type: string
+  schedule:
+    - cron: '21 */2 * * *'
 permissions: {}
 concurrency:
   group: devbaton-macos-release
@@ -119,3 +121,155 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+  publish:
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.changed == 'true' &&
+      ((inputs.action == 'migrate' && needs.plan.outputs.base == '0.2.2.4' && needs.build.result == 'skipped') ||
+       ((inputs.action == 'sync' || github.event_name == 'schedule') && needs.plan.outputs.base != '0.2.2.4' && needs.build.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    environment: macos-sign
+    env:
+      REVISION: ${{ needs.plan.outputs.revision }}
+      BASE: ${{ needs.plan.outputs.base }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - name: Check the one-time migration build
+        if: inputs.action == 'migrate'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREPARED: ${{ inputs.prepared }}
+        run: |
+          set -euo pipefail
+          [[ "$PREPARED" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PREPARED" |
+            jq -e '.event=="workflow_dispatch" and .conclusion=="success" and .path==".github/workflows/macos-delivery.yml" and .head_branch=="master" and .display_title=="Mac release · verify"'
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0
+        with:
+          name: candidate-${{ needs.plan.outputs.revision }}
+          github-token: ${{ inputs.action == 'migrate' && github.token || '' }}
+          run-id: ${{ inputs.action == 'migrate' && inputs.prepared || github.run_id }}
+          path: candidate
+      - name: Verify the archive and sign the update manifest without running project code
+        env:
+          BRIDGE: ${{ vars.MACOS_BRIDGE }}
+          RELEASE_KEY: ${{ secrets.MAC_RELEASE_KEY }}
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const {BASE,PREVIOUS,BRIDGE,RELEASE_KEY}=process.env;
+          function publicKey(pin){
+            return crypto.createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(pin,'base64').toString('base64url')}});
+          }
+          const legacy=publicKey('He8fJFkLC1h46VgE0bRy5fDrTdszfueWVgVkqY3+h2k=');
+          const cloud=publicKey('3iTW21Xf4HY+zY3K7eRQ8zb0uE0o0Xf6dXEz4113cZw=');
+          const {payload,signature}=JSON.parse(BRIDGE);
+          const first=Buffer.from(payload,'base64');
+          assert(crypto.verify(null,first,legacy,Buffer.from(signature,'base64')));
+          const bridge=JSON.parse(first);
+          assert.equal(bridge.version,'0.2.2.5');
+          assert.equal(bridge.product,'app.devbaton.desktop');
+          assert.equal(bridge.platform,'macos-arm64');
+          function read(file,max){
+            const path='candidate/'+file,meta=fs.lstatSync(path);
+            assert(meta.isFile()&&meta.nlink===1&&meta.size>0&&meta.size<=max);
+            return fs.readFileSync(path);
+          }
+          const body=read('payload.json',4096),item=JSON.parse(body);
+          const zip=read('DevBaton-macos-arm64.zip',256*1024*1024);
+          const parts=BASE.split('.').map(Number);
+          assert.equal(parts.length,4);
+          parts[3]++;
+          assert(parts.every(x=>Number.isSafeInteger(x)&&x>=0&&x<=999999));
+          assert.equal(item.version,parts.join('.'));
+          assert.equal(item.product,bridge.product);
+          assert.equal(item.platform,bridge.platform);
+          assert.match(item.build,/^\d{1,6}\.\d{1,6}\.\d{1,6}$/);
+          assert(Number.isSafeInteger(item.time)&&item.time>Number(PREVIOUS.split('-').at(-1)));
+          assert(item.time<Date.now()+300000);
+          assert.equal(item.bytes,zip.length);
+          assert.equal(item.sha256,crypto.createHash('sha256').update(zip).digest('hex'));
+          assert.deepEqual(Object.keys(item).sort(),['build','bytes','platform','product','sha256','time','version']);
+          if(BASE==='0.2.2.4')assert(body.equals(first));
+          const proof=crypto.sign(null,body,crypto.createPrivateKey(RELEASE_KEY));
+          assert(crypto.verify(null,body,cloud,proof));
+          const current={payload:body.toString('base64'),signature:proof.toString('base64')};
+          const feed=JSON.stringify({payload,signature,current})+'\n';
+          assert(Buffer.byteLength(feed)<=16384);
+          fs.writeFileSync('candidate/DevBaton-macos-arm64.json',feed,{flag:'wx'});
+          console.log('Verified and signed '+item.version);
+          NODE
+      - name: Publish only the two verified assets and confirm the public feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node <<'NODE'
+          const fs=require('node:fs'),crypto=require('node:crypto'),assert=require('node:assert/strict');
+          const {execFileSync}=require('node:child_process');
+          const {GITHUB_REPOSITORY:repo,GITHUB_SHA,PREVIOUS,REVISION}=process.env;
+          assert.equal(repo,'rainlotus97/DevBaton');
+          assert.match(REVISION,/^[a-f0-9]{40}$/);
+          const hash=data=>crypto.createHash('sha256').update(data).digest('hex');
+          const call=(args,input)=>execFileSync('gh',args,{input,encoding:'utf8',maxBuffer:16*1024*1024,timeout:180000});
+          const api=(route,method='GET',data)=>JSON.parse(call(['api','--method',method,'repos/'+repo+'/releases'+route,
+            ...(data?['--input','-']:[])],data&&JSON.stringify(data)));
+          const names=['DevBaton-macos-arm64.zip','DevBaton-macos-arm64.json'];
+          const files=names.map(name=>{
+            const file='candidate/'+name,bytes=fs.readFileSync(file);
+            return {file,name,size:bytes.length,digest:'sha256:'+hash(bytes)};
+          });
+          const {version,time}=JSON.parse(fs.readFileSync('candidate/payload.json'));
+          const tag='macos-'+version+'-'+time,marker='<!-- mac-source:'+hash(REVISION)+' -->';
+          const name='DevBaton '+version+' · macOS';
+          const intro=version==='0.2.2.5'
+            ? '首页按 ⇧ 空格直达大屏讨论。任务看板可以返回原会话和草稿。项目资产支持多选、放大查看 SVG，并在分派任务时固定设计稿版本。'
+            : '更新适用于 Apple 芯片 Mac。可在「设置 → 通用」中检查更新。';
+          const body=intro+'\n\n默认仅提醒。使用 Ed25519 签名清单和 macOS 临时签名，尚未进行 Apple 公证。\n\n'+marker;
+          function matches(row){
+            assert.equal(row.tag_name,tag);
+            assert.equal(row.name,name);
+            assert.equal(row.prerelease,false);
+            assert(row.body.includes(marker));
+            const pending=new Set(names);
+            for(const asset of row.assets){
+              assert(pending.delete(asset.name));
+              const expected=files.find(f=>f.name===asset.name);
+              assert.equal(asset.state,'uploaded');
+              assert.equal(asset.size,expected.size);
+              assert.equal(asset.digest,expected.digest);
+            }
+            return files.filter(f=>pending.has(f.name));
+          }
+          const previous=api('/latest');
+          assert.equal(previous.tag_name,PREVIOUS);
+          assert(!previous.body?.includes(marker));
+          let draft=api('?per_page=100').find(row=>row.tag_name===tag);
+          if(!draft)draft=api('','POST',{draft:true,prerelease:false,tag_name:tag,target_commitish:GITHUB_SHA,name,body});
+          assert(draft.draft&&Number.isSafeInteger(draft.id));
+          const missing=matches(draft);
+          if(missing.length)call(['release','upload',tag,'--repo','github.com/'+repo,...missing.map(f=>f.file)]);
+          const checked=api('/'+draft.id);
+          assert(checked.draft);
+          assert.equal(matches(checked).length,0);
+          assert.equal(api('/latest').id,previous.id);
+          const live=api('/'+draft.id,'PATCH',{draft:false,make_latest:'true'});
+          assert(!live.draft);
+          assert.equal(matches(live).length,0);
+          assert.equal(api('/latest').id,live.id);
+          let valid=false;
+          for(let n=0;n<8&&!valid;n++){
+            try{
+              const bytes=execFileSync('curl',['-q','-fsSL','--max-time','15','--max-filesize','16384','--proto','=https','--proto-redir','=https',
+                '-H','Cache-Control: no-cache','https://github.com/'+repo+'/releases/latest/download/'+names[1]]);
+              valid='sha256:'+hash(bytes)===files[1].digest;
+            }catch{}
+            if(!valid)Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,4000);
+          }
+          assert(valid,'Could not verify the public update feed');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,'Published and verified ['+name+']('+live.html_url+')\n');
+          console.log(live.html_url);
+          NODE
